@@ -798,3 +798,6 @@ jobs:
       # Primary -> backup Browserless (BROWSERLESS_API_KEY_BACKUP): one retry,
       # on access-denied pages too, and no key ever sent to the other host.
       - run: deno test --allow-read --allow-env supabase/functions/_tests/scraper-browserless-backup.test.ts
+      # A second location of a listed restaurant is offered with the listing it
+      # shares a name with, instead of being dropped as "existing".
+      - run: deno test --allow-read supabase/functions/_tests/search-new-restaurants-locations.test.ts

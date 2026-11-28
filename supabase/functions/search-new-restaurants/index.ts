@@ -1,3 +1,4 @@
+import { classifyCandidate, indexListed } from "./candidates.ts";
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -224,19 +225,17 @@ serve(async (req) => {
     const { data: existingRestaurants, error: dbError } = await supabase
       .from("restaurants")
       .select("name, location, google_place_id")
-      .not("google_place_id", "is", null);
+      // Every live listing, with or without a place id: a same-name row
+      // without one may be this place unlinked, and the admin should see it.
+      .neq("is_merged", true);
 
     if (dbError) {
       console.error("Error fetching existing restaurants:", dbError);
       // Continue without filtering if database error
     }
 
-    const existingPlaceIds = new Set(
-      existingRestaurants?.map((r) => r.google_place_id) || []
-    );
-    const existingNames = new Set(
-      existingRestaurants?.map((r) => r.name.toLowerCase()) || []
-    );
+    const listed = indexListed(existingRestaurants ?? []);
+    const existingPlaceIds = listed.placeIds;
     console.log(
       "Found",
       existingPlaceIds.size,
@@ -302,9 +301,9 @@ serve(async (req) => {
       // Only include actual restaurants (not just food)
       const isRestaurant = place.types?.includes("restaurant") || false;
 
-      // Check if restaurant already exists in database
-      const isExisting =
-        existingPlaceIds.has(place.id) || existingNames.has(nameLower);
+      // Already listed means the same place id. A same-name result is another
+      // location and is kept (candidates.ts).
+      const isExisting = classifyCandidate(place.id, nameLower, listed).kind === "listed";
 
       // Check if restaurant is blacklisted
       const isBlacklisted = isDoNotIngest(blacklist, { name: nameLower, google_place_id: place.id });
@@ -347,6 +346,12 @@ serve(async (req) => {
             : undefined,
           formatted_phone_number: place.nationalPhoneNumber,
           website: place.websiteUri,
+          // Listings that share this name: another location, or this place
+          // listed without a place id. Empty for a name we do not carry.
+          same_name_listings: (() => {
+            const v = classifyCandidate(place.id, place.displayName?.text || place.displayName || place.name, listed);
+            return v.kind === "new" ? v.sameNameListings : [];
+          })(),
         };
         console.log("Mapped restaurant:", mapped);
         return mapped;

@@ -78,6 +78,7 @@ import { ReportClosedControl } from "@/components/restaurants/ReportClosedContro
 import { aiCopyIsFresh, aiGeneratedLine, descriptionSourceLabel } from "@/lib/restaurantCopy";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
+import { OtherLocations } from "@/components/restaurants/OtherLocations";
 import { DETAIL_STALE_TIME, detailQueryKey } from "@/lib/detailQueryKeys";
 import { fetchRestaurantDetail } from "@/lib/restaurantDetail";
 import { fetchRemovedRestaurant } from "@/lib/removedRestaurant";
@@ -1108,6 +1109,9 @@ export default function RestaurantDetails() {
                   </div>
                 </section>
               )}
+
+              {/* The same restaurant's other listed locations (same name). */}
+              <OtherLocations restaurant={restaurant} />
 
               {/* About section, collapsible */}
               {aboutText && (

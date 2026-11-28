@@ -211,6 +211,62 @@ export function dedupeJsonLd(html) {
 }
 
 /**
+ * Drops the shell's default share tags where the page supplied its own
+ * (WEB-SEO-074).
+ *
+ * index.html carries og:image, og:type and twitter:image WITHOUT data-rh, so
+ * they survive as fallbacks for routes that render no share tags, and for
+ * pages using ShareMeta, which emits only title, description and og:url and
+ * relies on the shell's image. Helmet appends rather than replaces a tag it
+ * does not own, so a restaurant page captured two og:image tags: the shell's
+ * og-default.png first, then its own og-image card. Facebook, LinkedIn and
+ * iMessage take the first, so every prerendered entity shared the generic card.
+ *
+ * Tagging the shell copies data-rh would not fix it: Helmet removes every
+ * data-rh meta it did not render, which strips the image from ShareMeta pages.
+ * So the shell copy is removed here, and only when a data-rh copy of the same
+ * key exists. A page that set nothing keeps the fallback.
+ *
+ * Returns [html, dropped].
+ */
+export const SHARE_TAG_KEYS = [
+  'property:og:type',
+  'property:og:image',
+  'property:og:image:width',
+  'property:og:image:height',
+  'property:og:image:alt',
+  'name:twitter:image',
+  'name:twitter:image:alt',
+];
+
+function shareTagKey(tag) {
+  const m = /\b(property|name)=(["'])([^"']+)\2/i.exec(tag);
+  if (!m) return null;
+  const key = `${m[1].toLowerCase()}:${m[3].toLowerCase()}`;
+  return SHARE_TAG_KEYS.includes(key) ? key : null;
+}
+
+export function dedupeShareTags(html) {
+  const end = html.indexOf('</head>');
+  if (end === -1) return [html, 0];
+  const head = html.slice(0, end);
+  const tags = [];
+  const re = /<meta\b[^>]*>/gi;
+  for (let m = re.exec(head); m; m = re.exec(head)) {
+    const key = shareTagKey(m[0]);
+    if (key) tags.push({ index: m.index, full: m[0], key, helmet: /\bdata-rh\b/i.test(m[0]) });
+  }
+  const owned = new Set(tags.filter((t) => t.helmet).map((t) => t.key));
+  const doomed = tags.filter((t) => !t.helmet && owned.has(t.key));
+  if (doomed.length === 0) return [html, 0];
+  let out = head;
+  for (const t of [...doomed].sort((a, b) => b.index - a.index)) {
+    out = out.slice(0, t.index) + out.slice(t.index + t.full.length);
+  }
+  return [out + html.slice(end), doomed.length];
+}
+
+/**
  * Removes Leaflet's runtime image layers from a captured page.
  *
  * Chromium runs the app, so by capture time Leaflet has built a complete map:

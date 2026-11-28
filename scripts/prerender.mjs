@@ -61,6 +61,7 @@ import {
   restoreAsyncFontLinks,
   dedupeJsonLd,
   stripLeafletRuntime,
+  dedupeShareTags,
   stripPrerenderSignal,
   strictGateFailures,
 } from './lazy-preload-patterns.mjs';
@@ -886,7 +887,10 @@ const duplicateJsonLdRoutes = [];
       // The queries-settled handshake has done its job by now; shipping it would
       // tell every reader of production HTML that a visitor's queries had
       // settled before they started. See stripPrerenderSignal.
-      const [html] = stripPrerenderSignal(deLeaflet);
+      // WEB-SEO-074: the shell's og:image came first, so every shared entity
+      // page showed the generic card. See dedupeShareTags.
+      const [deShare] = dedupeShareTags(deLeaflet);
+      const [html] = stripPrerenderSignal(deShare);
       if (strippedPreloads > 0) {
         strippedTotal += strippedPreloads;
       }
