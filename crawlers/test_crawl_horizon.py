@@ -19,7 +19,7 @@ SOURCE = open(os.path.join(HERE, "catchdesmoines_crawler.py"), encoding="utf-8")
 def load_helper():
     start = SOURCE.index("def page_adds_new_events(")
     end = SOURCE.index("\nclass CatchDesMoinesCrawler")
-    ns = {"re": re}
+    ns = {"re": re, "LIST_PAGE_SIZE": int(constant("LIST_PAGE_SIZE") or 0)}
     exec(SOURCE[start:end], ns)  # noqa: S102
     return ns
 
@@ -73,6 +73,31 @@ def main():
           "page_starts_past_horizon(events, self.horizon_day)" in SOURCE)
     check("the ledger records how far the walk got and why it stopped",
           all(k in SOURCE for k in ('"latestListedDay"', '"horizonDay"', '"listingStop"', '"pagesRead"')))
+
+    # End of listing vs a failed render (2026-10-01 to 2026-11-28, every run red).
+    listing_ended = helpers["listing_ended"]
+    page_size = int(constant("LIST_PAGE_SIZE") or 0)
+    check("the page size is twelve cards", page_size == 12)
+    check("an empty page after a short page is the end", listing_ended(4, 0))
+    check("an empty page after a full page is a failure, not the end", not listing_ended(12, 0))
+    check("an empty first page is a failure, not the end", not listing_ended(0, 0))
+    check("a page with links after a short page is not the end", not listing_ended(4, 3))
+    check("run() checks for the end before calling the model",
+          SOURCE.index("listing_ended(") < SOURCE.index("events = await self.extract_events_with_claude(html"))
+
+    # The 2026-11-28 crash: CrawlResult has error_message, not error.
+    crawl_error = helpers["crawl_error"]
+
+    class _Result:
+        error_message = "Page.goto: Timeout 30000ms exceeded."
+
+    class _Bare:
+        __slots__ = ()
+
+    check("a failed crawl's message is read from error_message",
+          crawl_error(_Result()) == "Page.goto: Timeout 30000ms exceeded.")
+    check("a result with no message does not raise", crawl_error(_Bare()) == "unknown error")
+    check("nothing reads result.error any more", "result.error}" not in SOURCE and "result.error)" not in SOURCE)
 
     check("default horizon is well past 5 pages", (constant("DEFAULT_MAX_PAGES") or 0) >= 15)
     check("a time budget exists", (constant("DEFAULT_TIME_BUDGET_MINUTES") or 0) > 0)

@@ -248,6 +248,9 @@ LIST_BUDGET_SHARE = 0.5
 # anyway. Planning-ahead coverage is the goal of WEB-BE-051, and 90 days is the
 # horizon it names.
 HORIZON_DAYS = 90
+# Cards per listing page. A page with fewer is the last one, so a link-less page
+# after it is the end of the calendar, not a render failure.
+LIST_PAGE_SIZE = 12
 
 DEFAULT_LIST_DELAY_SECONDS = 2.0
 DEFAULT_DETAIL_DELAY_SECONDS = 1.0
@@ -375,6 +378,28 @@ def page_adds_new_events(events: list, seen_detail_urls: set) -> bool:
             seen_detail_urls.add(url)
             added = True
     return added
+
+
+def crawl_error(result) -> str:
+    """The failure text of a crawl4ai CrawlResult.
+
+    The field is `error_message`. Reading `result.error` raises AttributeError
+    inside the failure branch, which turned one slow listing page into a crash
+    that discarded every event already extracted (the 2026-11-28 run lost 24).
+    """
+    return getattr(result, "error_message", None) or "unknown error"
+
+
+def listing_ended(previous_page_count: int, link_count: int) -> bool:
+    """True when a page with no event links follows a short page.
+
+    The listing's last page carries fewer than LIST_PAGE_SIZE cards and the one
+    after it carries none. That empty page is the end of the calendar. Counting
+    it as an extraction error failed every daily run from 2026-10-01 while each
+    run inserted its events, so the red stopped meaning anything. A link-less
+    page after a FULL page is still a failure: the listing did not render.
+    """
+    return link_count == 0 and 0 < previous_page_count < LIST_PAGE_SIZE
 
 
 _LISTED_DAY_RE = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})")
@@ -534,7 +559,7 @@ class CatchDesMoinesCrawler:
             result = await crawler.arun(url, config=crawler_config)
 
             if not result.success:
-                logger.error(f"Failed to crawl {url}: {result.error}")
+                logger.error(f"Failed to crawl {url}: {crawl_error(result)}")
                 return ""
 
             logger.info(f"Crawled {len(result.html)} characters from events list")
@@ -563,7 +588,7 @@ class CatchDesMoinesCrawler:
                 result = await crawler.arun(event_url, config=crawler_config)
 
                 if not result.success:
-                    logger.warning(f"Failed to crawl event detail {event_url}: {result.error}")
+                    logger.warning(f"Failed to crawl event detail {event_url}: {crawl_error(result)}")
                     return {"source_url": event_url}
 
                 html = result.html
@@ -1009,6 +1034,7 @@ Return ONLY the JSON array. No other text."""
 
         all_events = []
         seen_detail_urls: set = set()
+        previous_page_count = 0
         run_start = time.monotonic()
         list_deadline = run_start + self.time_budget_seconds * LIST_BUDGET_SHARE
         run_deadline = run_start + self.time_budget_seconds
@@ -1032,6 +1058,17 @@ Return ONLY the JSON array. No other text."""
                     logger.error("First page failed, aborting")
                     return
                 self.listing_stop = "page_failed"
+                break
+
+            if page > 0 and listing_ended(
+                previous_page_count,
+                len(EVENT_LINK_RE.findall(clean_html_for_extraction(html))),
+            ):
+                logger.info(
+                    f"Page {page + 1} has no event links after a short page "
+                    f"({previous_page_count} events); end of the listing"
+                )
+                self.listing_stop = "end_of_listing"
                 break
 
             # Extract events using Claude
@@ -1070,6 +1107,7 @@ Return ONLY the JSON array. No other text."""
                 break
 
             all_events.extend(events)
+            previous_page_count = len(events)
             self.pages_read = page + 1
             page_days = listed_days(events)
             if page_days and (
