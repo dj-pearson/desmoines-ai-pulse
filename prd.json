@@ -15281,6 +15281,478 @@
       "priority": 2,
       "passes": false,
       "notes": "Filed 2026-11-22 from the full smoke run after WEB-BE-062. Seen failing on the session base commit 4b52f6a, so it predates that day's work."
+    },
+    {
+      "id": "WEB-CI-041",
+      "title": "Edge function deploys have failed on every push to main since 2026-11-02 because the CLI now asks for confirmation",
+      "description": "Deploy Edge Functions failed on all six pushes to main from 2026-11-02 to 2026-11-22; the last success was 2026-10-28. Each function fails with 'Confirmation required ... Re-run with --yes', 173 functions in the last run. .github/workflows/deploy-edge-functions.yml:60 installs the Supabase CLI with version: latest and :155 runs supabase functions deploy with no --yes. No edge function change merged since 2026-10-28 is live; restaurant-verification-health answers 404 in production.",
+      "acceptanceCriteria": [
+        "The deploy command passes --yes and the CLI is pinned to a named version, with a comment saying why it is pinned",
+        "A workflow_dispatch run on the fixed workflow deploys at least one function and is green, and the run URL is in the notes",
+        "A function that fails to deploy still turns the job red (the per-function failure count is kept)",
+        "The notes state how many functions deployed and which, if any, still failed and why"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #483. Measured with gh run list --workflow deploy-edge-functions.yml. Do this first: WEB-BE-078 onward cannot reach production until it lands. The workflow runs on main, so the fix has to reach main (release or hotfix path) before the next deploy; say which path was used. Related: WEB-CI-042 (drift check), WEB-OPS-027 (pending migrations)."
+    },
+    {
+      "id": "WEB-CI-042",
+      "title": "Nothing notices when production falls behind the repo: no check for unapplied migrations or undeployed functions",
+      "description": "Production ran a month behind the repo before anyone saw it. Migrations after about 20261020 are unapplied (events.price_min, events.source_detail_url, events.venue_id, restaurants.hours_checked_at, restaurants.locked_fields, restaurants.google_review_count and saved_searches.calendar_token all return 42703) and six deploy runs failed in a row. edge-deploy-baseline.json is stale: it lists agent-data-quality as undeployed and that function answers 204.",
+      "acceptanceCriteria": [
+        "A scheduled check compares the newest migration in supabase/migrations with what production has applied and fails when they differ, naming the first missing migration",
+        "The same check, or a sibling, fails when a function directory has no deployed counterpart, and edge-deploy-baseline.json is regenerated or deleted",
+        "When the check cannot read production it says 'Unavailable - <reason>' and does not pass",
+        "A failing run opens or updates one GitHub issue instead of only printing ::error::",
+        "A negative control (a fake newer migration file in a test fixture) turns it red"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #483. The anon key cannot read the migration ledger, so decide how the check reads it (a SECURITY DEFINER RPC returning only the newest version is one option; a probe of a sentinel column per migration batch is another) and record the choice. Depends on nothing; pairs with WEB-CI-041."
+    },
+    {
+      "id": "WEB-OPS-027",
+      "title": "Apply the migrations production is missing (everything after about 2026-10-20)",
+      "description": "Roughly 80 migrations merged since late October are not applied in production. The exact cutoff lies between 20261020000005 (its column is present) and 20261102000003 (absent). Until they are applied the November restaurant work (hours refresh, place lookup, openings, verification health, field locks, closure reviews, do-not-ingest) and the event columns price_min, source_detail_url and venue_id do not exist. restaurant_closure_reviews, restaurant_changes and restaurant_do_not_ingest return 42P01.",
+      "acceptanceCriteria": [
+        "The exact list of unapplied migrations is produced from the production ledger, not inferred, and recorded in the notes",
+        "Each pending migration is read for the 'never in a single release' items in CLAUDE.md (drops, renames, NOT NULL tightening, RPC argument removal) and any found are listed for the owner before anything runs",
+        "The owner approves the run; the migrations are applied through the repo's own path (supabase db push), not by hand-run SQL",
+        "Afterwards npm run check-schema:probe is run and its 'in types.ts but MISSING' line is recorded before and after",
+        "cron.job is read and the notes list which of the scheduled jobs named in the migrations now exist"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. OWNER-GATED: this changes production and needs Dj's approval and credentials; an agent prepares the list and the risk read, Dj runs or approves the push. The repo has no workflow that applies migrations, so the path is manual today. Unblocks WEB-BE-082, WEB-BE-084, WEB-BE-087, WEB-BE-088. Related: WEB-QA-017."
+    },
+    {
+      "id": "WEB-BE-078",
+      "title": "The daily Catch Des Moines crawler has failed every scheduled run since at least 2026-11-16",
+      "description": "event-crawler.yml (cron 0 12 * * *) failed on the last 14 scheduled runs, 2026-11-16 to 2026-11-29, including the run after fix 45101a94. The 11-29 run died on page 1 with a crawl4ai navigation error on catchdesmoines.com, then a TypeError: 'NoneType' in the workflow's summary step because crawlers/catchdesmoines_crawler.py:1057-1059 returns nothing when page 1 fails. Catch Des Moines is the main local source; SeatGeek now supplies 211 of 460 visible upcoming events.",
+      "acceptanceCriteria": [
+        "The cause of the page-1 navigation failure is named in the notes with the log lines (blocked, timeout, markup change or renderer fault)",
+        "Page 1 is retried with backoff and then fetched without the renderer before the run gives up",
+        "A page-1 failure returns a result object, so the summary step reports the failure instead of raising TypeError",
+        "A unit test feeds a failed page 1 and asserts the result object; a second asserts a good page 1 still yields events",
+        "Two consecutive scheduled runs are green and insert or match events, with run URLs in the notes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. Measured with gh run list --workflow event-crawler.yml. Runs in GitHub Actions, so it does not wait on WEB-CI-041. Related: WEB-OPS-028 (alerting)."
+    },
+    {
+      "id": "WEB-OPS-028",
+      "title": "Three scheduled workflows are red and nobody is told: event crawler, weekend article, stale openings check",
+      "description": "The event crawler's only alert is echo \"::error::\" (.github/workflows/event-crawler.yml:140-143). weekend-article.yml has failed every Thursday since 2026-10-08 because the SUPABASE_DB_URL secret is unset, and the last weekend article is from 2026-10-01. stale-openings-check.yml fails daily on /restaurants/jungle-tea, whose opening date of 2026-05-15 has passed. None had an open issue.",
+      "acceptanceCriteria": [
+        "A failed scheduled run of each workflow opens one GitHub issue, or comments on the open one, and a later green run closes it",
+        "The weekend-article failure has an on-dj issue for the SUPABASE_DB_URL secret that meets the bar in CLAUDE.md (Why, You need, Steps, Done when), or the workflow is changed so it does not need the secret",
+        "The jungle-tea row is resolved (opened, delayed with a new date, or removed) on evidence from the restaurant's own site or a dated source, recorded in the notes",
+        "A list of every scheduled workflow and its last-success date is in the notes, so other silent failures are found in the same pass"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. The weekend-article header already says SUPABASE_DB_URL is 'NOT set yet' (SEO-035), so check whether that was a deliberate hold before filing."
+    },
+    {
+      "id": "WEB-BE-079",
+      "title": "Recurring events carry the series end as end_date, so past occurrences stay listed (trivia nights 'ending' in 2028)",
+      "description": "335 visible events have a past start and a future end_date, and 269 of them span more than 30 days. Weekly 'Geeks Who Drink Trivia Night' rows each end in 2028. crawlers/event_detail.py:111-134 accepts any future schema.org endDate, which for a recurring listing is the end of the series, so every 'running now' read keeps a past occurrence on the page.",
+      "acceptanceCriteria": [
+        "At ingest an endDate more than 14 days after the start is dropped unless the category is an exhibit, festival or other multi-day type, and the rule lives in one shared function used by the Python crawler and the Deno paths",
+        "Tests cover a weekly series (end dropped), a three-day festival (kept) and a three-month exhibit (kept)",
+        "Existing rows are repaired by a reviewed one-off that prints the row count and a sample before it writes; the count before and after is in the notes",
+        "The visible-with-past-start-and-future-end count is measured again and recorded"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #485. Counts measured with anon PostgREST reads on 2026-11-29. Do this BEFORE WEB-BE-080: keying the lifecycle on end_date while the 2028 values exist would keep those rows forever. The data repair writes to production and needs the owner's approval."
+    },
+    {
+      "id": "WEB-BE-080",
+      "title": "Event lifecycle keys on start date only, so running exhibits are hidden after 30 days; a second purge job deletes without archiving",
+      "description": "hide_stale_events filters date < cutoff (supabase/migrations/20260612000013_event_lifecycle_functions.sql:68), so a real exhibit is hidden 30 days after it opens. 213 hidden rows have a future end_date. monthly-event-purge (0 2 1 * *) hard-deletes at six months with no archive and duplicates event-lifecycle-cleanup (15 4 * * *), which archives first.",
+      "acceptanceCriteria": [
+        "A new migration makes the hide and archive functions key on COALESCE(end_date, date)",
+        "monthly-event-purge is unscheduled in the same migration, with the reason in a comment",
+        "A SQL test or pgTAP-style check covers an exhibit with a past start and future end (stays visible) and a single-day event 31 days old (hidden)",
+        "After it is applied, hidden rows with a future end_date are counted and un-hidden in a reviewed step, with the count in the notes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #485. Depends on WEB-BE-079 (bad series end dates must be gone first). The migration is additive (CREATE OR REPLACE, cron unschedule), so it is safe in one release. The recurring-parent cascade on purge was inferred from code, not reproduced."
+    },
+    {
+      "id": "WEB-BE-081",
+      "title": "55 events link to cookieyes.com as their source, and 129 more link to the listing page instead of the event",
+      "description": "Since 2026-10-30, 55 events have source_url on cookieyes.com, the cookie banner vendor (11 upcoming). 129 carry the listing URL and 7 point at web.archive.org. The deny list at crawlers/catchdesmoines_crawler.py:622-626 has no consent vendors, pattern 4 at :618 accepts any linkUrl, and :1162 and the cloud adapter fall back to the listing URL. A visitor who taps 'Visit website' lands on a cookie vendor.",
+      "acceptanceCriteria": [
+        "The crawler accepts only the anchor whose text is 'Visit Website' (or the source's equivalent), and falls back to the event's detail URL, never the listing URL",
+        "Consent and tracking vendors are on the deny list, declared once and shared with the cloud path",
+        "A fixture of a real Catch Des Moines detail page with the cookie banner present yields the venue's site, and a control fixture with no outbound link yields the detail URL",
+        "Existing rows are repaired in a reviewed one-off; counts of cookieyes, listing-URL and archive.org rows before and after are in the notes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #486. Counts measured 2026-11-29. The exact regex that picks up the cookieyes link was reasoned from code, not reproduced; reproduce it first. Related: validate-source-urls-weekly checks that links resolve, which a cookie vendor's page does."
+    },
+    {
+      "id": "WEB-BE-082",
+      "title": "A re-crawled event is skipped, never updated: reschedules become second rows and cancellations are never recorded",
+      "description": "firecrawl-scraper/index.ts:962-1011 upserts with ignoreDuplicates, and no path updates a changed date, venue or status on a match. schema.org eventStatus is read nowhere in _shared/jsonLdEvents.ts or the Python crawler. Three dedup rules exist: Python ilike on title and venue plus event_local_date (crawlers/catchdesmoines_crawler.py:818-862), the four tiers in _shared/eventDedup.ts:251-334, and ai-crawler on title and venue with no date.",
+      "acceptanceCriteria": [
+        "A match on source_detail_url updates date, time, venue and status on the existing row instead of skipping or inserting",
+        "eventStatus is parsed; cancelled and postponed events are stored as such and shown on the card and detail page, not silently dropped",
+        "Admin-locked or hand-edited fields are not overwritten by a re-crawl",
+        "Tests cover: unchanged re-crawl (no write), date change (one row, new date), cancellation (status set), and a different event at the same venue and date (new row)",
+        "The Python crawler and the Deno paths use the same identity rule, stated once in the notes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #487. Depends on WEB-OPS-027: events.source_detail_url returns 42703 in production today. Related to the trap note on WEB-BE-060. A new status field shown to older mobile binaries must be additive (see Backward Compatibility in CLAUDE.md)."
+    },
+    {
+      "id": "WEB-BE-083",
+      "title": "113 upcoming events have no coordinates because six venues are missing from known_venues",
+      "description": "113 visible upcoming events have no latitude and longitude, mostly from venue strings known_venues does not match: Hilton Coliseum (31), 'Blank Park Zoo ' with a trailing space (15), Funny Bone (13), RecPlex (12), Stephens Auditorium (8) and \"Wooly's - Des Moines\" (6). Those events are missing from the map and from every near-me read.",
+      "acceptanceCriteria": [
+        "The six venues are added or aliased in known_venues by an additive migration, with coordinates taken from a named source",
+        "Venue strings are trimmed and whitespace-collapsed before matching in findKnownVenue, with a test for the trailing-space case",
+        "The existing rows get coordinates through data-quality-heal or a reviewed one-off, and the no-coordinates count for upcoming events is recorded before and after",
+        "A report of the top unmatched venue strings among upcoming events is available to the admin, so the next missing venue is seen without an audit"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #488. Counts measured 2026-11-29. Code change is in supabase/functions/_shared/knownVenues.ts, so it reaches production only after WEB-CI-041."
+    },
+    {
+      "id": "WEB-BE-084",
+      "title": "SeatGeek events arrive with no image and no price: 193 of 211 have no image, 430 of 479 upcoming events say 'See website'",
+      "description": "SeatGeek supplies 211 of 460 visible upcoming events and 193 of those have no image. 430 of 479 upcoming events show 'See website' for price. events.price_min exists only in an unapplied migration. Nearly half the upcoming inventory renders as a placeholder card with no price.",
+      "acceptanceCriteria": [
+        "A SeatGeek row with no image takes the venue's default image, or the performer image the API returns, and the choice is recorded",
+        "Price range from the SeatGeek response is stored in the price columns once they exist in production",
+        "The card shows a real price or range when stored and 'See website' only when nothing is known",
+        "The no-image count for upcoming SeatGeek rows and the 'See website' count are recorded before and after"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #488. Counts measured 2026-11-29. Price storage depends on WEB-OPS-027 (events.price_min returns 42703). Check SeatGeek's terms for image use before reusing performer images."
+    },
+    {
+      "id": "WEB-BE-085",
+      "title": "The nightly heal sends backfill-images a body it ignores, so restaurant and attraction image stages re-run events",
+      "description": "data-quality-heal/index.ts:153 sends {contentType, limit} and agent-data-quality/index.ts:199 sends {table, limit}. backfill-images/index.ts:188,197 reads category (default 'events') and batchSize (default 5). Every non-event image stage silently processes five events. Heal's SEO stage is also refused for attractions (generate-seo-content/selection.ts:58-62), and all 22 attractions have a null seo_title.",
+      "acceptanceCriteria": [
+        "Both callers send {category, batchSize}, and the request shape is declared once and imported by caller and callee",
+        "backfill-images rejects a body with an unknown content key instead of defaulting to events",
+        "A Deno test asserts that the heal caller's body for restaurants selects restaurants, with a counter-test showing the old body is rejected",
+        "The heal SEO stage either covers attractions or reports them as skipped with a reason, and non-ok responses from any stage are recorded as failures",
+        "Attractions with a null seo_title are counted before and after a run"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #489. All paths under supabase/functions/. Rejecting unknown keys is a tightening: both callers are internal, so confirm no mobile binary or admin button calls backfill-images with the old shape before shipping it. Reaches production only after WEB-CI-041."
+    },
+    {
+      "id": "WEB-BE-086",
+      "title": "Ingest jobs report success when they did nothing: failed fetches are skipped, and the dark-source alarm cannot trip",
+      "description": "firecrawl-scraper/index.ts:322-334,469-473 treats a failed fetch or unparseable model output as continue, so a source that returns nothing looks like a quiet day. The dark-source rule needs one source in each of the three newest runs (_shared/ingestionHealth.ts:176-178), which one-job-per-dispatch prevents. bulk-update-restaurants/index.ts:849-855 writes enhanced:'completed' when Places did not answer. auto-enrich-restaurants/index.ts:73 selects rows for a missing image and coordinates that its field mask cannot fill, so the same rows are picked every night.",
+      "acceptanceCriteria": [
+        "A failed fetch or unparseable extraction is recorded as an error on the run, separate from 'fetched and found zero events'",
+        "The dark-source rule tracks a zero-result or error streak per source and fires after N consecutive runs of that source; a test proves it fires under one-job-per-dispatch",
+        "enhanced is set to 'completed' only when Google answered; a failed lookup is recorded as failed and retried",
+        "auto-enrich selects only rows it can change, and a run that changes nothing says so",
+        "The admin ingestion view shows, per source, last success, last error and the current streak"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #489. The dark-source finding is inferred from code, not observed in production (automation_job_runs and scraping_jobs are hidden from the anon key by RLS). Reaches production only after WEB-CI-041."
+    },
+    {
+      "id": "WEB-BE-087",
+      "title": "470 of 478 restaurants have no hours, so /restaurants/open-now can evaluate eight of them",
+      "description": "hours_json is null on 470 of 478 restaurants and business_status on 468; the eight filled rows date from 2026-10-01. The code to fill and refresh hours exists (restaurant-hours-refresh, 41 9 * * *, 25 a day) but its migration is unapplied and its function undeployed.",
+      "acceptanceCriteria": [
+        "After WEB-CI-041 and WEB-OPS-027, the fill mode is run and the count of restaurants with hours_json is recorded before and after",
+        "restaurant-hours-refresh is confirmed present in cron.job and has stamped hours_checked_at on at least one day's batch",
+        "Restaurants Google reports as permanently closed go to the closure review queue instead of staying listed",
+        "/restaurants/open-now shows how many restaurants it could evaluate, or hides the ones with unknown hours behind a clear label, so an unknown is not shown as closed",
+        "The Places cost of one full pass is stated as a measured number or labelled an estimate"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. Counts measured 2026-11-29. Depends on WEB-CI-041 and WEB-OPS-027. At 25 a day a full pass takes about 20 days; decide whether the first fill should run faster. Extends WEB-BE-073."
+    },
+    {
+      "id": "WEB-BE-088",
+      "title": "No scheduled restaurant discovery: the newest restaurant row is from 2026-03-17",
+      "description": "Every restaurant insert path is an admin button. search-new-restaurants/index.ts:171-186 returns at most 20 places per call and offset only flips the ranking, so one location yields about 40, and it is called only from src/components/GooglePlacesRestaurantTools.tsx:282. Rows were created in 2025-07 (316), 2025-09/10 (56) and 2026-01 to 03 (106), nothing since. The opening scraper's duplicate check compares the first comma segment of location, which enrichment rewrites to a street address (restaurant-opening-scraper/index.ts:393-410). Cities include 'Crested Butte' (3), 'San Antonio' and '2'.",
+      "acceptanceCriteria": [
+        "A weekly job runs a grid of small-radius Places searches over the metro and writes candidates to a review queue, not straight to the public table",
+        "A partial unique index on google_place_id stops the same place being inserted twice, added without breaking existing rows",
+        "restaurant_do_not_ingest is honoured, so a rejected candidate is not proposed again",
+        "The admin can approve or reject candidates in one screen, and approval runs enrichment",
+        "The opening scraper's duplicate check matches on google_place_id or normalized name, with a test for the rewritten-location case",
+        "The out-of-area and malformed city rows are listed for the owner to fix or remove"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. Depends on WEB-OPS-027 (restaurant_do_not_ingest returns 42P01). State the Places cost per weekly run as measured or as an estimate. Extends WEB-BE-073 ('discovery pass open')."
+    },
+    {
+      "id": "WEB-BE-089",
+      "title": "Hotels, attractions, playgrounds and trails are never re-verified after first import",
+      "description": "Hotels (126 rows) get photo backfill only. Attractions (22) were all created 2025-07-28 and get image backfill only. Playgrounds (66) came from a populate-playgrounds import that no longer exists and have no job at all. Trails (8) and venues (31) are migration seeds. None of these tables has a closed-status, phone or website recheck, and none records when a row was last confirmed. enrich-hotels-places exists and nothing calls it.",
+      "acceptanceCriteria": [
+        "Each table gets a nullable last_verified_at column by an additive migration",
+        "A scheduled job rechecks status, phone and website against Places for rows with a place id, on a rotation that covers every row at least quarterly, and stamps last_verified_at",
+        "A place Google reports closed is flagged for admin review, not deleted or hidden automatically",
+        "Rows with no place id are listed for the admin to match, with the count in the notes",
+        "Detail pages show a 'last verified' date where the value exists",
+        "The decision on discovering new playgrounds and attractions (scheduled search, city open data, or admin-only) is recorded with its reasoning"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. Row counts measured 2026-11-29. Extends WEB-BE-055, which tracks the gap without a design. image_url is null on all 126 hotels while 119 have places_photo_name; whether the site renders photos from that was not checked, so check it first."
+    },
+    {
+      "id": "WEB-UX-091",
+      "title": "Dark mode: error text is 1.98:1 and input borders are 1.24:1",
+      "description": "src/index.css:123 sets dark --destructive to 0 62.8% 30.6%, the stock shadcn value meant for button fills. As text on --background it is 1.98:1; light mode (:39) is 3.76:1 on white. text-destructive is on 82 lines in public files, including every form error (src/components/ui/form.tsx:96,160) and ui/error-state.tsx:71. src/index.css:129-130 sets dark --border and --input to 225 30% 15%, which is 1.24:1 against the page, so input outlines nearly vanish. Dark is reachable by default (src/main.tsx:228, defaultTheme='system').",
+      "acceptanceCriteria": [
+        "Error text clears 4.5:1 on --background and --card in both themes, through a text token separate from the destructive fill",
+        "Input and form-control boundaries clear 3:1 against their surface in dark mode (WCAG 1.4.11)",
+        "The axe lane runs with colorScheme 'dark' on at least the home, list, detail and auth pages, and is green",
+        "A negative control (the old --destructive value) turns the dark axe run red",
+        "Contrast is measured in a rendered page and the numbers are in the notes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #491. Ratios were computed from tokens, not measured in a browser. Extends WEB-UX-082, which covers greys only; close or fold that story in the same pass."
+    },
+    {
+      "id": "WEB-UX-092",
+      "title": "The brand purple is hardcoded 49 times and is not a token, so it has no dark variant and the heroes disagree",
+      "description": "#2D1B69 appears 49 times as an arbitrary Tailwind class and is safelisted in tailwind.config.ts:13-17 with #DC143C (6) and #FFD700 (5), while --primary is a navy (225 87% 21%). text-[#2D1B69] with no dark variant is about 1.3:1 on dark surfaces at Playgrounds.tsx:800,895,900,993, RestaurantDetails.tsx:875,880,890,903,1097,1119,1182 and QuickActions.tsx:63. The Restaurants, Attractions and Playgrounds heroes are purple in both themes; the Hotels hero is bg-primary (Hotels.tsx:561), navy in light and periwinkle in dark.",
+      "acceptanceCriteria": [
+        "The owner picks the brand surface colour (purple or the navy primary); the choice is recorded",
+        "It is declared once as tokens in src/index.css with light and dark values, and the three hex colours are gone from src and from the tailwind safelist",
+        "All five list-page heroes use the same token",
+        "A check fails on a new arbitrary hex colour class in src, with an allowlist for the legitimate cases",
+        "Text in the brand colour clears 4.5:1 in both themes, measured in a rendered page"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #491. Needs one decision from the owner (which colour is the brand). Recommendation: keep the purple as the brand surface, since three of four heroes and the cards already use it, and move --primary to match."
+    },
+    {
+      "id": "WEB-UX-093",
+      "title": "Desktop nav: the four top-level labels are not links, and two items are marked current at once",
+      "description": "src/components/header/DesktopNav.tsx:34-41 renders each group as a NavigationMenuTrigger only. group.href exists in header/navigationConfig.ts:53,67,77,93 and is used only for the active state, so clicking 'Events' opens a panel and reaching /events means finding 'All Events' inside it. isActivePath is prefix-based (DesktopNav.tsx:17-18, MobileNav.tsx:71-73), so on /events/near-me both 'All Events' and 'Near Me' get aria-current='page'. BottomNav.tsx:83-90 already has a most-specific match.",
+      "acceptanceCriteria": [
+        "Each top-level label is a link to its group's href, with the panel on a separate chevron trigger or on hover and focus, operable by keyboard",
+        "The most-specific-match function lives in navigationConfig.ts and all three navs import it",
+        "On /events/near-me exactly one item per nav has aria-current='page'; a unit test covers nested and sibling paths",
+        "A smoke spec clicks 'Events' and lands on /events"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #492. Verified by reading the code."
+    },
+    {
+      "id": "WEB-UX-094",
+      "title": "The mobile menu is 26 full-height rows with Sign In at the bottom and no search",
+      "description": "src/components/header/MobileNav.tsx:118-129 renders every item of all four groups (7+3+8+8) at min-h-[56px] (:251), followed by the theme toggle, three CTA rows and Sign In or the account links (:131-222). That is about 1,500px of links before the account area on a 667px phone. There are no collapsible groups and no search field.",
+      "acceptanceCriteria": [
+        "The four groups are accordions that show only their featured items until opened",
+        "A search field is the first control in the menu and submits to /search",
+        "Sign In, or the signed-in account row, is visible without scrolling at 390x667",
+        "Focus moves into the menu on open and returns to the trigger on close; Escape closes it",
+        "A mobile smoke spec asserts the Sign In control is in the viewport when the menu opens"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #492. Structure verified in code; the scroll length is inferred from classes, so measure it in a browser at 390px first."
+    },
+    {
+      "id": "WEB-UX-095",
+      "title": "The bottom nav has six tabs and none of them is search",
+      "description": "src/components/BottomNav.tsx:29-65 lists Home, Events, Near Me, Dine, Map and Account or Sign In, each flex-1 min-w-0 with truncate (:110,133), about 50px per tab at 320px. Search has no tab, and 'Near Me' is an events filter given the same weight as Events.",
+      "acceptanceCriteria": [
+        "Five tabs: Home, Events, Dine, Map, Search",
+        "Near Me is the default sort or a one-tap chip on /events, and /events/near-me still resolves",
+        "Account stays reachable from the header on every page",
+        "No label truncates at 320px, checked in a rendered page",
+        "Every tab is at least 44px tall and wide"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #492. Tab count verified; truncation inferred from classes. The iOS and Android apps have their own tab bars; keep the web order consistent with them where it costs nothing, and say where it differs."
+    },
+    {
+      "id": "WEB-UX-096",
+      "title": "/search says 'Nothing found' when every query failed",
+      "description": "src/hooks/useSearchResults.ts:314-320 gives KeywordResultsState no error field. In src/pages/SearchResults.tsx:204-230 a failed NLP call drops to the keyword phase; if those queries fail too, empty is true and the page says 'No results for q' (src/components/search/SearchEmptyState.tsx:71). Retry refetches events, restaurants and attractions but not hotels (useSearchResults.ts:365-369).",
+      "acceptanceCriteria": [
+        "The keyword leg exposes isError, and the page renders ErrorState with retry when every leg failed",
+        "When some legs fail and others return rows, the rows show with a note naming what could not be searched",
+        "Retry refetches all four legs including hotels",
+        "A smoke spec using tests/support/fixtureBackend.ts fails every leg and asserts the error state; a counter-test asserts a genuine empty result still says nothing was found"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #493. Verified by reading the code. WEB-UX-042 fixed the same defect on /search/advanced only."
+    },
+    {
+      "id": "WEB-UX-097",
+      "title": "Site search cannot find playgrounds, articles, trails or deals",
+      "description": "src/lib/searchResultHref.ts:14 defines SearchResultType as events, restaurants, attractions and hotels. A search for a playground or an article returns nothing, although both have hubs in the nav.",
+      "acceptanceCriteria": [
+        "Playgrounds and articles are result types with their own query leg, card and detail link",
+        "Trails and deals are either added or the empty state links to their hubs; the choice is recorded",
+        "Each new leg's table and columns are confirmed against production with the PostgREST probe before the query is written",
+        "The result page groups or labels results by type, and a smoke spec finds a fixture playground by name"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #493. Do WEB-UX-096 first so a new failing leg cannot read as empty."
+    },
+    {
+      "id": "WEB-UX-098",
+      "title": "Save and Share are missing from hotel, playground and search cards, and from hotel detail",
+      "description": "FavoriteButton is on SocialEventCard, EventCard, RestaurantCard and the inline attraction card. It is absent from src/components/HotelCard.tsx, the playground card (src/pages/Playgrounds.tsx:770-866) and src/components/search/SearchResultCard.tsx, though hotel and playground detail pages offer Save. Hotel detail has no Share and a hand-rolled breadcrumb (HotelDetails.tsx:214). HotelCard.tsx:68 and :114 are two links to the same URL, so two tab stops per card.",
+      "acceptanceCriteria": [
+        "Hotel, playground and search result cards have a Save button that works for signed-out (prompt) and signed-in visitors",
+        "Hotel detail has Share and uses the shared breadcrumb component",
+        "Each hotel card has one tab stop for its link",
+        "The Save button is not nested inside a link on any card",
+        "The favourites tables these cards write to are confirmed to exist in production before shipping"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. Small and independent; a good first story in the consistency group. The free tier is limited to 3 favourites, so the Save prompt on new card types must show the same limit message."
+    },
+    {
+      "id": "WEB-UX-099",
+      "title": "Two event cards are still live: EventCard.tsx renders related and nearby events",
+      "description": "WEB-UX-009 ('standardize every event list on SocialEventCard') is marked passing, but src/components/EventCard.tsx (250 lines, scale-on-hover, a like/dislike row at :240) still renders related events at src/pages/EventDetails.tsx:855 and inside src/components/NearbyContent.tsx:21,180.",
+      "acceptanceCriteria": [
+        "Both call sites render SocialEventCard",
+        "EventCard.tsx is deleted and nothing imports it",
+        "A check or lint rule fails if a second event card component is added",
+        "The related-events rail is checked in a rendered page at 390px and 1280px"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. Verified by reading imports."
+    },
+    {
+      "id": "WEB-UX-100",
+      "title": "Playgrounds list lags the attractions page it was copied from: whole-card link, no pagination, no filter chips, hand-rolled states",
+      "description": "src/pages/Playgrounds.tsx:770-866 wraps each card in one Link; Attractions.tsx:785-788 documents removing that pattern because a screen reader heard only the name and a button sat inside a link. Playgrounds has no pagination, no ActiveFilterChips, a hand-rolled skeleton (:724-735) and empty state (:744-757), alt text that repeats the name (:780), a hardcoded bg-[#DC143C] badge (:807) and 'Browse by age' buttons with no min-h-11 (:886-892). On both pages the mobile filter sheet puts 'Show N Results' inside the scroller so it scrolls away, and uses vh, which ignores mobile browser chrome (Attractions.tsx:470-513, Playgrounds.tsx:566-595).",
+      "acceptanceCriteria": [
+        "The attraction card is extracted to a shared PlaceCard and both pages use it",
+        "Playgrounds uses CardsGridSkeleton, EmptyState and ActiveFilterChips, and pages its list",
+        "The filter sheet on both pages is a flex column with a pinned footer, sized with dvh or max-h, as the events sheet already is",
+        "Every interactive control on the playground list is at least 44px",
+        "The 'Filters Cleared' toast is removed from the three pages that fire it",
+        "A smoke spec on the fixture backend asserts the Show Results button is in the viewport with the sheet scrolled to the bottom at 390px"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. This is the first step toward WEB-UX-101; Attractions (1116 lines) and Playgrounds (1068) are near copies."
+    },
+    {
+      "id": "WEB-UX-101",
+      "title": "Five list pages have five implementations of filters, chips, sort, paging, loading and error",
+      "description": "Events, restaurants, attractions, playgrounds and hotels each build their own list page. Mobile filters are a bottom sheet on three, an inline bar plus popover on restaurants and a 300px left sheet on hotels (Hotels.tsx:622). Paging is Load more, numbered, Show more or absent. Loading is CardsGridSkeleton on three, hand-rolled on two. The error state is EmptyState with an icon on events and ErrorState elsewhere. Hotels has no map view. About 75 lines of pagination are duplicated in Attractions.tsx:887-964.",
+      "acceptanceCriteria": [
+        "A ListPageShell owns the hero slot, filter sheet with pinned footer, active chips, result count, sort, view toggle and the loading, error and empty switch",
+        "A usePagedList hook owns paging, with one behaviour on mobile and one on desktop across all five pages",
+        "Attractions and Playgrounds are migrated first, then Hotels, then Restaurants and Events, one page per commit",
+        "Each migrated page file shrinks, with before and after line counts in the notes",
+        "URL parameters for existing filters keep working, so shared links and the sitemap do not break",
+        "The existing smoke specs for each page stay green without being weakened"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. Large; run it as several loops, one page each. Depends on WEB-UX-100. Hotels gaining a map view is a feature and can be its own story if it grows."
+    },
+    {
+      "id": "WEB-UX-102",
+      "title": "Five detail pages have five implementations; BackToTop is mounted on 12 pages one at a time",
+      "description": "Event, restaurant, attraction, playground and hotel detail each have their own skeleton, not-found block, breadcrumb and action row. Hotels have no ratings; at-a-glance exists for restaurants and attractions only; 'last updated' shows on events and attractions only; open status is missing on playgrounds. BackToTop is imported by 12 pages individually and is absent on /stay, hotel detail and event detail.",
+      "acceptanceCriteria": [
+        "A DetailPageShell owns breadcrumb, hero, the action row (Save, Share, Directions), the loading and error switch and the not-found block with noindex",
+        "All five detail pages use it, migrated one per commit",
+        "BackToTop is mounted once in src/components/layout/SiteLayout.tsx with a route opt-out, and its position is coordinated with StickyMobileCTA and AccessibilityWidget",
+        "The gaps between types (ratings, at-a-glance, last updated, open status) are each either filled or recorded as deliberate with the reason",
+        "Structured data and canonical tags on each detail page are unchanged, checked by the existing SEO specs"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. Mounting BackToTop once also gives open story WEB-UX-081 one place to fix the overlap with the sticky CTA."
+    },
+    {
+      "id": "WEB-UX-103",
+      "title": "Nearby and related rails show three skeleton cards then vanish, and a failed query looks like 'nothing nearby'",
+      "description": "src/components/NearbyContent.tsx:78-90 reads only data, isLoading and fetchStatus and returns null when there is no content. RelatedContent.tsx, attractions/AttractionEventsRail.tsx, venues/NearbyHotels.tsx, venues/NearbyVenues.tsx and restaurants/RestaurantDeals.tsx have the same shape: no error branch and at least one return null.",
+      "acceptanceCriteria": [
+        "Each rail reports a failed query through handleError with its component name",
+        "A rail either reserves its height while loading or shows no skeleton, so the page does not jump when it resolves empty; CLS on a detail page with empty rails is measured before and after",
+        "The tables and RPCs each rail reads are probed against production, and a rail whose source does not exist is removed or fixed",
+        "A test fails the query for one rail and asserts handleError was called and the rest of the page rendered"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. The missing error branch is verified in code; the layout shift is inferred. Hiding an optional rail on error is fine; hiding the error from us is the defect."
+    },
+    {
+      "id": "WEB-UX-104",
+      "title": "No typeface was chosen: the site renders in whatever the device's system font is",
+      "description": "tailwind.config.ts has no fontFamily and index.html:106 sets the system stack, so headings render in Segoe UI, San Francisco or Roboto depending on the device. The site has no typographic identity of its own.",
+      "acceptanceCriteria": [
+        "The owner picks a display face from two or three rendered options on the real home and event detail pages",
+        "It is self-hosted, subset, loaded with font-display: swap and a metric-matched fallback",
+        "It applies to h1, h2 and card titles through a token; body text stays on the system stack unless the owner decides otherwise",
+        "LCP and CLS on the home page are measured before and after and do not regress past the budgets in CLAUDE.md",
+        "The font's licence allows self-hosting, and the licence is named in the notes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #495. Needs one decision from the owner. The iOS and Android apps would then differ from the web until they follow; say whether they should."
+    },
+    {
+      "id": "WEB-QUAL-020",
+      "title": "28 components are imported nowhere (5,238 lines), two edge functions have no caller, and CLAUDE.md lists a script that does nothing",
+      "description": "An import scan found 28 unimported files under src/components. The largest: WebsiteAnalysisDialog.tsx (517), EventSubmissionManager.tsx (509), SecurityTestingPanel.tsx (498), EventEditor.tsx (352), PermissionGate.tsx (325), admin/ScraperSettings.tsx (269), MicroInteractionDemo.tsx (254), EventPhotoUpload.tsx (248), EventFriendFinder.tsx (246), SecurityMonitoringDashboard.tsx (228), LocalContentSection.tsx (197), GEOContentSection.tsx (187). ai-crawler and scrape-ticketmaster-events have no caller, and enrich-hotels-places has none either. scripts/backfill-coordinates.ts:34-37 is a no-op that CLAUDE.md still lists under Common Commands.",
+      "acceptanceCriteria": [
+        "The import scan is re-run, including files imported only by other orphans, and the final list is in the notes",
+        "Each orphan component is deleted, or kept with a one-line reason",
+        "A check fails when a component under src/components is imported nowhere, with an allowlist",
+        "The uncalled edge functions are either wired to a caller or scheduled for retirement through the deprecation flow in CLAUDE.md, not deleted in the same release",
+        "The backfill-coordinates line is removed from CLAUDE.md, or the script is made to do what the line says",
+        "npm run validate and the smoke lane are green after the deletions"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #495. The scan is conservative. Open story WEB-UX-072 names EventSocialHub and EventFriendFinder; fold it in. WEB-BE-054 already tracks scrape-ticketmaster-events. CLAUDE.md says ai-crawler uses findKnownVenue and a Deno test asserts it, so update that test and the doc if ai-crawler is retired."
+    },
+    {
+      "id": "WEB-CI-043",
+      "title": "npm run check-ui-craft silently skips on Windows, and its baseline says 7 where the real count is 1",
+      "description": "On the Windows dev PC npm run check-ui-craft prints 'could not run the detector (ENOENT) - skipping' and exits clean: scripts/check-ui-craft.mjs calls execFileSync('npx', ...), which does not resolve without a shell on win32. The ratchet has not run on the machine where most work happens. .github/ui-craft-baseline.json says 7; npx impeccable detect src --json returns 1 (src/lib/categoryStyles.ts:139, a from-purple-600 gradient).",
+      "acceptanceCriteria": [
+        "The script resolves npx on win32 (npx.cmd or shell: true) and runs the detector there",
+        "When the detector cannot run, the check fails with the reason instead of skipping",
+        "The baseline is lowered to the measured count, or the one remaining finding is fixed and the baseline is 0",
+        "The check is run on Windows and on the Linux runner, and both outputs are in the notes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #495. impeccable 4.12.0 in regex mode reports that element rules (tiny text, low contrast) did not run on tsx, so a count of 1 is an undercount; a URL scan against a built site would cover those and could be a follow-up."
     }
   ]
 }
