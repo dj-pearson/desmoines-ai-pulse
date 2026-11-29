@@ -15545,7 +15545,7 @@
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #491. Needs one decision from the owner (which colour is the brand). Recommendation: keep the purple as the brand surface, since three of four heroes and the cards already use it, and move --primary to match."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #491. DECIDED 2026-11-29 by the owner: purple (#2D1B69) is the brand surface colour. Declare it as the token, move the Hotels hero to it, and bring --primary into line with it."
     },
     {
       "id": "WEB-UX-093",
