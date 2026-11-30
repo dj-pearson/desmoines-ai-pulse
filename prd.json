@@ -15314,7 +15314,7 @@
     {
       "id": "WEB-OPS-027",
       "title": "Apply the migrations production is missing (everything after about 2026-10-20)",
-      "description": "Roughly 80 migrations merged since late October are not applied in production. The exact cutoff lies between 20261020000005 (its column is present) and 20261102000003 (absent). Until they are applied the November restaurant work (hours refresh, place lookup, openings, verification health, field locks, closure reviews, do-not-ingest) and the event columns price_min, source_detail_url and venue_id do not exist. restaurant_closure_reviews, restaurant_changes and restaurant_do_not_ingest return 42P01.",
+      "description": "Roughly 80 migrations merged since late October are not applied in production. The exact cutoff lies between 20261020000005 (its column is present) and 20261102000003 (absent). Until they are applied the November restaurant work (hours refresh, place lookup, openings, verification health, field locks, closure reviews, do-not-ingest) and the event columns price_min, source_detail_url and venue_id do not exist. restaurant_closure_reviews and restaurant_changes return 42P01.",
       "acceptanceCriteria": [
         "The exact list of unapplied migrations is produced from the production ledger, not inferred, and recorded in the notes",
         "Each pending migration is read for the 'never in a single release' items in CLAUDE.md (drops, renames, NOT NULL tightening, RPC argument removal) and any found are listed for the owner before anything runs",
@@ -15323,8 +15323,8 @@
         "cron.job is read and the notes list which of the scheduled jobs named in the migrations now exist"
       ],
       "priority": 1,
-      "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. OWNER-GATED: this changes production and needs Dj's approval and credentials; an agent prepares the list and the risk read, Dj runs or approves the push. The repo has no workflow that applies migrations, so the path is manual today. Unblocks WEB-BE-082, WEB-BE-084, WEB-BE-087, WEB-BE-088. Related: WEB-QA-017."
+      "passes": true,
+      "notes": "Filed 2026-11-29 from the platform audit. OWNER-GATED: this changes production and needs Dj's approval and credentials; an agent prepares the list and the risk read, Dj runs or approves the push. The repo has no workflow that applies migrations, so the path is manual today. Unblocks WEB-BE-082, WEB-BE-084, WEB-BE-087, WEB-BE-088. Related: WEB-QA-017. DONE 2026-11-29, approved by the owner in session. Ledger read with supabase migration list: 76 pending, 20261028000001 through 20261122000070, last applied 20261020000006, none out of order, none remote-only. Risk read of the 76 (comments stripped): no DROP TABLE, DROP COLUMN, DROP TYPE, RENAME, TRUNCATE or SET NOT NULL; the NOT NULL changes are all DROP NOT NULL; the one top-level DELETE (20261108000037) removes unsubscribe suppressions for readers who re-confirmed; the rest are policy, trigger, grant and cron changes. Applied with supabase db push (CLI 2.98.1) after a dry run that listed the same 76. First run applied 38 and stopped at 20261115000041 with 42P01: public.event_photo_reactions does not exist in production although 20250830013853 and 20251110000010 are in the ledger. That migration now guards its event_photo_reactions statements with to_regclass and skips them with a NOTICE; user_follows policies are unchanged. Second run applied the remaining 38, exit 0. Verified: migration list shows 0 pending; events.price_min, source_detail_url, venue_id, restaurants.hours_checked_at, locked_fields, google_review_count, restaurant_closure_reviews and restaurant_changes all answer through PostgREST; a read-only SQL session found 18 of 18 sampled new and old functions in pg_proc. Migration notices: venue_id backfill linked 1765 of 4229 events and 18 of 31 venues; 22 published submissions had events.date realigned; 0 restaurants were closed by the Google status backfill. cron.job has 73 jobs. Now present and active: restaurant-hours-refresh, restaurant-place-lookup, restaurant-openings-advance, restaurant-verification-health, restaurant-rankings-nightly. They call edge functions that are not deployed until WEB-CI-041 lands, so expect 404s from them until then. Found INACTIVE: backfill-images-events, backfill-images-restaurants, backfill-images-attractions, data-quality-sweeper and 28 agent jobs; whether that is deliberate was not checked. monthly-event-purge is active (WEB-BE-080). NOT met as written: no check-schema:probe figure was captured before the push. After it the probe reports 87 missing in production and 39 in types.ts but missing, but it lists functions as MISSING that pg_proc shows present (toggle_event_reminder, resolve_closure_review, search_events_near_location), each answering PGRST202 to an argument-less POST, so its RPC column cannot be trusted for functions with required arguments; see WEB-DB-009. Correction to the audit: there is no restaurant_do_not_ingest table in the repo; the do-not-ingest list is restaurant_blacklist, which exists in production."
     },
     {
       "id": "WEB-BE-078",
@@ -15410,7 +15410,7 @@
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #487. Depends on WEB-OPS-027: events.source_detail_url returns 42703 in production today. Related to the trap note on WEB-BE-060. A new status field shown to older mobile binaries must be additive (see Backward Compatibility in CLAUDE.md)."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #487. Depends on WEB-OPS-027: events.source_detail_url returns 42703 in production today. Related to the trap note on WEB-BE-060. A new status field shown to older mobile binaries must be additive (see Backward Compatibility in CLAUDE.md). Update 2026-11-29: WEB-OPS-027 is done, the migrations are applied."
     },
     {
       "id": "WEB-BE-083",
@@ -15438,7 +15438,7 @@
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #488. Counts measured 2026-11-29. Price storage depends on WEB-OPS-027 (events.price_min returns 42703). Check SeatGeek's terms for image use before reusing performer images."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #488. Counts measured 2026-11-29. Price storage depends on WEB-OPS-027 (events.price_min returns 42703). Check SeatGeek's terms for image use before reusing performer images. Update 2026-11-29: WEB-OPS-027 is done, the migrations are applied."
     },
     {
       "id": "WEB-BE-085",
@@ -15453,7 +15453,7 @@
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #489. All paths under supabase/functions/. Rejecting unknown keys is a tightening: both callers are internal, so confirm no mobile binary or admin button calls backfill-images with the old shape before shipping it. Reaches production only after WEB-CI-041."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #489. All paths under supabase/functions/. Rejecting unknown keys is a tightening: both callers are internal, so confirm no mobile binary or admin button calls backfill-images with the old shape before shipping it. Reaches production only after WEB-CI-041. Update 2026-11-29: cron.job in production shows backfill-images-events, backfill-images-restaurants and backfill-images-attractions INACTIVE (only backfill-images-hotels is active). Find out why before relying on them."
     },
     {
       "id": "WEB-BE-086",
@@ -15483,7 +15483,7 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. Counts measured 2026-11-29. Depends on WEB-CI-041 and WEB-OPS-027. At 25 a day a full pass takes about 20 days; decide whether the first fill should run faster. Extends WEB-BE-073."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. Counts measured 2026-11-29. Depends on WEB-CI-041 and WEB-OPS-027. At 25 a day a full pass takes about 20 days; decide whether the first fill should run faster. Extends WEB-BE-073. Update 2026-11-29: WEB-OPS-027 is done, the migrations are applied."
     },
     {
       "id": "WEB-BE-088",
@@ -15492,14 +15492,14 @@
       "acceptanceCriteria": [
         "A weekly job runs a grid of small-radius Places searches over the metro and writes candidates to a review queue, not straight to the public table",
         "A partial unique index on google_place_id stops the same place being inserted twice, added without breaking existing rows",
-        "restaurant_do_not_ingest is honoured, so a rejected candidate is not proposed again",
+        "restaurant_blacklist (the do-not-ingest list) is honoured, so a rejected candidate is not proposed again",
         "The admin can approve or reject candidates in one screen, and approval runs enrichment",
         "The opening scraper's duplicate check matches on google_place_id or normalized name, with a test for the rewritten-location case",
         "The out-of-area and malformed city rows are listed for the owner to fix or remove"
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. Depends on WEB-OPS-027 (restaurant_do_not_ingest returns 42P01). State the Places cost per weekly run as measured or as an estimate. Extends WEB-BE-073 ('discovery pass open')."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. WEB-OPS-027 is done (2026-11-29); the do-not-ingest list is restaurant_blacklist, which exists in production. An earlier version of this story named a restaurant_do_not_ingest table that does not exist. State the Places cost per weekly run as measured or as an estimate. Extends WEB-BE-073 ('discovery pass open')."
     },
     {
       "id": "WEB-BE-089",
@@ -15753,6 +15753,21 @@
       "priority": 3,
       "passes": false,
       "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #495. impeccable 4.12.0 in regex mode reports that element rules (tiny text, low contrast) did not run on tsx, so a count of 1 is an undercount; a URL scan against a built site would cover those and could be a follow-up."
+    },
+    {
+      "id": "WEB-DB-009",
+      "title": "Production is missing event_photo_reactions though its migrations are in the ledger, and the schema probe calls existing functions missing",
+      "description": "On 2026-11-29 migration 20261115000041 failed in production with 42P01 on public.event_photo_reactions. The migrations that create it (20250830013853, 20251110000010) are both recorded as applied, so the ledger and the schema disagree. The same day npm run check-schema:probe listed functions as MISSING that a read-only SQL session found in pg_proc (toggle_event_reminder, resolve_closure_review, search_events_near_location, set_restaurant_field_locks and others): an argument-less POST to a function with required arguments answers PGRST202 with no hint, which the probe reads as absent. Its totals (87 missing in production, 39 in types.ts but missing) therefore overstate.",
+      "acceptanceCriteria": [
+        "Every table and column the applied migrations should have created is compared with production through a read-only SQL session, and the differences are listed in the notes",
+        "For event_photo_reactions and anything else found missing, the owner decides: recreate by a new additive migration, or retire the code that reads it; the choice is recorded",
+        "The probe decides whether a function exists from the catalogue (a SECURITY DEFINER RPC over pg_proc, or PostgREST signature hints), not from an argument-less call, and reports required-argument functions correctly",
+        "A test gives the probe a function with required arguments and asserts it is reported as present, with a control for a function that does not exist",
+        "The claim in CLAUDE.md that the probe has zero false positives is corrected or re-earned, and the probe is re-run with the new totals in the notes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 while applying WEB-OPS-027. The cause of the PGRST202 answers was not established: it may be the argument-less call, or a stale PostgREST schema cache after 76 migrations of DDL, though long-standing functions such as toggle_event_reminder answered the same way. Check which before changing the probe. Related: WEB-QA-017, WEB-CI-042. 20261115000041 now guards the missing table with to_regclass."
     }
   ]
 }
