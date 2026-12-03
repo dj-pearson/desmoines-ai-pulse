@@ -54,7 +54,9 @@
 import { serve } from 'https://deno.land/std@0.190.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
+import { assertionExchangeBody, GOOGLE_TOKEN_URL, signGoogleAssertion } from '../_shared/googleServiceAccount.ts';
 import { checkPubSubOidcClaims, type PubSubOidcClaims } from '../_shared/pubsubOidc.ts';
+import { assertAllowedJwsAlg } from '../_shared/signatureAlgorithms.ts';
 import {
   confirmVoidedPurchase,
   isTransientHttpStatus,
@@ -72,7 +74,6 @@ const INSIDER_PRODUCT_IDS = new Set(['insider_monthly']);
 const VIP_PRODUCT_IDS = new Set(['vip_monthly']);
 
 const GOOGLE_API_BASE = 'https://androidpublisher.googleapis.com/androidpublisher/v3';
-const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_OAUTH_CERTS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 
 // RTDN subscriptionNotification.notificationType enum
@@ -142,15 +143,6 @@ interface GoogleSubscriptionPurchase {
 // ---------------------------------------------------------------------------
 // Base64 helpers
 // ---------------------------------------------------------------------------
-
-function base64UrlEncode(data: Uint8Array): string {
-  const base64 = btoa(String.fromCharCode(...data));
-  return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function base64UrlEncodeString(str: string): string {
-  return base64UrlEncode(new TextEncoder().encode(str));
-}
 
 function base64UrlDecode(b64url: string): Uint8Array {
   const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
@@ -224,9 +216,7 @@ async function verifyOidcToken(
   if (parts.length !== 3) throw new Error('Invalid JWT format');
 
   const header = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0])));
-  if (header.alg !== 'RS256') {
-    throw new Error(`Unsupported OIDC alg: ${header.alg}`);
-  }
+  assertAllowedJwsAlg('googlePubSub', header.alg, 'OIDC');
 
   const jwks = await fetchGoogleJwks();
   const jwk = jwks.find((k) => k.kid === header.kid);
@@ -270,51 +260,15 @@ interface ServiceAccountKey {
   private_key: string;
 }
 
-async function importServiceAccountKey(pemContents: string): Promise<CryptoKey> {
-  const stripped = pemContents
-    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
-    .replace(/-----END PRIVATE KEY-----/g, '')
-    .replace(/\\n/g, '')
-    .replace(/\s+/g, '');
-
-  const binaryDer = Uint8Array.from(atob(stripped), (c) => c.charCodeAt(0));
-  return crypto.subtle.importKey(
-    'pkcs8',
-    binaryDer,
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-}
-
 async function getGoogleAccessToken(sa: ServiceAccountKey): Promise<string> {
-  const privateKey = await importServiceAccountKey(sa.private_key);
-  const now = Math.floor(Date.now() / 1000);
-  const header = { alg: 'RS256', typ: 'JWT' };
-  const payload = {
-    iss: sa.client_email,
-    scope: 'https://www.googleapis.com/auth/androidpublisher',
-    aud: GOOGLE_TOKEN_URL,
-    iat: now,
-    exp: now + 60 * 60,
-  };
-  const signingInput = `${base64UrlEncodeString(JSON.stringify(header))}.${base64UrlEncodeString(JSON.stringify(payload))}`;
-  const sig = await crypto.subtle.sign(
-    'RSASSA-PKCS1-v1_5',
-    privateKey,
-    new TextEncoder().encode(signingInput),
-  );
-  const jwt = `${signingInput}.${base64UrlEncode(new Uint8Array(sig))}`;
+  const jwt = await signGoogleAssertion(sa, 'https://www.googleapis.com/auth/androidpublisher');
 
   let res: Response;
   try {
     res = await fetchWithTimeout(GOOGLE_TOKEN_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-        assertion: jwt,
-      }),
+      body: assertionExchangeBody(jwt),
     });
   } catch (err) {
     // Network error / timeout reaching Google's OAuth endpoint — transient.

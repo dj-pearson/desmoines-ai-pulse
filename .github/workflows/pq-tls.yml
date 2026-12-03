@@ -1,0 +1,48 @@
+# Post-quantum TLS key exchange (WEB-SEC-086)
+# Measures whether each host we serve or call accepts hybrid X25519MLKEM768
+# and fails when one recorded as PQ in pq-tls-baseline.json stops. Runs here,
+# not in a cloud dev container, because those re-terminate TLS at an egress
+# proxy, which the script reports as "Unavailable - intercepted". No
+# dependencies and no secrets: the script uses only node:tls.
+
+name: PQ TLS Check
+
+on:
+  schedule:
+    - cron: '17 13 * * 1' # Mondays 13:17 UTC
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/check-pq-tls.mjs
+      - pq-tls-baseline.json
+      - .github/workflows/pq-tls.yml
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Counter-test (local PQ and classical-only servers)
+        run: node scripts/__tests__/check-pq-tls.test.mjs
+
+      - name: Measure hosts
+        run: |
+          node scripts/check-pq-tls.mjs --json > pq-tls-result.json || true
+          node scripts/check-pq-tls.mjs
+
+      - name: Keep the measurement
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pq-tls-result
+          path: pq-tls-result.json
+          retention-days: 90

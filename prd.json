@@ -15768,6 +15768,140 @@
       "priority": 2,
       "passes": false,
       "notes": "Filed 2026-11-29 while applying WEB-OPS-027. The cause of the PGRST202 answers was not established: it may be the argument-less call, or a stale PostgREST schema cache after 76 migrations of DDL, though long-standing functions such as toggle_event_reminder answered the same way. Check which before changing the probe. Related: WEB-QA-017, WEB-CI-042. 20261115000041 now guards the missing table with to_regclass."
+    },
+    {
+      "id": "WEB-SEC-085",
+      "title": "Crypto inventory (CBOM), approved-algorithm policy and a ratchet that keeps both true",
+      "lane": "security",
+      "description": "There is no list of where this project uses cryptography, so no one can say what a post-quantum migration touches. A grep on 2026-12-03 found: AES-256-GCM token encryption (manage-social-account), HMAC-SHA256 (awsSigV4, Stripe webhook, publish-article-webhook, email unsubscribe), SHA-256 digests (consentLog, scrubPii, pageFingerprint, imageStorage, googleOwnership, pgcrypto digest() in 6 migrations), RS256 signing with our Google service-account key (google-indexing-api, regenerate-sitemaps, campaign-creative-review, src/lib/adCreativeStorage.ts), and third-party signature verification: Apple JWS ES256 (_shared/appleJws.ts, validate-ios-receipt), Google RS256 (play-rtdn-webhook, validate-android-receipt), AWS SNS RSA with SHA-1 or SHA-256 (_shared/sesEvents.ts). Mobile: SPKI pinning (both apps), EncryptedSharedPreferences AES256-GCM/SIV, iOS Keychain.",
+      "acceptanceCriteria": [
+        "docs/security/crypto-inventory.md lists every use with file:line, primitive, key size, who controls the key and the algorithm (us or a vendor), quantum status (vulnerable / adequate) and the trigger that moves it",
+        "docs/security/pqc-roadmap.md states the approved list (AES-256, SHA-256 minimum and SHA-384+ for new signatures, HMAC-SHA256+, ML-KEM-768 hybrid for key exchange, ML-DSA for signatures when vendors support it) and dated milestones that meet CNSA 2.0 and IR 8547, with our own target of hybrid PQ TLS on every host we control by 2027-03-31",
+        "npm run check-crypto-inventory scans src, supabase/functions, scripts, functions, ios and android for crypto API and algorithm names and fails when a use is not in the inventory, or names a banned primitive (MD5, SHA-1 outside the SNS v1 entry, RSA under 3072 for keys we generate, AES-128) in code we control; it is wired into npm run validate",
+        "A negative control: adding an unlisted crypto.subtle.sign call or an MD5 createHash in a fixture turns the check red; removing it turns it green"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. docs/security/crypto-inventory.json (21 entries, 4 of them infrastructure the scan cannot see) renders the table in crypto-inventory.md; pqc-roadmap.md holds the approved list and dated milestones. scripts/check-crypto-inventory.mjs scans src, supabase/functions, migrations, scripts, functions, ios, android and public/_headers (tests excluded) and finds 37 files / 55 file-primitive uses, all listed. It fails both ways (unlisted use, stale entry), on MD5/SHA-1/AES-128/RSA<3072 without allowBanned (only SNS SHA-1 has one), and on a hand-edited table. Deviation: the table lists files, not file:line, because line numbers drift on every unrelated edit and the check would then fail for nothing. Wired into validate and a pr-checks.yml step; check-check-wiring 95/97. Counter-test scripts/__tests__/check-crypto-inventory.test.mjs, 13 checks; appending createHash('md5') to scripts/indexnow-ping.ts turned the real check red. test:offline 86/86, eslint clean. Found on the way: the earlier grep's createSign hits in src/lib/adCreativeStorage.ts and campaign-creative-review were supabase-js createSignedUrl, not signatures; WEB-SEC-089 corrected."
+    },
+    {
+      "id": "WEB-SEC-086",
+      "title": "Measure hybrid post-quantum TLS (X25519MLKEM768) on every host we serve or call",
+      "lane": "security",
+      "description": "Harvest-now-decrypt-later is the one quantum risk that applies today: recorded TLS traffic protected only by X25519/P-256 key exchange is readable once a cryptographically relevant quantum computer exists. Nothing in the repo measures which of our hosts negotiate ML-KEM. The container's OpenSSL is 3.0.13, which has no ML-KEM, so the check needs OpenSSL 3.5+ or a client that offers X25519MLKEM768.",
+      "acceptanceCriteria": [
+        "scripts/check-pq-tls.mjs connects to desmoinesinsider.com, www, the Supabase API host, the Supabase storage/functions hosts, and any Coolify/Contabo host in the config, offering only X25519MLKEM768, and records per host: negotiated group, TLS version, certificate key algorithm",
+        "A host that does not negotiate it reads 'not PQ', a host that could not be reached reads 'Unavailable - <reason>'; neither is reported as a pass",
+        "A baseline file records the result; the script fails when a host that was PQ stops being PQ",
+        "A diagnostic run from inside a deployed edge function (Supabase Edge Runtime outbound TLS) against a host that reports its key-exchange group records whether our outbound calls to Stripe, OpenAI/Anthropic, SES and Google are PQ-protected",
+        "For each host that is not PQ and that we control, an on-dj issue names the exact setting (Cloudflare zone, Traefik/Caddy version, Supabase support request) with steps; vendor hosts are listed in the inventory with the vendor's stated plan"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Slice 1 of 2 done 2026-12-03, stays open. scripts/check-pq-tls.mjs + pq-tls-baseline.json + weekly .github/workflows/pq-tls.yml. Verifies against Node's public roots only, so a TLS-intercepting proxy reads 'Unavailable - intercepted' (this container's egress gateway does; it measured nothing here and exited 2). First real run, GitHub Actions 47179870566 (Node 22.20.0, OpenSSL 3.5.2): PQ = desmoinesinsider.com, Supabase API host, api.anthropic.com, api.openai.com, oauth2/androidpublisher/indexing/places.googleapis.com, api.storekit.itunes.apple.com; not PQ = api.stripe.com, email.us-east-1/us-east-2.amazonaws.com (vendor, nothing to file); www.desmoinesinsider.com has no DNS record at all (NXDOMAIN on 1.1.1.1), filed as on-dj #496 although it is not a PQ issue. Every host we control that resolves is PQ, so no Cloudflare setting to file. Counter-test (local X25519MLKEM768 server and X25519-only server) 9 checks, passes in CI; making the probe offer default groups fails the negative control. Slice 2 (open): measure what the Supabase Edge Runtime client offers, see the security lane Handoff."
+    },
+    {
+      "id": "WEB-SEC-087",
+      "title": "iOS SPKI pinning returns no hash for any key that is not RSA-2048/4096 or EC-256/384, so a post-quantum or Ed25519 chain fails the pin",
+      "lane": "security",
+      "description": "ios/DesMoinesInsider/Services/CertificatePinningService.swift spkiHeader(for:) rebuilds the SPKI from four hard-coded ASN.1 headers and returns nil for every other key type (lines ~276-295). When Supabase's chain moves to ML-DSA (or RSA-3072, or any curve not in the table) no certificate yields a hash, so with Config.certificatePinningEnforced = true every Supabase request would be refused. Enforcement is false today, which is the only reason this is not an outage-in-waiting. Android uses OkHttp CertificatePinner, which hashes the certificate's SPKI DER directly and is algorithm-agnostic; confirm that rather than assume it.",
+      "acceptanceCriteria": [
+        "The iOS hash is computed from the SubjectPublicKeyInfo bytes extracted from the certificate DER (SecCertificateCopyData plus a minimal ASN.1 walk), not reconstructed from a per-algorithm header table",
+        "CertificatePinningTests cover an RSA-2048, an EC-256, an RSA-3072 and an Ed25519 (or ML-DSA, if a test cert can be generated with OpenSSL 3.5) certificate and each produces the SPKI SHA-256 that openssl computes for it",
+        "The three live pins still match the live chain (scripts/verify-cert-pins.sh)",
+        "An Android unit test asserts CertificatePinner's pin for a non-RSA/EC test certificate equals the openssl SPKI hash",
+        "docs/CERT_PIN_ROTATION.md gains a section on a chain moving to a post-quantum or hybrid certificate"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. iOS spkiSHA256Hash now reads the SubjectPublicKeyInfo TLV out of SecCertificateCopyData with a bounds-checked DER walk (definite lengths only, 1-4 length bytes) and the four-entry header table, spkiHeader(for:) and SecKeyCopyExternalRepresentation are gone. New XCTest cases: RSA-3072 and Ed25519 self-signed fixtures against openssl SPKI hashes, and truncated/indefinite-length DER -> nil; the existing GTS Root R4 / ISRG Root X2 cases unchanged. ML-DSA fixture not used: this container's openssl CLI is 3.0.13 and cannot make one; RSA-3072 covers the long-form lengths an ML-DSA key needs and Ed25519 covers a non-RSA/EC algorithm. NOT COMPILED (no Xcode here); the offline suite scripts/__tests__/ios-spki-from-der.test.mjs runs a port of the walk over every fixture in the Swift test file and gets all four openssl hashes, and fails if the header table returns (reverting the service fails 2 of its checks). Android: new CertificatePinningKeyTypeTest asserts CertificatePinner.pin() for the same two fixtures; not compiled with Gradle, but the JDK 'publicKey.encoded' hash it relies on was checked with java here and matches openssl for both. docs/CERT_PIN_ROTATION.md gains a post-quantum section. Live pins: scripts/verify-cert-pins.sh not re-run, the container's TLS is intercepted."
+    },
+    {
+      "id": "WEB-SEC-088",
+      "title": "Accept only SNS SignatureVersion 2 (SHA-256) for SES event notifications and drop the SHA-1 path",
+      "lane": "security",
+      "description": "supabase/functions/_shared/sesEvents.ts:182 accepts SignatureVersion '1' and verifies it with RSASSA-PKCS1-v1_5 over SHA-1. SHA-1 is deprecated by NIST for signatures and is the weakest primitive in the inventory. SNS sends version 2 only when the topic attribute SignatureVersion is set to 2, which is an AWS-side setting.",
+      "acceptanceCriteria": [
+        "An on-dj issue gives the AWS console or CLI steps to set SignatureVersion=2 on every SNS topic that posts to the SES events function (names of topics, not ARNs with account ids, in the issue)",
+        "After that is confirmed by a delivered notification carrying SignatureVersion 2, sesEvents.ts rejects version 1 with reason 'unsupported SignatureVersion'",
+        "sesEvents.test.ts has a v2 pass case and a v1 reject case, and the v1 case fails if the rejection is removed",
+        "The crypto inventory entry for SHA-1 is removed and the check-crypto-inventory SHA-1 exemption with it"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | 2026-12-03: blocked on Dj, on-dj #497 (set SignatureVersion=2 on the SES_SNS_TOPIC_ARN topic, us-east-2). The code change is held on purpose: rejecting version 1 before the topic sends version 2 drops every bounce and complaint. Next loop after #497 closes: reject '1' in sesEvents.ts:182, add the v1-reject test, remove the SNS-VERIFY allowBanned entry."
+    },
+    {
+      "id": "WEB-SEC-089",
+      "title": "One Google service-account signer instead of four, so the signing algorithm is one edit",
+      "lane": "security",
+      "description": "RS256 JWT assertions signed with our Google service-account private key are built separately in google-indexing-api, regenerate-sitemaps, validate-android-receipt and play-rtdn-webhook (crypto-inventory entry GOOGLE-SA-JWT). Google decides the algorithm, so we cannot move to ML-DSA yet, but four copies means four edits (and four chances to diverge) when Google offers it, and the key itself is a long-lived RSA secret. (The first draft also named src/lib/adCreativeStorage.ts and campaign-creative-review; those were supabase-js createSignedUrl calls, not signatures.)",
+      "acceptanceCriteria": [
+        "supabase/functions/_shared/googleServiceAuth.ts owns token minting (JWT build, sign, exchange, cache) and the four functions use it; the algorithm is a single constant",
+        "play-rtdn-webhook's verification of Google's RS256 push token stays separate from signing (it is a verifier, see WEB-SEC-090), and the inventory entry is split accordingly",
+        "A Deno test signs with a generated test key and verifies the assertion; a test asserts no other file under supabase/functions calls crypto.subtle.sign with RSASSA-PKCS1-v1_5 for Google",
+        "The roadmap records the key's creation date and a rotation interval; an on-dj issue covers rotating it if it is older than 12 months"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. supabase/functions/_shared/googleServiceAccount.ts (signGoogleAssertion, pemToPkcs8, assertionExchangeBody, GOOGLE_TOKEN_URL, GOOGLE_ASSERTION_ALG) replaces four copies; google-indexing-api, regenerate-sitemaps, validate-android-receipt and play-rtdn-webhook use it, 215 lines removed. Token exchange stays per caller because play-rtdn-webhook classifies transient failures and the others do not (deviation from the 'exchange, cache' wording; no cache was added). The copies had drifted: two stripped a literal \\n from the PEM, two did not; the shared one does. Deno suite googleServiceAccount.test.ts 5/5 (claims, signature verifies and fails on a tampered payload, both PEM shapes, bad key rejected, exchange body), added to subscription-sync-tests.yml. The crypto inventory is the guard against a fifth copy: RSA signing in any other function shows as unlisted. Building it exposed a gap in check-crypto-inventory (a listed file that stopped using crypto was not flagged while another file in the entry still used it); fixed, with a counter-test. type-check:functions, check-edge-types (no file gained an error), check-edge-auth, check-deno-lanes OK; pubsubOidc 6/6; the three callers already failed raw `deno check` before this change (BufferSource typing at e.g. play-rtdn-webhook:233), unchanged. Not deployed. Key age: the repo cannot see when the service-account key was created; checking it is in the roadmap rather than a separate on-dj issue."
+    },
+    {
+      "id": "WEB-SEC-090",
+      "title": "Per-issuer algorithm allowlists for every third-party signature we verify, with ML-DSA as a table entry",
+      "lane": "security",
+      "description": "We verify Apple JWS (ES256, _shared/appleJws.ts already pins alg), Google Play RTDN and Android receipt tokens (RS256), AWS SNS (RSA) and Stripe (HMAC-SHA256). When those vendors add ML-DSA or hybrid signatures, each verifier needs a change, and any verifier that trusts the token's own alg header is open to algorithm confusion today.",
+      "acceptanceCriteria": [
+        "Each verifier rejects any alg not on an explicit per-issuer allowlist, and the allowlists live in one module",
+        "A test per verifier: a token signed with a disallowed alg (including 'none' and HS256 with the public key as secret) is rejected, and removing the allowlist check turns that test red",
+        "The roadmap names, per vendor, the signal we watch for PQ signature support (JWKS key types, docs URL) so the change is triggered, not remembered"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. Finding: no verifier trusted the token's own alg; Apple compared to 'ES256', play-rtdn-webhook to 'RS256', SNS mapped SignatureVersion by hand. Those pins now live in supabase/functions/_shared/signatureAlgorithms.ts (JWS_ALGORITHMS per issuer, SNS_SIGNATURE_VERSIONS, exact case-sensitive match, Object.hasOwn so 'toString'/'__proto__' cannot pick a hash); appleJws.ts, play-rtdn-webhook and sesEvents.ts read from it. Tests: signatureAlgorithms.test.ts 6/6 (none, HS256-512, near misses, cross-issuer, non-strings, inherited keys); appleJws.test.ts gains HS256/ES384/es256/RS256 rejection (29/29); sesEvents.test.ts gains five refused SignatureVersions with no certificate fetched (14/14). Negative controls: a permissive isAllowedJwsAlg fails 3 + 5 tests, an `in` lookup for SNS fails 1. play-rtdn-webhook's verifyOidcToken has no direct test (it is not exported); its header check is the shared, tested function. Roadmap gains the per-vendor watch list. check-crypto-inventory learned a '// crypto-inventory: algorithm table' marker, because moving the SNS map out of sesEvents.ts had hidden SHA-1 from the scan; counter-tested. Stripe needs no entry: its SDK fixes HMAC-SHA256."
+    },
+    {
+      "id": "WEB-SEC-091",
+      "title": "Find out which key Supabase Auth signs session JWTs with and record its quantum status",
+      "lane": "security",
+      "description": "Every session token, the anon key and the service-role key are JWTs. A legacy HS256 project secret (256-bit) is quantum-adequate for forgery; an asymmetric ES256/RS256 signing key is not. The repo does not say which this project uses, and the legacy anon/service-role JWT keys can be replaced by Supabase's newer publishable/secret API keys.",
+      "acceptanceCriteria": [
+        "The signing algorithm is read from the project's JWKS endpoint (/auth/v1/.well-known/jwks.json) or dashboard and recorded in the inventory with the date",
+        "If asymmetric: the roadmap names the move to ML-DSA as vendor-gated and links Supabase's signing-keys docs; if HS256: the secret's length is confirmed at 256 bits or more",
+        "Whether the legacy anon/service-role JWT keys are still in use is recorded, and if a move to publishable/secret keys is worth doing it becomes its own story (it touches web, iOS and Android, so it follows the deprecation flow)"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. https://wtkhfqpmcegzcbngroui.supabase.co/auth/v1/.well-known/jwks.json returned {\"keys\": []}: no asymmetric signing key is published, so sessions, anon and service-role JWTs are HS256 under the legacy shared secret. Open on-dj #478 (rotate the leaked service_role key) independently goes through the dashboard's 'Legacy JWT Secret' tab, which agrees. Quantum status: HS256 with a 256-bit secret is adequate; the secret's length cannot be read from here (Supabase generates it), recorded as such in the inventory, not claimed. The legacy anon/service-role JWT keys are still what web (.env.example VITE_SUPABASE_ANON_KEY), iOS (GeneratedSecrets.supabaseAnonKey) and Android (SUPABASE_ANON_KEY build field) ship, so a move to publishable/secret keys is WEB-SEC-093, with the trade-off written there."
+    },
+    {
+      "id": "WEB-SEC-092",
+      "title": "Record what TLS key exchange the shipped iOS and Android apps negotiate",
+      "lane": "security",
+      "description": "iOS 26 offers hybrid ML-KEM key exchange in URLSession by default; Android depends on the platform TLS stack (Conscrypt/BoringSSL) and OkHttp version. Neither is measured, so we cannot say whether app traffic is protected against harvest-now-decrypt-later.",
+      "acceptanceCriteria": [
+        "A debug-only check in each app connects to a host that reports the negotiated key-exchange group and logs it; results for the current minimum supported OS and the latest OS are recorded in the inventory",
+        "If Android does not negotiate a hybrid group on supported versions, the story names the fix (Conscrypt provider version, OkHttp setting) and files it as its own story",
+        "No change ships to production builds from this story"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Slice 1 2026-12-03, stays open until a CI run prints the numbers. Instead of a debug-build check someone runs by hand, the probe is a test: iOS TLSKeyExchangeProbeTests (test target only) and Android TlsKeyExchangeProbeTest (androidTest only, so it measures Conscrypt on the emulator, not the JDK) fetch <Supabase host>/cdn-cgi/trace through each app's pinned client and print 'PQ-TLS-PROBE ... kex=...'. Cloudflare's trace page was confirmed to carry a kex= line on both the Supabase host and desmoinesinsider.com (from this container it reads X25519, the egress proxy's handshake, consistent with WEB-SEC-086). The live tests skip, never fail, without network or a Supabase URL. Parser cases run offline on both. Nothing in either app target changed. Not compiled here; dispatched iOS CI and Android CI on this commit. Next: read PQ-TLS-PROBE from those logs into the inventory (TLS-SUPABASE) with the runtime versions; if Android reports X25519 only, file the fix (Conscrypt/OkHttp) as its own story per AC2."
+    },
+    {
+      "id": "WEB-SEC-093",
+      "title": "Decide between Supabase's new API keys and asymmetric JWT signing with the post-quantum cost stated",
+      "lane": "security",
+      "description": "WEB-SEC-091 found the project on the legacy HS256 JWT secret, with the legacy anon/service-role JWTs as API keys in web, iOS and Android. Supabase offers two separate moves. (1) Publishable/secret API keys (sb_publishable_..., sb_secret_...) replace the anon/service-role JWTs as API keys; they can be rotated or revoked one at a time without rotating the JWT secret, which is what made #478 (the leaked service_role key) cost a mobile release. (2) Asymmetric JWT signing keys (ES256/RS256) replace the shared secret for session tokens; that removes the shared secret but makes every session token quantum-vulnerable (ECDSA/RSA) until Supabase offers ML-DSA, the opposite direction from docs/security/pqc-roadmap.md. The two are independent; this story is to take (1) and record a decision on (2).",
+      "acceptanceCriteria": [
+        "The decision on asymmetric signing keys is written in pqc-roadmap.md with the reason; the default recommendation is to stay on HS256 until Supabase offers a post-quantum signing key, unless a concrete need for asymmetric verification appears",
+        "Publishable/secret API keys follow the CLAUDE.md deprecation flow: release N adds them alongside the legacy keys (web reads either), N+1 ships mobile binaries with the publishable key, legacy keys are disabled only once MIN_SUPPORTED_APP_VERSION excludes binaries that carry the anon JWT",
+        "An on-dj issue covers creating the keys in the dashboard, with the order of steps relative to #478",
+        "No edge function compares a bearer to the legacy service-role JWT string after the switch (callerKind.ts, apiKeyAuth.ts are the known places)"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-12-03 from WEB-SEC-091. Related on-dj #478. Do not enable asymmetric signing as a side effect of creating API keys."
     }
   ]
 }

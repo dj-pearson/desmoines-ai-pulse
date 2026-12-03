@@ -242,83 +242,86 @@ final class CertificatePinningService: NSObject, URLSessionDelegate {
 
     // MARK: - SPKI Hash Extraction
 
-    /// ASN.1 SubjectPublicKeyInfo headers by (key algorithm, key size in bits).
+    /// Base64 SHA-256 of the certificate's DER-encoded SubjectPublicKeyInfo --
+    /// the same bytes `openssl x509 -pubkey -noout | openssl pkey -pubin
+    /// -outform der | openssl dgst -sha256` hashes.
     ///
-    /// `SecKeyCopyExternalRepresentation` returns only the *raw* key material
-    /// (PKCS#1 `RSAPublicKey` for RSA, the X9.63 EC point for elliptic curves),
-    /// NOT the DER-encoded SubjectPublicKeyInfo. The pinned hashes are SPKI
-    /// hashes (generated via `openssl … pkey -pubin -outform der | dgst -sha256`),
-    /// which cover the full SPKI structure including the AlgorithmIdentifier.
-    /// To reproduce that hash we must prepend the matching algorithm-identifier
-    /// header to the raw key bytes before hashing. These header constants are the
-    /// canonical values used by TrustKit / OWASP pinning implementations.
-    private static let spkiHeaders: [String: [UInt8]] = [
-        "RSA-2048": [
-            0x30, 0x82, 0x01, 0x22, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86,
-            0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x82, 0x01, 0x0f, 0x00,
-        ],
-        "RSA-4096": [
-            0x30, 0x82, 0x02, 0x22, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86,
-            0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x82, 0x02, 0x0f, 0x00,
-        ],
-        "EC-256": [
-            0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02,
-            0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03,
-            0x42, 0x00,
-        ],
-        "EC-384": [
-            0x30, 0x76, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02,
-            0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22, 0x03, 0x62, 0x00,
-        ],
-    ]
-
-    /// Resolves the SPKI header for a public key from its algorithm + size.
-    private func spkiHeader(for publicKey: SecKey) -> [UInt8]? {
-        guard let attrs = SecKeyCopyAttributes(publicKey) as? [CFString: Any],
-              let keyType = attrs[kSecAttrKeyType] as? String,
-              let keySize = attrs[kSecAttrKeySizeInBits] as? Int else { return nil }
-
-        // The CFString algorithm constants can't be referenced directly inside a
-        // `case` pattern: `kSecAttrKeyTypeRSA as String` is parsed as an `as` cast
-        // pattern (CFString can't match a String value), and a bare local constant
-        // would bind rather than match. Compare against the bridged Strings via a
-        // `where` clause instead.
-        let rsaKeyType = kSecAttrKeyTypeRSA as String
-        let ecKeyType = kSecAttrKeyTypeECSECPrimeRandom as String
-
-        switch (keyType, keySize) {
-        case (let type, 2048) where type == rsaKeyType: return Self.spkiHeaders["RSA-2048"]
-        case (let type, 4096) where type == rsaKeyType: return Self.spkiHeaders["RSA-4096"]
-        case (let type, 256) where type == ecKeyType: return Self.spkiHeaders["EC-256"]
-        case (let type, 384) where type == ecKeyType: return Self.spkiHeaders["EC-384"]
-        default: return nil
+    /// The SPKI is read straight out of the certificate DER (WEB-SEC-087).
+    /// Until 2026-12-03 it was rebuilt from `SecKeyCopyExternalRepresentation`
+    /// plus a hard-coded AlgorithmIdentifier header for four key types
+    /// (RSA-2048/4096, EC P-256/384), and every other key -- RSA-3072, Ed25519,
+    /// and any post-quantum or hybrid key such as ML-DSA -- returned nil. A nil
+    /// hash matches no pin, so the day Supabase's chain moved to such a key,
+    /// enforcement would have refused every Supabase request. Reading the bytes
+    /// the certificate already carries works for every algorithm, including
+    /// ones that do not exist yet.
+    ///
+    /// Internal rather than private so CertificatePinningTests can compare it
+    /// with openssl for real certificates of several key types.
+    func spkiSHA256Hash(of certificate: SecCertificate) -> String? {
+        let der = SecCertificateCopyData(certificate) as Data
+        guard let spki = Self.subjectPublicKeyInfo(fromCertificateDER: der) else {
+            AppLogger.network.error("SPKI pinning: certificate DER did not parse; skipping cert")
+            return nil
         }
+        return Data(SHA256.hash(data: spki)).base64EncodedString()
     }
 
-    /// Computes the base64 SHA-256 of a certificate's DER-encoded SubjectPublicKeyInfo.
-    /// Internal rather than private so CertificatePinningTests can assert the
-    /// header reconstruction below against real certificates. It is the part
-    /// most likely to be silently wrong, and a wrong hash matches nothing.
-    func spkiSHA256Hash(of certificate: SecCertificate) -> String? {
-        guard let publicKey = SecCertificateCopyKey(certificate) else { return nil }
+    /// The complete SubjectPublicKeyInfo TLV (tag, length and value) from an
+    /// X.509 certificate, or nil if the DER is not shaped like one.
+    ///
+    ///   Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signature }
+    ///   TBSCertificate ::= SEQUENCE {
+    ///     [0] version OPTIONAL, serialNumber, signature, issuer, validity,
+    ///     subject, subjectPublicKeyInfo, ... }
+    ///
+    /// Only definite-length DER is accepted (X.509 requires DER), and every
+    /// length is bounds-checked, so a malformed certificate yields nil rather
+    /// than a read past the end.
+    static func subjectPublicKeyInfo(fromCertificateDER der: Data) -> Data? {
+        let bytes = [UInt8](der)
+        guard let cert = derElement(bytes, at: 0), cert.tag == 0x30,
+              let tbs = derElement(bytes, at: cert.contentStart), tbs.tag == 0x30 else { return nil }
 
-        var error: Unmanaged<CFError>?
-        guard let publicKeyData = SecKeyCopyExternalRepresentation(publicKey, &error) as Data? else {
-            return nil
+        var offset = tbs.contentStart
+        // Skip the optional [0] EXPLICIT version.
+        if let first = derElement(bytes, at: offset), first.tag == 0xA0 {
+            offset = first.end
         }
-
-        guard let header = spkiHeader(for: publicKey) else {
-            // Unsupported key type/size — can't construct a comparable SPKI hash.
-            // Returning nil means this cert simply won't match a pin (fine in
-            // report-only; would need a new header constant before enforcing).
-            AppLogger.network.error("SPKI pinning: unsupported public key type/size; skipping cert")
-            return nil
+        // serialNumber, signature, issuer, validity, subject.
+        for _ in 0..<5 {
+            guard let element = derElement(bytes, at: offset), element.end <= tbs.end else { return nil }
+            offset = element.end
         }
+        guard let spki = derElement(bytes, at: offset), spki.tag == 0x30, spki.end <= tbs.end else { return nil }
+        return Data(bytes[spki.start..<spki.end])
+    }
 
-        // Reconstruct the full SPKI (header ‖ raw key) and hash that.
-        var spki = Data(header)
-        spki.append(publicKeyData)
-        let hash = SHA256.hash(data: spki)
-        return Data(hash).base64EncodedString()
+    /// One DER element starting at `index`: its tag, where its content starts,
+    /// and where the whole element (header + content) ends.
+    private static func derElement(
+        _ bytes: [UInt8],
+        at index: Int
+    ) -> (tag: UInt8, start: Int, contentStart: Int, end: Int)? {
+        guard index >= 0, index + 2 <= bytes.count else { return nil }
+        let tag = bytes[index]
+        let first = bytes[index + 1]
+        var length = 0
+        var contentStart = index + 2
+        if first < 0x80 {
+            length = Int(first)
+        } else {
+            let count = Int(first & 0x7F)
+            // 0x80 is BER indefinite length, which DER forbids; more than four
+            // length bytes would describe a certificate over 4 GB.
+            guard count >= 1, count <= 4, index + 2 + count <= bytes.count else { return nil }
+            for i in 0..<count {
+                length = (length << 8) | Int(bytes[index + 2 + i])
+            }
+            contentStart = index + 2 + count
+        }
+        let end = contentStart + length
+        guard end <= bytes.count else { return nil }
+        return (tag, index, contentStart, end)
     }
 }

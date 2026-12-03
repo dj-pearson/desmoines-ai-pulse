@@ -23,6 +23,7 @@ import { getCorsHeaders, handleCors } from "../_shared/cors.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { runJob } from "../_shared/jobRunner.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
+import { assertionExchangeBody, GOOGLE_TOKEN_URL, signGoogleAssertion } from "../_shared/googleServiceAccount.ts";
 import { submitToIndexNow } from "../_shared/indexNow.ts";
 
 const BASE_URL =
@@ -304,29 +305,11 @@ async function submitToIndexingApi(urls: string[]): Promise<Record<string, unkno
   if (!saJson || urls.length === 0) return { skipped: true, reason: !saJson ? "no_service_account" : "no_urls" };
   try {
     const sa = JSON.parse(saJson);
-    const now = Math.floor(Date.now() / 1000);
-    const enc = (data: Uint8Array | string) => {
-      const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-      return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    };
-    const header = enc(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-    const payload = enc(JSON.stringify({
-      iss: sa.client_email,
-      scope: "https://www.googleapis.com/auth/indexing",
-      aud: "https://oauth2.googleapis.com/token",
-      iat: now,
-      exp: now + 3600,
-    }));
-    const signingInput = `${header}.${payload}`;
-    const pem = sa.private_key.replace(/-----BEGIN PRIVATE KEY-----/g, "").replace(/-----END PRIVATE KEY-----/g, "").replace(/\s/g, "");
-    const keyBytes = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
-    const cryptoKey = await crypto.subtle.importKey("pkcs8", keyBytes, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-    const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", cryptoKey, new TextEncoder().encode(signingInput));
-    const jwt = `${signingInput}.${enc(new Uint8Array(sig))}`;
-    const tokenRes = await fetchWithTimeout("https://oauth2.googleapis.com/token", {
+    const jwt = await signGoogleAssertion(sa, "https://www.googleapis.com/auth/indexing");
+    const tokenRes = await fetchWithTimeout(GOOGLE_TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: jwt }),
+      body: assertionExchangeBody(jwt),
     });
     if (!tokenRes.ok) return { skipped: false, error: `token ${tokenRes.status}` };
     const { access_token } = await tokenRes.json();
