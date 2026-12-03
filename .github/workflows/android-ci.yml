@@ -119,8 +119,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: instrumentation-results
-          path: android/app/build/reports/androidTests/managedDevice/
+          # outputs/androidTest-results holds each test's logcat, which is where
+          # TlsKeyExchangeProbeTest writes its measurement (WEB-SEC-092).
+          path: |
+            android/app/build/reports/androidTests/managedDevice/
+            android/app/build/outputs/androidTest-results/managedDevice/
           retention-days: 7
+
+      - name: Show the TLS key-exchange probe result
+        if: always()
+        run: grep -rh "PQ-TLS-PROBE" android/app/build/outputs/androidTest-results/ || echo "PQ-TLS-PROBE line not found in logcat output"
 
       - name: Build Debug APK
         working-directory: android
