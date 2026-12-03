@@ -416,6 +416,17 @@ Deno.test('alg other than ES256 fails', async () => {
   await assertRejects(() => verifyAppleJWS(jws, { trustedRoots: [h.root.der] }), Error, 'Unsupported JWS algorithm');
 });
 
+// WEB-SEC-090: the algorithm-confusion shapes. HS256 is the attack (an
+// attacker signs with the public key as an HMAC secret); ES384 and lowercase
+// es256 are real-looking near misses that must not slip through a loose match.
+for (const alg of ['HS256', 'ES384', 'es256', 'RS256']) {
+  Deno.test(`alg ${alg} fails before any signature work`, async () => {
+    const h = await hierarchy();
+    const jws = await makeJws(PAYLOAD, h.leafKeys.privateKey, [h.leaf.der, h.intermediate.der, h.root.der], alg);
+    await assertRejects(() => verifyAppleJWS(jws, { trustedRoots: [h.root.der] }), Error, 'Unsupported JWS algorithm');
+  });
+}
+
 Deno.test('x5c with anything but exactly three certificates fails', async () => {
   const h = await hierarchy();
   const two = await makeJws(PAYLOAD, h.leafKeys.privateKey, [h.leaf.der, h.root.der]);

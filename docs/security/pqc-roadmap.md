@@ -69,6 +69,19 @@ public-key, and almost all of it is chosen by a vendor:
 | 2030 | No RSA or ECC at 112-bit security anywhere we choose the algorithm | IR 8547 |
 | 2035 | No RSA or ECC anywhere, vendor paths included, or the vendor is replaced | IR 8547 |
 
+## Vendor signatures we verify, and what to watch
+
+The accepted algorithms live in `supabase/functions/_shared/signatureAlgorithms.ts`.
+A vendor adding a post-quantum or hybrid algorithm is a new entry there plus a
+test, nothing else. Check these each December:
+
+| Issuer | Accepted today | Where a change would show first |
+|---|---|---|
+| Apple (App Store JWS) | ES256 | The `alg` and certificate key type in signed transactions; Apple's App Store Server API release notes |
+| Google Pub/Sub OIDC | RS256 | Key types (`kty`/`alg`) at https://www.googleapis.com/oauth2/v3/certs |
+| AWS SNS | SignatureVersion 1 (SHA-1, until #497) and 2 (SHA-256), RSA | The SNS "Verifying message signatures" page; a new SignatureVersion value |
+| Stripe webhooks | HMAC-SHA256, inside Stripe's SDK | Symmetric, nothing to migrate |
+
 ## Keys we hold
 
 | Key | Where it lives | Rotation |

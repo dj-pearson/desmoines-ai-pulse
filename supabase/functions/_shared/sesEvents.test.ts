@@ -43,6 +43,19 @@ Deno.test("SignatureVersion 1 (SHA-1) with a Subject, and a SubscriptionConfirma
   assertEquals(await verifySnsMessage(parseSnsEnvelope(fx.subscriptionConfirmation)!, { allowedTopics: TOPIC, fetchCert }), { ok: true });
 });
 
+// WEB-SEC-090: SignatureVersion comes from the message, so only the listed
+// versions may pick a hash. "toString" and "__proto__" would be found by a
+// plain object lookup and must not be.
+for (const v of ["3", "0", "toString", "__proto__", ""]) {
+  Deno.test(`SignatureVersion ${JSON.stringify(v)} is refused before any certificate is fetched`, async () => {
+    const { fetchCert, fetched } = certFetcher();
+    const env = { ...parseSnsEnvelope(fx.notificationV2)!, SignatureVersion: v } as SnsEnvelope;
+    const r = await verifySnsMessage(env, { allowedTopics: TOPIC, fetchCert });
+    assertEquals(r.ok, false);
+    assertEquals(fetched, []);
+  });
+}
+
 Deno.test("a changed message fails verification", async () => {
   const env = { ...parseSnsEnvelope(fx.notificationV2)!, Message: fx.notificationV2.Message.replace("Gone@", "Someone@") } as SnsEnvelope;
   const { fetchCert } = certFetcher();

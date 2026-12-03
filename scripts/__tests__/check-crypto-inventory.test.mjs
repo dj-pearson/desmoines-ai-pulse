@@ -97,6 +97,12 @@ ck('RSA keygen under 3072 is detected', primitivesIn('a.ts', 'generateKeyPairSyn
 ck('Swift Insecure.MD5 is detected', primitivesIn('ios/A.swift', 'let d = Insecure.MD5.hash(data: x)').includes('MD5'));
 ck('pgcrypto digest sha1 is detected', primitivesIn('supabase/migrations/a.sql', "SELECT encode(digest(x, 'sha1'), 'hex');").includes('SHA-1'));
 
+ck(
+  'a marked algorithm table is scanned without a crypto.subtle call',
+  primitivesIn('supabase/functions/_shared/t.ts', '// crypto-inventory: algorithm table\nexport const V = { "1": "SHA-1" };').includes('SHA-1'),
+);
+ck('an unmarked file of algorithm names is not', primitivesIn('supabase/functions/_shared/t.ts', 'export const V = { "1": "SHA-1" };').length === 0);
+
 if (bad) {
   console.log(`\n${bad} check(s) failed`);
   process.exit(1);

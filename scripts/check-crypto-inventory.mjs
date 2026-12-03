@@ -77,6 +77,9 @@ const DIGEST_NAMES = {
 };
 const digestName = (s) => DIGEST_NAMES[s.toLowerCase()] ?? s.toUpperCase();
 
+/** Put this line in a module that maps names to algorithms for other files to use. */
+export const ALGORITHM_TABLE_MARKER = /^\s*\/\/ crypto-inventory: algorithm table\s*$/m;
+
 const WEBCRYPTO_NAMES =
   /['"](AES-GCM|AES-CBC|AES-CTR|AES-KW|AES-128[-A-Z]*|HMAC|RSASSA-PKCS1-v1_5|RSA-PSS|RSA-OAEP|ECDSA|ECDH|Ed25519|X25519|PBKDF2|HKDF|SHA-1|SHA-256|SHA-384|SHA-512|P-256|P-384|P-521)['"]/g;
 
@@ -103,7 +106,12 @@ export function primitivesIn(path, raw) {
   const add = (p) => out.add(p.startsWith('AES-128') ? 'AES-128' : p);
 
   if (/\.(ts|tsx|js|mjs|cjs)$/.test(path)) {
-    if (/crypto\.subtle\.\w+\(/.test(text)) {
+    // Algorithm names count in a file that calls crypto.subtle, and in a file
+    // that declares itself an algorithm table with the marker below. Without
+    // the second rule, moving an allowlist out of the verifier that uses it
+    // (WEB-SEC-090 moved the SNS SignatureVersion -> SHA-1 map) hid SHA-1 from
+    // this check.
+    if (/crypto\.subtle\.\w+\(/.test(text) || ALGORITHM_TABLE_MARKER.test(raw)) {
       for (const m of text.matchAll(WEBCRYPTO_NAMES)) add(m[1]);
     }
     for (const m of text.matchAll(/\bcreateHash\(\s*['"]([\w-]+)['"]/g)) add(digestName(m[1]));

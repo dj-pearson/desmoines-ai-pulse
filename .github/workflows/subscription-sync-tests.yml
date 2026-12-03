@@ -761,6 +761,8 @@ jobs:
       # One Google service-account signer for four functions (WEB-SEC-089):
       # claims, a signature that verifies, both PEM shapes.
       - run: deno test supabase/functions/_shared/googleServiceAccount.test.ts
+      # Per-issuer signature algorithm allowlists: none, HS256 and near misses refused (WEB-SEC-090).
+      - run: deno test supabase/functions/_shared/signatureAlgorithms.test.ts
       - run: deno test --allow-env supabase/functions/_shared/email.test.ts
       - run: deno test --allow-env supabase/functions/_shared/emailTemplates.test.ts
       - run: deno test supabase/functions/email-unsubscribe/handler.test.ts

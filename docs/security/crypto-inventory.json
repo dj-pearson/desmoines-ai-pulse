@@ -94,7 +94,7 @@
       "purpose": "Verify App Store signed transactions and notifications (x5c chain to Apple root)",
       "controller": "vendor: Apple",
       "quantum": "Vulnerable (ECDSA); a forged chain would need Apple's keys broken",
-      "trigger": "Apple publishing ML-DSA or hybrid signed payloads; WEB-SEC-090 makes it an allowlist entry"
+      "trigger": "Apple publishing ML-DSA or hybrid signed payloads; add the new alg to JWS_ALGORITHMS in _shared/signatureAlgorithms.ts"
     },
     {
       "id": "APPSTORE-API-JWT",
@@ -137,7 +137,7 @@
       "purpose": "Verify the RS256 OIDC token Google Pub/Sub attaches to Play real-time developer notifications",
       "controller": "vendor: Google",
       "quantum": "Vulnerable (RSA)",
-      "trigger": "Google publishing PQ keys in its JWKS; WEB-SEC-090 makes it an allowlist entry"
+      "trigger": "Google publishing PQ keys in its JWKS; add the new alg to JWS_ALGORITHMS in _shared/signatureAlgorithms.ts"
     },
     {
       "id": "SNS-VERIFY",
@@ -147,14 +147,15 @@
         "SHA-256"
       ],
       "files": [
-        "supabase/functions/_shared/sesEvents.ts"
+        "supabase/functions/_shared/sesEvents.ts",
+        "supabase/functions/_shared/signatureAlgorithms.ts"
       ],
-      "purpose": "Verify Amazon SNS signatures on SES bounce and complaint events",
+      "purpose": "Verify Amazon SNS signatures on SES bounce and complaint events; the SignatureVersion -> hash map is in signatureAlgorithms.ts",
       "controller": "vendor: AWS (SignatureVersion is a topic setting)",
       "quantum": "Vulnerable (RSA); SHA-1 is deprecated classically",
       "trigger": "WEB-SEC-088 drops SignatureVersion 1",
       "allowBanned": {
-        "SHA-1": "AWS SNS SignatureVersion 1 is chosen per topic by AWS settings, not by this code; WEB-SEC-088 removes it once the topics send version 2."
+        "SHA-1": "AWS SNS SignatureVersion 1 is chosen per topic in AWS, not by this code; WEB-SEC-088 removes it once the topic sends version 2 (on-dj #497)."
       }
     },
     {

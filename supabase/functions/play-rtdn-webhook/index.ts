@@ -56,6 +56,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
 import { assertionExchangeBody, GOOGLE_TOKEN_URL, signGoogleAssertion } from '../_shared/googleServiceAccount.ts';
 import { checkPubSubOidcClaims, type PubSubOidcClaims } from '../_shared/pubsubOidc.ts';
+import { assertAllowedJwsAlg } from '../_shared/signatureAlgorithms.ts';
 import {
   confirmVoidedPurchase,
   isTransientHttpStatus,
@@ -215,9 +216,7 @@ async function verifyOidcToken(
   if (parts.length !== 3) throw new Error('Invalid JWT format');
 
   const header = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0])));
-  if (header.alg !== 'RS256') {
-    throw new Error(`Unsupported OIDC alg: ${header.alg}`);
-  }
+  assertAllowedJwsAlg('googlePubSub', header.alg, 'OIDC');
 
   const jwks = await fetchGoogleJwks();
   const jwk = jwks.find((k) => k.kid === header.kid);
