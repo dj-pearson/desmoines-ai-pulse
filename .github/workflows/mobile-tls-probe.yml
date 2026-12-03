@@ -11,6 +11,11 @@ name: Mobile TLS Probe
 
 on:
   workflow_dispatch:
+  # Dispatch needs the file on the default branch; this lets a change to the
+  # probe run it from any branch.
+  push:
+    paths:
+      - '.github/workflows/mobile-tls-probe.yml'
   schedule:
     - cron: '41 14 3 * *'
 
