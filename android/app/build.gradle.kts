@@ -268,13 +268,15 @@ android {
                     systemImageSource = "aosp-atd"
                 }
                 // minSdk and targetSdk, for the TLS key-exchange probe only
-                // (WEB-SEC-092, .github/workflows/mobile-tls-probe.yml). Full
-                // AOSP images: no ATD image is published for 26. Nothing in
+                // (WEB-SEC-092, .github/workflows/mobile-tls-probe.yml). No ATD
+                // image is published for 26. Nothing in
                 // android-ci.yml runs these.
                 create("pixel6api26") {
                     device = "Pixel 6"
                     apiLevel = 26
-                    systemImageSource = "aosp"
+                    // "aosp" failed device setup for 26 (Mobile TLS Probe run
+                    // 47197207133); the Google APIs image is the fallback.
+                    systemImageSource = "google"
                 }
                 create("pixel6api36") {
                     device = "Pixel 6"

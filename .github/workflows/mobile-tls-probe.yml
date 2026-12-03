@@ -39,6 +39,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # 36 measured X25519 only on 2026-12-03 (run 47197207133); kept so a
+        # platform change shows up in the monthly run.
         api: [26, 36]
     steps:
       - name: Checkout code
