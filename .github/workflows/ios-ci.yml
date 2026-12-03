@@ -302,6 +302,12 @@ jobs:
             }
           echo "✅ Unit tests passed"
 
+      # xcpretty hides test stdout, which is where TLSKeyExchangeProbeTests
+      # prints its measurement (WEB-SEC-092). Also prints the skip reason.
+      - name: Show the TLS key-exchange probe result
+        if: always()
+        run: grep -hE "PQ-TLS-PROBE|testMeasureOnThisRuntime" "$RUNNER_TEMP/xcodebuild-test.log" || echo "PQ-TLS-PROBE line not found in the test log"
+
       # IOS-AUDIT-REL-015: DesMoinesInsiderUITests existed and ran only in the
       # screenshot lane, which is manual. These are navigation tests that happen
       # to take screenshots - they tap a tab and wait for content - so they catch
