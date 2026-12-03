@@ -15886,7 +15886,7 @@
       ],
       "priority": 3,
       "passes": false,
-      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Slice 1 2026-12-03, stays open until a CI run prints the numbers. Instead of a debug-build check someone runs by hand, the probe is a test: iOS TLSKeyExchangeProbeTests (test target only) and Android TlsKeyExchangeProbeTest (androidTest only, so it measures Conscrypt on the emulator, not the JDK) fetch <Supabase host>/cdn-cgi/trace through each app's pinned client and print 'PQ-TLS-PROBE ... kex=...'. Cloudflare's trace page was confirmed to carry a kex= line on both the Supabase host and desmoinesinsider.com (from this container it reads X25519, the egress proxy's handshake, consistent with WEB-SEC-086). The live tests skip, never fail, without network or a Supabase URL. Parser cases run offline on both. Nothing in either app target changed. Not compiled here; dispatched iOS CI and Android CI on this commit. Next: read PQ-TLS-PROBE from those logs into the inventory (TLS-SUPABASE) with the runtime versions; if Android reports X25519 only, file the fix (Conscrypt/OkHttp) as its own story per AC2."
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Slice 1 2026-12-03, stays open until a CI run prints the numbers. Instead of a debug-build check someone runs by hand, the probe is a test: iOS TLSKeyExchangeProbeTests (test target only) and Android TlsKeyExchangeProbeTest (androidTest only, so it measures Conscrypt on the emulator, not the JDK) fetch <Supabase host>/cdn-cgi/trace through each app's pinned client and print 'PQ-TLS-PROBE ... kex=...'. Cloudflare's trace page was confirmed to carry a kex= line on both the Supabase host and desmoinesinsider.com (from this container it reads X25519, the egress proxy's handshake, consistent with WEB-SEC-086). The live tests skip, never fail, without network or a Supabase URL. Parser cases run offline on both. Nothing in either app target changed. Not compiled here; dispatched iOS CI and Android CI on this commit. Next: read PQ-TLS-PROBE from those logs into the inventory (TLS-SUPABASE) with the runtime versions; if Android reports X25519 only, file the fix (Conscrypt/OkHttp) as its own story per AC2. 2026-12-03 Android: TlsKeyExchangeProbeTest.measureOnThisRuntime ran on the pixel6api34 managed device in Android CI run 47188360538 (cf57cc0, attempt 2; attempt 1 failed resolving a Gradle plugin before any test) and logged 'PQ-TLS-PROBE: android=14 sdk=34 kex=X25519 pq=false'. The host accepts X25519MLKEM768, so this is the client's offer. Filed as WEB-SEC-094 per AC2. iOS: waiting on iOS CI run 47188267233."
     },
     {
       "id": "WEB-SEC-093",
@@ -15902,6 +15902,21 @@
       "priority": 2,
       "passes": false,
       "notes": "Filed 2026-12-03 from WEB-SEC-091. Related on-dj #478. Do not enable asymmetric signing as a side effect of creating API keys."
+    },
+    {
+      "id": "WEB-SEC-094",
+      "title": "The Android app offers classical-only TLS key exchange; make it offer X25519MLKEM768",
+      "lane": "security",
+      "description": "Measured 2026-12-03 (WEB-SEC-092): the Android app's pinned OkHttp client on Android 14 (API 34) offered X25519 only to the Supabase host, which accepts X25519MLKEM768. So every API call from Android today is open to harvest-now-decrypt-later, while the web and server paths to the same host are hybrid. OkHttp uses the platform TLS stack (Conscrypt); which Android versions offer the hybrid group, and whether a bundled Conscrypt does on older ones, has not been measured. minSdk is 26, targetSdk 36.",
+      "acceptanceCriteria": [
+        "TlsKeyExchangeProbeTest runs on managed devices at API 34 and at the newest API level the emulator images offer (35 or 36), and the result for each is recorded in docs/security/crypto-inventory.json (TLS-SUPABASE)",
+        "If no platform level offers the hybrid group, a bundled provider (for example org.conscrypt:conscrypt-android installed first) is tried and measured with the same probe; it ships only if the probe reports pq=true and CertificatePinningKeyTypeTest and the pinning instrumentation tests still pass",
+        "The APK size change from any bundled provider is measured and stated in the notes",
+        "If neither route works on a given API level, the gap is recorded with that level and the re-check date in docs/security/pqc-roadmap.md instead of being closed"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-12-03 from WEB-SEC-092 AC2. Evidence: Android CI run 47188360538, step 'Show the TLS key-exchange probe result'. Not started."
     }
   ]
 }

@@ -45,9 +45,11 @@ Symmetric and hash use already meets CNSA 2.0 except SHA-1 on one path we do
 not control (AWS SNS SignatureVersion 1). Every quantum-vulnerable item is
 public-key, and almost all of it is chosen by a vendor:
 
-- **TLS key exchange** on the site, the Supabase API and outbound edge calls is
-  unmeasured. This is the one with a present-day cost, because recorded traffic
-  can be decrypted later.
+- **TLS key exchange** is the one with a present-day cost, because recorded
+  traffic can be decrypted later. Measured 2026-12-03: the site and the Supabase
+  host accept X25519MLKEM768 (`pq-tls-baseline.json`); Stripe and AWS SES do
+  not. The Android app on Android 14 offers X25519 only (WEB-SEC-094). The
+  edge runtime's outbound offer is not yet measured (WEB-SEC-086).
 - **Signatures we make** with our own keys but a vendor's algorithm: Google
   service-account RS256, App Store Server API ES256.
 - **Signatures we verify**: Apple JWS (ECDSA), Google push tokens (RS256), AWS
