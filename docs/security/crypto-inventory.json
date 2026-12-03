@@ -11,8 +11,8 @@
       "where": "desmoinesinsider.com and www, served by Cloudflare Pages",
       "purpose": "Every browser request to the site",
       "controller": "vendor: Cloudflare (zone settings are ours)",
-      "quantum": "Unmeasured. Cloudflare offers X25519MLKEM768 to clients that ask; not verified for this zone",
-      "trigger": "WEB-SEC-086 measures it; certificate moves to ML-DSA when Cloudflare issues PQ certificates"
+      "quantum": "Key exchange PQ: desmoinesinsider.com accepted X25519MLKEM768 on 2026-12-03 (pq-tls-baseline.json). www has no DNS record (#496). Certificate signature is classical",
+      "trigger": "Weekly pq-tls workflow fails if it stops; certificate moves when Cloudflare issues ML-DSA certificates"
     },
     {
       "id": "TLS-SUPABASE",
@@ -24,8 +24,8 @@
       "where": "the Supabase project host (REST, Auth, Storage, Functions)",
       "purpose": "Every API call from web, iOS, Android and cron",
       "controller": "vendor: Supabase",
-      "quantum": "Unmeasured key exchange; certificate signature is ECDSA (vulnerable)",
-      "trigger": "WEB-SEC-086 measures it; ask Supabase for hybrid key exchange if absent"
+      "quantum": "Key exchange PQ (X25519MLKEM768 accepted 2026-12-03); certificate signature is ECDSA (vulnerable, vendor)",
+      "trigger": "Weekly pq-tls workflow; certificate is Supabase's"
     },
     {
       "id": "TLS-OUTBOUND",
@@ -36,8 +36,8 @@
       "where": "edge functions calling Stripe, OpenAI, Anthropic, Amazon SES, Google APIs",
       "purpose": "Server-to-vendor API traffic carrying secrets and user data",
       "controller": "vendor: Supabase Edge Runtime TLS stack, and each API host",
-      "quantum": "Unmeasured",
-      "trigger": "WEB-SEC-086 runs a probe from inside an edge function"
+      "quantum": "Servers: Anthropic, OpenAI, Google APIs and App Store API accept X25519MLKEM768; Stripe and Amazon SES do not (2026-12-03). Whether the Supabase Edge Runtime client offers it is unmeasured",
+      "trigger": "WEB-SEC-086 slice 2 probes from inside an edge function; Stripe and AWS adding hybrid support"
     },
     {
       "id": "AUTH-JWT",

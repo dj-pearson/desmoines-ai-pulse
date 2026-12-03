@@ -1,19 +1,85 @@
 {
   "_comment": "Hosts checked by scripts/check-pq-tls.mjs (WEB-SEC-086). pq: true = accepted an offer of only X25519MLKEM768 on the last measured run, false = rejected it, null = never measured. Only true -> not PQ fails the check. owner: ours = we control the TLS settings (Cloudflare zone), vendor = we can only ask. Update with --write from a run that is not behind a TLS-intercepting proxy.",
-  "measuredAt": null,
+  "measuredAt": "2026-12-03",
   "hosts": [
-    { "host": "desmoinesinsider.com", "owner": "ours", "role": "the site (Cloudflare Pages)", "pq": null },
-    { "host": "www.desmoinesinsider.com", "owner": "ours", "role": "the site, www (Cloudflare Pages)", "pq": null },
-    { "host": "wtkhfqpmcegzcbngroui.supabase.co", "owner": "vendor", "role": "Supabase REST, Auth, Storage, Functions", "pq": null },
-    { "host": "api.stripe.com", "owner": "vendor", "role": "Stripe API (edge functions)", "pq": null },
-    { "host": "api.anthropic.com", "owner": "vendor", "role": "Anthropic API (edge functions)", "pq": null },
-    { "host": "api.openai.com", "owner": "vendor", "role": "OpenAI API (edge functions)", "pq": null },
-    { "host": "email.us-east-1.amazonaws.com", "owner": "vendor", "role": "Amazon SES (region from AWS_SES_REGION)", "pq": null },
-    { "host": "email.us-east-2.amazonaws.com", "owner": "vendor", "role": "Amazon SES (region from AWS_SES_REGION)", "pq": null },
-    { "host": "oauth2.googleapis.com", "owner": "vendor", "role": "Google service-account token exchange", "pq": null },
-    { "host": "androidpublisher.googleapis.com", "owner": "vendor", "role": "Google Play Developer API", "pq": null },
-    { "host": "indexing.googleapis.com", "owner": "vendor", "role": "Google Indexing API", "pq": null },
-    { "host": "places.googleapis.com", "owner": "vendor", "role": "Google Places API", "pq": null },
-    { "host": "api.storekit.itunes.apple.com", "owner": "vendor", "role": "App Store Server API", "pq": null }
-  ]
+    {
+      "host": "desmoinesinsider.com",
+      "owner": "ours",
+      "role": "the site (Cloudflare Pages)",
+      "pq": true
+    },
+    {
+      "host": "www.desmoinesinsider.com",
+      "owner": "ours",
+      "role": "the site, www (Cloudflare Pages)",
+      "pq": null
+    },
+    {
+      "host": "wtkhfqpmcegzcbngroui.supabase.co",
+      "owner": "vendor",
+      "role": "Supabase REST, Auth, Storage, Functions",
+      "pq": true
+    },
+    {
+      "host": "api.stripe.com",
+      "owner": "vendor",
+      "role": "Stripe API (edge functions)",
+      "pq": false
+    },
+    {
+      "host": "api.anthropic.com",
+      "owner": "vendor",
+      "role": "Anthropic API (edge functions)",
+      "pq": true
+    },
+    {
+      "host": "api.openai.com",
+      "owner": "vendor",
+      "role": "OpenAI API (edge functions)",
+      "pq": true
+    },
+    {
+      "host": "email.us-east-1.amazonaws.com",
+      "owner": "vendor",
+      "role": "Amazon SES (region from AWS_SES_REGION)",
+      "pq": false
+    },
+    {
+      "host": "email.us-east-2.amazonaws.com",
+      "owner": "vendor",
+      "role": "Amazon SES (region from AWS_SES_REGION)",
+      "pq": false
+    },
+    {
+      "host": "oauth2.googleapis.com",
+      "owner": "vendor",
+      "role": "Google service-account token exchange",
+      "pq": true
+    },
+    {
+      "host": "androidpublisher.googleapis.com",
+      "owner": "vendor",
+      "role": "Google Play Developer API",
+      "pq": true
+    },
+    {
+      "host": "indexing.googleapis.com",
+      "owner": "vendor",
+      "role": "Google Indexing API",
+      "pq": true
+    },
+    {
+      "host": "places.googleapis.com",
+      "owner": "vendor",
+      "role": "Google Places API",
+      "pq": true
+    },
+    {
+      "host": "api.storekit.itunes.apple.com",
+      "owner": "vendor",
+      "role": "App Store Server API",
+      "pq": true
+    }
+  ],
+  "measuredBy": "GitHub Actions run 47179870566 (Node 22.20.0, OpenSSL 3.5.2). www.desmoinesinsider.com has no DNS record (issue #496)."
 }
