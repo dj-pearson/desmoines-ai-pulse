@@ -61,8 +61,8 @@
       ],
       "purpose": "SPKI pinning of the Supabase chain (enforcement off)",
       "controller": "us",
-      "quantum": "Hash is adequate; the SPKI rebuild only knows RSA-2048/4096 and EC-256/384, so a PQ chain yields no hash",
-      "trigger": "WEB-SEC-087"
+      "quantum": "Adequate. Since WEB-SEC-087 the SPKI is read from the certificate DER, so any key type, post-quantum included, yields a hash",
+      "trigger": "Supabase moving to a PQ chain: rotate pins per docs/CERT_PIN_ROTATION.md"
     },
     {
       "id": "PIN-ANDROID",
@@ -74,8 +74,8 @@
       ],
       "purpose": "OkHttp SPKI pinning of the Supabase chain",
       "controller": "us",
-      "quantum": "Adequate; OkHttp hashes the SPKI bytes whatever the key type (to be confirmed by a test in WEB-SEC-087)",
-      "trigger": "WEB-SEC-087"
+      "quantum": "Adequate; OkHttp hashes publicKey.encoded (the SPKI) for any key type, tested with RSA-3072 and Ed25519 in CertificatePinningKeyTypeTest",
+      "trigger": "Supabase moving to a PQ chain: rotate pins per docs/CERT_PIN_ROTATION.md"
     },
     {
       "id": "APPLE-JWS-VERIFY",
