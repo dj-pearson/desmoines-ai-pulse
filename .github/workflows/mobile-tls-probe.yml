@@ -1,7 +1,7 @@
 name: Mobile TLS Probe
 
 # WEB-SEC-092: what TLS key exchange the apps offer on the oldest and newest
-# OS each supports. Runs only the probe test (TLSKeyExchangeProbeTests /
+# OS each supports (Android: newest only, see the matrix). Runs only the probe test (TLSKeyExchangeProbeTests /
 # TlsKeyExchangeProbeTest), which connects to the production Supabase host's
 # /cdn-cgi/trace and prints a PQ-TLS-PROBE line. The host accepts
 # X25519MLKEM768 (pq-tls-baseline.json), so the line reports the client's offer.
@@ -40,8 +40,9 @@ jobs:
       fail-fast: false
       matrix:
         # 36 measured X25519 only on 2026-12-03 (run 47197207133); kept so a
-        # platform change shows up in the monthly run.
-        api: [26, 36]
+        # platform change shows up in the monthly run. No 26 (minSdk): managed
+        # devices drop logcat below API 29, where the probe writes its line.
+        api: [36]
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
