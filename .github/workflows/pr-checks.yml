@@ -284,6 +284,13 @@ jobs:
       - name: CSP hashes match the inline scripts
         run: npm run check-csp-hashes
 
+      # WEB-SEC-085. Every use of cryptography is listed in
+      # docs/security/crypto-inventory.json (what a post-quantum migration
+      # touches), the list has no stale entries, and nothing uses MD5, SHA-1,
+      # AES-128 or a sub-3072-bit RSA key without a written reason.
+      - name: Cryptography inventory is complete and nothing banned is used
+        run: npm run check-crypto-inventory
+
       # The old domain and the old brand name must not reappear in shipped copy.
       - name: Check for brand leaks
         run: npm run check-brand-leak
