@@ -267,6 +267,20 @@ android {
                     apiLevel = 34
                     systemImageSource = "aosp-atd"
                 }
+                // minSdk and targetSdk, for the TLS key-exchange probe only
+                // (WEB-SEC-092, .github/workflows/mobile-tls-probe.yml). Full
+                // AOSP images: no ATD image is published for 26. Nothing in
+                // android-ci.yml runs these.
+                create("pixel6api26") {
+                    device = "Pixel 6"
+                    apiLevel = 26
+                    systemImageSource = "aosp"
+                }
+                create("pixel6api36") {
+                    device = "Pixel 6"
+                    apiLevel = 36
+                    systemImageSource = "aosp"
+                }
             }
         }
     }

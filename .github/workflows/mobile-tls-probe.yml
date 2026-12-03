@@ -1,0 +1,229 @@
+name: Mobile TLS Probe
+
+# WEB-SEC-092: what TLS key exchange the apps offer on the oldest and newest
+# OS each supports. Runs only the probe test (TLSKeyExchangeProbeTests /
+# TlsKeyExchangeProbeTest), which connects to the production Supabase host's
+# /cdn-cgi/trace and prints a PQ-TLS-PROBE line. The host accepts
+# X25519MLKEM768 (pq-tls-baseline.json), so the line reports the client's offer.
+#
+# Manual and monthly: these are measurements, not gates. A missing simulator
+# runtime or emulator image is reported, never failed on.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 14 3 * *'
+
+concurrency:
+  group: mobile-tls-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  XCODE_VERSION: '26.0'
+  PROJECT_DIR: 'ios'
+  SCHEME: 'DesMoinesInsider'
+  # deploymentTarget in ios/project.yml
+  IOS_MIN_MAJOR: '17'
+
+jobs:
+  android:
+    name: Android API ${{ matrix.api }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 36]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      # compileSdk is 37 and the runner image is not guaranteed to carry that
+      # platform. AGP would auto-download it, but silently and only if the
+      # licence happens to be accepted; install it explicitly so a missing
+      # platform fails here with a readable message instead of mid-build.
+      - name: Install Android SDK Platform 37
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0"
+
+      - name: Create local.properties with placeholder credentials
+        working-directory: android
+        run: |
+          cat > local.properties << 'EOF'
+          SUPABASE_URL=https://placeholder.supabase.co
+          SUPABASE_ANON_KEY=placeholder-anon-key
+          GOOGLE_WEB_CLIENT_ID=placeholder-client-id
+          GOOGLE_MAPS_API_KEY=placeholder-maps-key
+          EOF
+
+      - name: Create placeholder google-services.json
+        working-directory: android/app
+        run: |
+          cat > google-services.json << 'EOFGS'
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "placeholder-project",
+              "storage_bucket": "placeholder-project.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.desmoines.aipulse"
+                  }
+                },
+                "api_key": [
+                  {
+                    "current_key": "placeholder-api-key"
+                  }
+                ],
+                "services": {}
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOFGS
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"'             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the probe
+        working-directory: android
+        continue-on-error: true
+        run: >-
+          ./gradlew :app:pixel6api${{ matrix.api }}DebugAndroidTest
+          -Pandroid.testInstrumentationRunnerArguments.class=com.desmoines.aipulse.util.TlsKeyExchangeProbeTest
+
+      - name: Show the probe result
+        if: always()
+        run: |
+          line=$(grep -rh "I PQ-TLS-PROBE" android/app/build/outputs/androidTest-results/ 2>/dev/null | head -1)
+          echo "${line:-PQ-TLS-PROBE api=${{ matrix.api }} Unavailable - no probe line (emulator or test did not run)}"
+          echo "${line:-Unavailable}" >> "$GITHUB_STEP_SUMMARY"
+
+  ios:
+    name: iOS ${{ env.IOS_MIN_MAJOR }} (minimum)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Select Xcode version
+        run: |
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          else
+            echo "::warning::Xcode ${XCODE_VERSION} not found. Using default."
+            ls -d /Applications/Xcode*.app 2>/dev/null || echo "No Xcode found"
+          fi
+          echo "Xcode: $(xcodebuild -version | head -1)"
+          echo "Swift: $(swift --version | head -1)"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate placeholder secrets for CI build
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          chmod +x scripts/generate-secrets.sh
+          SUPABASE_URL="https://placeholder.supabase.co" \
+          SUPABASE_ANON_KEY="placeholder-key-for-ci-build" \
+          bash scripts/generate-secrets.sh
+
+      - name: Generate Xcode project
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          xcodegen generate
+          echo "✅ Xcode project generated"
+
+      - name: Resolve Swift Package Manager dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          for attempt in 1 2 3; do
+            echo "SPM resolve attempt $attempt/3..."
+            if xcodebuild -resolvePackageDependencies \
+              -project DesMoinesInsider.xcodeproj \
+              -scheme "${{ env.SCHEME }}" \
+              -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm-cache"; then
+              echo "✅ SPM dependencies resolved"
+              exit 0
+            fi
+            echo "::warning::SPM resolve attempt $attempt failed"
+            rm -rf "$RUNNER_TEMP/spm-cache" 2>/dev/null || true
+            sleep $((attempt * 10))
+          done
+          echo "::error::SPM dependency resolution failed after 3 attempts"
+          exit 1
+
+      - name: Find or install an iOS ${{ env.IOS_MIN_MAJOR }} simulator runtime
+        id: runtime
+        run: |
+          pick() {
+            xcrun simctl list runtimes -j | python3 -c '
+          import json, sys
+          major = sys.argv[1]
+          rts = [r for r in json.load(sys.stdin)["runtimes"]
+                 if r.get("platform") == "iOS" and r.get("isAvailable") and r["version"].split(".")[0] == major]
+          rts.sort(key=lambda r: [int(x) for x in r["version"].split(".")])
+          print(rts[0]["identifier"] + " " + rts[0]["version"] if rts else "")
+          ' "$IOS_MIN_MAJOR"
+          }
+          found=$(pick)
+          if [ -z "$found" ]; then
+            echo "No iOS $IOS_MIN_MAJOR runtime on the runner; trying to download one"
+            xcrun simctl list runtimes
+            xcodebuild -downloadPlatform iOS -buildVersion "$IOS_MIN_MAJOR.5" || true
+            found=$(pick)
+          fi
+          if [ -z "$found" ]; then
+            echo "::warning::Unavailable - no iOS $IOS_MIN_MAJOR simulator runtime could be installed"
+            echo "PQ-TLS-PROBE ios=$IOS_MIN_MAJOR Unavailable - no simulator runtime" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          set -- $found
+          udid=$(xcrun simctl create tls-probe com.apple.CoreSimulator.SimDeviceType.iPhone-15 "$1")
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          echo "Using iOS $2 ($1), device $udid"
+
+      - name: Run the probe
+        if: steps.runtime.outputs.udid != ''
+        working-directory: ${{ env.PROJECT_DIR }}
+        continue-on-error: true
+        run: |
+          xcodebuild test \
+            -project DesMoinesInsider.xcodeproj \
+            -scheme "${{ env.SCHEME }}" \
+            -configuration Debug \
+            -destination "id=${{ steps.runtime.outputs.udid }}" \
+            -only-testing:DesMoinesInsiderTests/TLSKeyExchangeProbeTests \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm-cache" \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            > "$RUNNER_TEMP/probe.log" 2>&1
+          tail -40 "$RUNNER_TEMP/probe.log"
+
+      - name: Show the probe result
+        if: always() && steps.runtime.outputs.udid != ''
+        run: |
+          line=$(grep -h "^PQ-TLS-PROBE" "$RUNNER_TEMP/probe.log" 2>/dev/null | head -1)
+          echo "${line:-PQ-TLS-PROBE ios=$IOS_MIN_MAJOR Unavailable - no probe line (build or test did not run)}"
+          echo "${line:-Unavailable}" >> "$GITHUB_STEP_SUMMARY"
