@@ -126,7 +126,7 @@ jobs:
           echo "${line:-Unavailable}" >> "$GITHUB_STEP_SUMMARY"
 
   ios:
-    name: iOS ${{ env.IOS_MIN_MAJOR }} (minimum)
+    name: iOS 17 (minimum)
     runs-on: macos-15
     timeout-minutes: 60
     steps:
