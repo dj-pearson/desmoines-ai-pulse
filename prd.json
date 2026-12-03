@@ -15384,8 +15384,8 @@
         "Whether the legacy anon/service-role JWT keys are still in use is recorded, and if a move to publishable/secret keys is worth doing it becomes its own story (it touches web, iOS and Android, so it follows the deprecation flow)"
       ],
       "priority": 3,
-      "passes": false,
-      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures)."
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. https://wtkhfqpmcegzcbngroui.supabase.co/auth/v1/.well-known/jwks.json returned {\"keys\": []}: no asymmetric signing key is published, so sessions, anon and service-role JWTs are HS256 under the legacy shared secret. Open on-dj #478 (rotate the leaked service_role key) independently goes through the dashboard's 'Legacy JWT Secret' tab, which agrees. Quantum status: HS256 with a 256-bit secret is adequate; the secret's length cannot be read from here (Supabase generates it), recorded as such in the inventory, not claimed. The legacy anon/service-role JWT keys are still what web (.env.example VITE_SUPABASE_ANON_KEY), iOS (GeneratedSecrets.supabaseAnonKey) and Android (SUPABASE_ANON_KEY build field) ship, so a move to publishable/secret keys is WEB-SEC-093, with the trade-off written there."
     },
     {
       "id": "WEB-SEC-092",
@@ -15400,6 +15400,21 @@
       "priority": 3,
       "passes": false,
       "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures)."
+    },
+    {
+      "id": "WEB-SEC-093",
+      "title": "Decide between Supabase's new API keys and asymmetric JWT signing with the post-quantum cost stated",
+      "lane": "security",
+      "description": "WEB-SEC-091 found the project on the legacy HS256 JWT secret, with the legacy anon/service-role JWTs as API keys in web, iOS and Android. Supabase offers two separate moves. (1) Publishable/secret API keys (sb_publishable_..., sb_secret_...) replace the anon/service-role JWTs as API keys; they can be rotated or revoked one at a time without rotating the JWT secret, which is what made #478 (the leaked service_role key) cost a mobile release. (2) Asymmetric JWT signing keys (ES256/RS256) replace the shared secret for session tokens; that removes the shared secret but makes every session token quantum-vulnerable (ECDSA/RSA) until Supabase offers ML-DSA, the opposite direction from docs/security/pqc-roadmap.md. The two are independent; this story is to take (1) and record a decision on (2).",
+      "acceptanceCriteria": [
+        "The decision on asymmetric signing keys is written in pqc-roadmap.md with the reason; the default recommendation is to stay on HS256 until Supabase offers a post-quantum signing key, unless a concrete need for asymmetric verification appears",
+        "Publishable/secret API keys follow the CLAUDE.md deprecation flow: release N adds them alongside the legacy keys (web reads either), N+1 ships mobile binaries with the publishable key, legacy keys are disabled only once MIN_SUPPORTED_APP_VERSION excludes binaries that carry the anon JWT",
+        "An on-dj issue covers creating the keys in the dashboard, with the order of steps relative to #478",
+        "No edge function compares a bearer to the legacy service-role JWT string after the switch (callerKind.ts, apiKeyAuth.ts are the known places)"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-12-03 from WEB-SEC-091. Related on-dj #478. Do not enable asymmetric signing as a side effect of creating API keys."
     }
   ]
 }

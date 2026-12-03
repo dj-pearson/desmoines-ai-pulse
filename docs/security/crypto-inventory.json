@@ -42,14 +42,14 @@
     {
       "id": "AUTH-JWT",
       "primitives": [
-        "JWT signature (HS256 or asymmetric, unknown)"
+        "HS256 (legacy shared JWT secret)"
       ],
       "files": [],
       "where": "Supabase Auth session tokens, anon and service-role keys",
       "purpose": "Every authenticated request",
       "controller": "vendor: Supabase (key type is a project setting)",
-      "quantum": "Unknown until WEB-SEC-091: HS256 with a 256-bit secret is adequate, ES256/RS256 is vulnerable",
-      "trigger": "WEB-SEC-091"
+      "quantum": "Adequate for forgery if the secret has 256+ bits of entropy (Supabase generates it; length not visible from the repo). The JWKS endpoint returned no keys on 2026-12-03, so no asymmetric signing key is in use",
+      "trigger": "WEB-SEC-093: moving to Supabase asymmetric signing keys would make session tokens ES256 (quantum-vulnerable) until Supabase offers a PQ key; the legacy secret also needs rotating for #478"
     },
     {
       "id": "PIN-IOS",
