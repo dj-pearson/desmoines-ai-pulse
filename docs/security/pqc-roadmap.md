@@ -69,6 +69,14 @@ public-key, and almost all of it is chosen by a vendor:
 | 2030 | No RSA or ECC at 112-bit security anywhere we choose the algorithm | IR 8547 |
 | 2035 | No RSA or ECC anywhere, vendor paths included, or the vendor is replaced | IR 8547 |
 
+## Keys we hold
+
+| Key | Where it lives | Rotation |
+|---|---|---|
+| Google service account (RS256) | edge secret `GOOGLE_SERVICE_ACCOUNT_JSON` (and the Play key the Android functions read) | Creation date is not visible from the repo. Check Google Cloud console > IAM & Admin > Service accounts > Keys each December; rotate any key older than 12 months |
+| App Store Server API key (.p8, ES256) | edge secrets read by validate-ios-receipt | Same yearly check in App Store Connect > Users and Access > Integrations |
+| `SOCIAL_ACCOUNT_ENC_KEY` (AES-256) | edge secret | Symmetric; no quantum reason to rotate |
+
 ## What would make this urgent
 
 A credible public claim that RSA-2048 or P-256 has been broken in practice.

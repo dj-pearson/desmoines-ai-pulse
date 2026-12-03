@@ -118,15 +118,26 @@
         "SHA-256"
       ],
       "files": [
-        "supabase/functions/google-indexing-api/index.ts",
-        "supabase/functions/regenerate-sitemaps/index.ts",
-        "supabase/functions/validate-android-receipt/index.ts",
-        "supabase/functions/play-rtdn-webhook/index.ts"
+        "supabase/functions/_shared/googleServiceAccount.ts"
       ],
-      "purpose": "Sign RS256 service-account JWTs for Google APIs; play-rtdn-webhook also verifies Google's RS256 push token",
+      "purpose": "Sign RS256 service-account JWT assertions for Google APIs; used by google-indexing-api, regenerate-sitemaps, validate-android-receipt and play-rtdn-webhook",
       "controller": "vendor: Google chooses RS256; the service-account key is ours",
       "quantum": "Vulnerable",
-      "trigger": "WEB-SEC-089 makes it one signer; Google offering a PQ key type"
+      "trigger": "Google offering a PQ key type for service accounts: change GOOGLE_ASSERTION_ALG and the key import in this one file"
+    },
+    {
+      "id": "GOOGLE-PUSH-VERIFY",
+      "primitives": [
+        "RSASSA-PKCS1-v1_5",
+        "SHA-256"
+      ],
+      "files": [
+        "supabase/functions/play-rtdn-webhook/index.ts"
+      ],
+      "purpose": "Verify the RS256 OIDC token Google Pub/Sub attaches to Play real-time developer notifications",
+      "controller": "vendor: Google",
+      "quantum": "Vulnerable (RSA)",
+      "trigger": "Google publishing PQ keys in its JWKS; WEB-SEC-090 makes it an allowlist entry"
     },
     {
       "id": "SNS-VERIFY",

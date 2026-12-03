@@ -72,6 +72,14 @@ ck('MD5 with an allowBanned reason passes', md5ok.code === 0, md5ok.out);
 const stale = run({ [AES]: 'export const nothing = 1;\n' });
 ck('an entry whose file stopped using the primitive fails as stale', stale.code === 1 && /stale entry X/.test(stale.out), stale.out);
 
+const twoFileEntries = [{ ...baseEntries[0], files: [AES, 'supabase/functions/z/index.ts'] }];
+const fileStopped = run({ [AES]: AES_SRC, 'supabase/functions/z/index.ts': 'export const none = 1;\n' }, twoFileEntries);
+ck(
+  'a listed file that stopped using crypto fails even when another file in the entry still does',
+  fileStopped.code === 1 && /stale entry X: supabase\/functions\/z\/index\.ts no longer uses/.test(fileStopped.out),
+  fileStopped.out,
+);
+
 const doc = run({ [AES]: AES_SRC }, baseEntries, { docMatches: false });
 ck('a hand-edited md table fails', doc.code === 1 && /table differs/.test(doc.out), doc.out);
 

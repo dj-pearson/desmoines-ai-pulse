@@ -202,16 +202,27 @@ export function compare(found, inventory) {
       }
     }
   }
-  for (const [key, entry] of listed) {
-    const [file, p] = key.split('|');
-    const prims = found.get(file);
-    // An entry may list several primitives across several files; it is stale
-    // only when a listed primitive is used by none of its files.
-    const usedSomewhere = (entry.files ?? []).some((f) => found.get(f)?.includes(p));
-    if (!prims && !existsSync(join(ROOT, file))) {
-      problems.push(`stale entry ${entry.id}: ${file} does not exist.`);
-    } else if (!usedSomewhere) {
-      problems.push(`stale entry ${entry.id}: none of its files use ${p} any more.`);
+  // An entry may list several primitives across several files, and not every
+  // file uses every primitive (an entry's verifier may use SHA-256 while its
+  // signer uses ECDSA). So staleness is checked both ways: every listed file
+  // must still use at least one of the entry's primitives, and every listed
+  // primitive must still be used by at least one of its files. Checking only
+  // the second let a file that had stopped using crypto entirely stay listed
+  // (WEB-SEC-089 moved Google signing out of three files and this did not
+  // notice).
+  for (const entry of inventory.entries) {
+    const files = entry.files ?? [];
+    for (const f of files) {
+      if (!existsSync(join(ROOT, f))) problems.push(`stale entry ${entry.id}: ${f} does not exist.`);
+      else if (!entry.primitives.some((p) => found.get(f)?.includes(p))) {
+        problems.push(`stale entry ${entry.id}: ${f} no longer uses any of ${entry.primitives.join(', ')}.`);
+      }
+    }
+    if (!files.length) continue;
+    for (const p of entry.primitives) {
+      if (!files.some((f) => found.get(f)?.includes(p))) {
+        problems.push(`stale entry ${entry.id}: none of its files use ${p} any more.`);
+      }
     }
   }
   return [...new Set(problems)];
