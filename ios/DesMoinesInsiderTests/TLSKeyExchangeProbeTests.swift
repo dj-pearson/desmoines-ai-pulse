@@ -68,9 +68,11 @@ final class TLSKeyExchangeProbeTests: XCTestCase {
     }
 
     func testMeasureOnThisRuntime() async throws {
-        guard let host = Config.supabaseURL else {
-            throw XCTSkip("No Supabase URL in this build; nothing to measure")
-        }
+        // The production project host, not Config.supabaseURL: CI builds carry
+        // placeholder secrets, and what is measured here is the client's offer,
+        // which needs a server known to accept the hybrid group. This host did
+        // on 2026-12-03 (pq-tls-baseline.json).
+        let host = URL(string: "https://wtkhfqpmcegzcbngroui.supabase.co")!
         let session = URLSession(configuration: .ephemeral, delegate: CertificatePinningService.shared, delegateQueue: nil)
         let kex: String?
         do {

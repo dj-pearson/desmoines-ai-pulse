@@ -3,7 +3,6 @@ package com.desmoines.aipulse.util
 import android.os.Build
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.desmoines.aipulse.BuildConfig
 import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,7 +27,7 @@ import java.io.IOException
  *
  * Supabase is behind Cloudflare, whose /cdn-cgi/trace page reports the
  * negotiated group as a `kex=` line. The measurement test prints it with tag
- * PQ-TLS-PROBE and is skipped (never failed) without network or a Supabase URL:
+ * PQ-TLS-PROBE and is skipped (never failed) without network:
  * it measures, it does not guard. Lives in androidTest so nothing ships.
  */
 @RunWith(AndroidJUnit4::class)
@@ -50,8 +49,11 @@ class TlsKeyExchangeProbeTest {
 
     @Test
     fun measureOnThisRuntime() {
-        val base = BuildConfig.SUPABASE_URL.trimEnd('/')
-        assumeTrue("No Supabase URL in this build", base.startsWith("https://"))
+        // The production project host, not BuildConfig.SUPABASE_URL: CI builds
+        // carry placeholder values, and what is measured here is the client's
+        // offer, which needs a server known to accept the hybrid group. This
+        // host did on 2026-12-03 (pq-tls-baseline.json).
+        val base = "https://wtkhfqpmcegzcbngroui.supabase.co"
         val client = CertificatePinningService.createPinnedClient()
         val body = try {
             client.newCall(Request.Builder().url("$base/cdn-cgi/trace").build()).execute().use { it.body?.string().orEmpty() }
