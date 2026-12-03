@@ -50,7 +50,8 @@ public-key, and almost all of it is chosen by a vendor:
   host accept X25519MLKEM768 (`pq-tls-baseline.json`); Stripe and AWS SES do
   not. The Android app on Android 14 offers X25519 only (WEB-SEC-094). The
   edge runtime's outbound offer is not yet measured (WEB-SEC-086). iOS 26.2
-  offers the hybrid group; iOS 17, the minimum, is not yet measured.
+  offers the hybrid group and iOS 17.5, the minimum, does not: URLSession
+  decides, so iOS users get hybrid key exchange by updating their OS.
 - **Signatures we make** with our own keys but a vendor's algorithm: Google
   service-account RS256, App Store Server API ES256.
 - **Signatures we verify**: Apple JWS (ECDSA), Google push tokens (RS256), AWS

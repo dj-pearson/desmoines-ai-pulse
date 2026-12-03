@@ -24,7 +24,7 @@
       "where": "the Supabase project host (REST, Auth, Storage, Functions)",
       "purpose": "Every API call from web, iOS, Android and cron",
       "controller": "vendor: Supabase",
-      "quantum": "Server accepts X25519MLKEM768 (pq-tls baseline 2026-12-03). Clients: Android 14 (API 34, OkHttp on the platform TLS stack) offers X25519 only, not PQ (Android CI run 47188360538, WEB-SEC-094); iOS 26.2 (URLSession, simulator) offers X25519MLKEM768 (iOS CI run 47192212153). Minimum OS (iOS 17, Android API 26) not yet measured (WEB-SEC-092). Certificate signature is ECDSA (vulnerable, vendor)",
+      "quantum": "Server accepts X25519MLKEM768 (pq-tls baseline 2026-12-03). Clients: Android 14 (API 34, OkHttp on the platform TLS stack) offers X25519 only, not PQ (Android CI run 47188360538, WEB-SEC-094); iOS 26.2 (URLSession, simulator) offers X25519MLKEM768 (iOS CI run 47192212153). iOS 17.5, the minimum, offers X25519 only (Mobile TLS Probe run 47195335375). Android API 26 and 36 not yet measured (WEB-SEC-092). Certificate signature is ECDSA (vulnerable, vendor)",
       "trigger": "Weekly pq-tls workflow; certificate is Supabase's"
     },
     {

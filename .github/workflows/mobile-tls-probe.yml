@@ -30,8 +30,6 @@ env:
   XCODE_VERSION: '26.0'
   PROJECT_DIR: 'ios'
   SCHEME: 'DesMoinesInsider'
-  # deploymentTarget in ios/project.yml
-  IOS_MIN_MAJOR: '17'
 
 jobs:
   android:
@@ -126,9 +124,17 @@ jobs:
           echo "${line:-Unavailable}" >> "$GITHUB_STEP_SUMMARY"
 
   ios:
-    name: iOS 17 (minimum)
+    name: iOS ${{ matrix.ios }}
     runs-on: macos-15
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # 17 is deploymentTarget in ios/project.yml and is downloaded (7.3 GB,
+        # about 25 minutes); 18 is on the runner image.
+        ios: ['17', '18']
+    env:
+      IOS_MIN_MAJOR: ${{ matrix.ios }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -180,7 +186,7 @@ jobs:
           echo "::error::SPM dependency resolution failed after 3 attempts"
           exit 1
 
-      - name: Find or install an iOS ${{ env.IOS_MIN_MAJOR }} simulator runtime
+      - name: Find or install an iOS ${{ matrix.ios }} simulator runtime
         id: runtime
         run: |
           pick() {
