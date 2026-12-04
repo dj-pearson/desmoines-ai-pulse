@@ -12,7 +12,10 @@ final class DateNightSearchTests: XCTestCase {
         return f
     }
 
-    private func event(_ id: String = "e", _ date: String, utc: String? = nil, tbd: Bool? = nil) -> Event {
+    // `date` first: with `_ id: String = "e"` leading, a one-argument call
+    // `event("2026-...")` does not compile (Swift cannot skip a defaulted
+    // unlabeled parameter), which kept the whole iOS test target from building.
+    private func event(_ date: String, id: String = "e", utc: String? = nil, tbd: Bool? = nil) -> Event {
         var e = Event(id: id, title: "Show", date: date)
         e.eventStartUtc = utc
         e.timeTbd = tbd
@@ -84,9 +87,9 @@ final class DateNightSearchTests: XCTestCase {
 
     @MainActor
     func testEveningRowsKeepOrderAndDropDaytime() {
-        let early = event("early", "2026-11-21T00:00:00Z")    // 6 PM
-        let matinee = event("matinee", "2026-11-21T19:00:00Z") // 1 PM
-        let late = event("late", "2026-11-22T02:00:00Z")       // 8 PM
+        let early = event("2026-11-21T00:00:00Z", id: "early")    // 6 PM
+        let matinee = event("2026-11-21T19:00:00Z", id: "matinee") // 1 PM
+        let late = event("2026-11-22T02:00:00Z", id: "late")       // 8 PM
         XCTAssertEqual(SearchViewModel.eveningRows([early, matinee, late]).map(\.id), ["early", "late"])
     }
 

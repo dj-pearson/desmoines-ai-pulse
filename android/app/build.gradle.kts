@@ -267,6 +267,16 @@ android {
                     apiLevel = 34
                     systemImageSource = "aosp-atd"
                 }
+                // targetSdk, for the TLS key-exchange probe only (WEB-SEC-092,
+                // .github/workflows/mobile-tls-probe.yml). Nothing in
+                // android-ci.yml runs it. There is no API 26 (minSdk) device:
+                // managed devices do not capture logcat below API 29, so the
+                // probe's line is lost there (run 47199389599).
+                create("pixel6api36") {
+                    device = "Pixel 6"
+                    apiLevel = 36
+                    systemImageSource = "aosp"
+                }
             }
         }
     }

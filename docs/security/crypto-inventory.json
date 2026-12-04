@@ -1,0 +1,327 @@
+{
+  "_comment": "Source of truth for docs/security/crypto-inventory.md. Checked both ways by scripts/check-crypto-inventory.mjs (WEB-SEC-085). Entries with no files are infrastructure the code scan cannot see.",
+  "entries": [
+    {
+      "id": "TLS-WEB",
+      "primitives": [
+        "TLS 1.3 key exchange",
+        "certificate signature"
+      ],
+      "files": [],
+      "where": "desmoinesinsider.com and www, served by Cloudflare Pages",
+      "purpose": "Every browser request to the site",
+      "controller": "vendor: Cloudflare (zone settings are ours)",
+      "quantum": "Key exchange PQ: desmoinesinsider.com accepted X25519MLKEM768 on 2026-12-03 (pq-tls-baseline.json). www has no DNS record (#496). Certificate signature is classical",
+      "trigger": "Weekly pq-tls workflow fails if it stops; certificate moves when Cloudflare issues ML-DSA certificates"
+    },
+    {
+      "id": "TLS-SUPABASE",
+      "primitives": [
+        "TLS 1.3 key exchange",
+        "ECDSA certificate (GTS WE1 chain)"
+      ],
+      "files": [],
+      "where": "the Supabase project host (REST, Auth, Storage, Functions)",
+      "purpose": "Every API call from web, iOS, Android and cron",
+      "controller": "vendor: Supabase",
+      "quantum": "Server accepts X25519MLKEM768 (pq-tls baseline 2026-12-03). Clients: Android 14 (API 34, OkHttp on the platform TLS stack) offers X25519 only, not PQ (Android CI run 47188360538, WEB-SEC-094); iOS 26.2 (URLSession, simulator) offers X25519MLKEM768 (iOS CI run 47192212153). iOS 17.5, the minimum, offers X25519 only (Mobile TLS Probe run 47195335375). iOS 18.5 and Android 16 (API 36) offer X25519 only (run 47197207133). Android API 26 (minSdk): Unavailable - managed devices capture no logcat below API 29; measured under WEB-SEC-094. Certificate signature is ECDSA (vulnerable, vendor)",
+      "trigger": "Weekly pq-tls workflow; certificate is Supabase's"
+    },
+    {
+      "id": "TLS-OUTBOUND",
+      "primitives": [
+        "TLS key exchange"
+      ],
+      "files": [],
+      "where": "edge functions calling Stripe, OpenAI, Anthropic, Amazon SES, Google APIs",
+      "purpose": "Server-to-vendor API traffic carrying secrets and user data",
+      "controller": "vendor: Supabase Edge Runtime TLS stack, and each API host",
+      "quantum": "Servers: Anthropic, OpenAI, Google APIs and App Store API accept X25519MLKEM768; Stripe and Amazon SES do not (2026-12-03). Whether the Supabase Edge Runtime client offers it is unmeasured",
+      "trigger": "WEB-SEC-086 slice 2 probes from inside an edge function; Stripe and AWS adding hybrid support"
+    },
+    {
+      "id": "AUTH-JWT",
+      "primitives": [
+        "HS256 (legacy shared JWT secret)"
+      ],
+      "files": [],
+      "where": "Supabase Auth session tokens, anon and service-role keys",
+      "purpose": "Every authenticated request",
+      "controller": "vendor: Supabase (key type is a project setting)",
+      "quantum": "Adequate for forgery if the secret has 256+ bits of entropy (Supabase generates it; length not visible from the repo). The JWKS endpoint returned no keys on 2026-12-03, so no asymmetric signing key is in use",
+      "trigger": "WEB-SEC-093: moving to Supabase asymmetric signing keys would make session tokens ES256 (quantum-vulnerable) until Supabase offers a PQ key; the legacy secret also needs rotating for #478"
+    },
+    {
+      "id": "PIN-IOS",
+      "primitives": [
+        "SHA-256"
+      ],
+      "files": [
+        "ios/DesMoinesInsider/Services/CertificatePinningService.swift"
+      ],
+      "purpose": "SPKI pinning of the Supabase chain (enforcement off)",
+      "controller": "us",
+      "quantum": "Adequate. Since WEB-SEC-087 the SPKI is read from the certificate DER, so any key type, post-quantum included, yields a hash",
+      "trigger": "Supabase moving to a PQ chain: rotate pins per docs/CERT_PIN_ROTATION.md"
+    },
+    {
+      "id": "PIN-ANDROID",
+      "primitives": [
+        "SPKI-pin-SHA-256"
+      ],
+      "files": [
+        "android/app/src/main/java/com/desmoines/aipulse/util/CertificatePinningService.kt"
+      ],
+      "purpose": "OkHttp SPKI pinning of the Supabase chain",
+      "controller": "us",
+      "quantum": "Adequate; OkHttp hashes publicKey.encoded (the SPKI) for any key type, tested with RSA-3072 and Ed25519 in CertificatePinningKeyTypeTest",
+      "trigger": "Supabase moving to a PQ chain: rotate pins per docs/CERT_PIN_ROTATION.md"
+    },
+    {
+      "id": "APPLE-JWS-VERIFY",
+      "primitives": [
+        "ECDSA",
+        "P-256",
+        "P-384",
+        "P-521",
+        "SHA-256",
+        "SHA-384",
+        "SHA-512"
+      ],
+      "files": [
+        "supabase/functions/_shared/appleJws.ts"
+      ],
+      "purpose": "Verify App Store signed transactions and notifications (x5c chain to Apple root)",
+      "controller": "vendor: Apple",
+      "quantum": "Vulnerable (ECDSA); a forged chain would need Apple's keys broken",
+      "trigger": "Apple publishing ML-DSA or hybrid signed payloads; add the new alg to JWS_ALGORITHMS in _shared/signatureAlgorithms.ts"
+    },
+    {
+      "id": "APPSTORE-API-JWT",
+      "primitives": [
+        "ECDSA",
+        "P-256",
+        "SHA-256"
+      ],
+      "files": [
+        "supabase/functions/validate-ios-receipt/index.ts"
+      ],
+      "purpose": "Sign ES256 JWTs to the App Store Server API with our .p8 key",
+      "controller": "vendor: Apple chooses ES256; the key is ours",
+      "quantum": "Vulnerable",
+      "trigger": "Apple accepting a PQ signature for API keys"
+    },
+    {
+      "id": "GOOGLE-SA-JWT",
+      "primitives": [
+        "RSASSA-PKCS1-v1_5",
+        "SHA-256"
+      ],
+      "files": [
+        "supabase/functions/_shared/googleServiceAccount.ts"
+      ],
+      "purpose": "Sign RS256 service-account JWT assertions for Google APIs; used by google-indexing-api, regenerate-sitemaps, validate-android-receipt and play-rtdn-webhook",
+      "controller": "vendor: Google chooses RS256; the service-account key is ours",
+      "quantum": "Vulnerable",
+      "trigger": "Google offering a PQ key type for service accounts: change GOOGLE_ASSERTION_ALG and the key import in this one file"
+    },
+    {
+      "id": "GOOGLE-PUSH-VERIFY",
+      "primitives": [
+        "RSASSA-PKCS1-v1_5",
+        "SHA-256"
+      ],
+      "files": [
+        "supabase/functions/play-rtdn-webhook/index.ts"
+      ],
+      "purpose": "Verify the RS256 OIDC token Google Pub/Sub attaches to Play real-time developer notifications",
+      "controller": "vendor: Google",
+      "quantum": "Vulnerable (RSA)",
+      "trigger": "Google publishing PQ keys in its JWKS; add the new alg to JWS_ALGORITHMS in _shared/signatureAlgorithms.ts"
+    },
+    {
+      "id": "SNS-VERIFY",
+      "primitives": [
+        "RSASSA-PKCS1-v1_5",
+        "SHA-1",
+        "SHA-256"
+      ],
+      "files": [
+        "supabase/functions/_shared/sesEvents.ts",
+        "supabase/functions/_shared/signatureAlgorithms.ts"
+      ],
+      "purpose": "Verify Amazon SNS signatures on SES bounce and complaint events; the SignatureVersion -> hash map is in signatureAlgorithms.ts",
+      "controller": "vendor: AWS (SignatureVersion is a topic setting)",
+      "quantum": "Vulnerable (RSA); SHA-1 is deprecated classically",
+      "trigger": "WEB-SEC-088 drops SignatureVersion 1",
+      "allowBanned": {
+        "SHA-1": "AWS SNS SignatureVersion 1 is chosen per topic in AWS, not by this code; WEB-SEC-088 removes it once the topic sends version 2 (on-dj #497)."
+      }
+    },
+    {
+      "id": "AWS-SIGV4",
+      "primitives": [
+        "HMAC",
+        "SHA-256"
+      ],
+      "files": [
+        "supabase/functions/_shared/awsSigV4.ts"
+      ],
+      "purpose": "Sign Amazon SES API requests",
+      "controller": "vendor: AWS",
+      "quantum": "Adequate (symmetric)",
+      "trigger": "None"
+    },
+    {
+      "id": "STRIPE-WEBHOOK",
+      "primitives": [
+        "Stripe-SDK-HMAC-SHA256"
+      ],
+      "files": [
+        "supabase/functions/_shared/stripeWebhookSignature.ts"
+      ],
+      "purpose": "Verify Stripe webhook signatures",
+      "controller": "vendor: Stripe",
+      "quantum": "Adequate (symmetric)",
+      "trigger": "None"
+    },
+    {
+      "id": "PUBLISH-WEBHOOK-HMAC",
+      "primitives": [
+        "HMAC",
+        "SHA-256"
+      ],
+      "files": [
+        "supabase/functions/publish-article-webhook/index.ts"
+      ],
+      "purpose": "Sign outgoing article webhooks",
+      "controller": "us",
+      "quantum": "Adequate (symmetric)",
+      "trigger": "None"
+    },
+    {
+      "id": "SOCIAL-TOKEN-AES",
+      "primitives": [
+        "AES-GCM"
+      ],
+      "files": [
+        "supabase/functions/manage-social-account/index.ts"
+      ],
+      "purpose": "Encrypt stored social-account tokens; the key must decode to 32 bytes (AES-256)",
+      "controller": "us",
+      "quantum": "Adequate (AES-256 meets CNSA 2.0)",
+      "trigger": "None; the key lives in edge secrets"
+    },
+    {
+      "id": "ANDROID-SECURE-STORAGE",
+      "primitives": [
+        "AES-256-GCM",
+        "AES-256-SIV"
+      ],
+      "files": [
+        "android/app/src/main/java/com/desmoines/aipulse/util/SecureStorage.kt"
+      ],
+      "purpose": "EncryptedSharedPreferences with a Keystore master key",
+      "controller": "us",
+      "quantum": "Adequate",
+      "trigger": "None"
+    },
+    {
+      "id": "IOS-KEYCHAIN",
+      "primitives": [
+        "Keychain (OS-managed)"
+      ],
+      "files": [],
+      "where": "ios/DesMoinesInsider/Services/KeychainService.swift",
+      "purpose": "Session tokens at rest, this-device-only",
+      "controller": "vendor: Apple",
+      "quantum": "Adequate (OS uses AES-256)",
+      "trigger": "None"
+    },
+    {
+      "id": "PSEUDONYMOUS-IDS",
+      "primitives": [
+        "SHA-256"
+      ],
+      "files": [
+        "src/lib/consentLog.ts",
+        "supabase/functions/_shared/scrubPii.ts",
+        "supabase/functions/_shared/googleOwnership.ts",
+        "android/app/src/main/java/com/desmoines/aipulse/data/remote/BillingService.kt",
+        "android/app/src/main/java/com/desmoines/aipulse/util/CrashReportingService.kt",
+        "ios/DesMoinesInsider/Services/AnalyticsService.swift",
+        "ios/DesMoinesInsider/Services/CrashReportingService.swift",
+        "supabase/migrations/20260902000014_consent_records_carry_user_id.sql",
+        "supabase/migrations/20260918000002_newsletter_double_optin.sql",
+        "supabase/migrations/20261108000037_newsletter_confirm_lifts_unsubscribe_suppression.sql",
+        "supabase/migrations/20260902000013_deal_redemptions_and_insert_policy.sql",
+        "supabase/migrations/20261121000030_restaurant_closure_reports.sql"
+      ],
+      "purpose": "Hash user ids and emails for consent records, analytics, crash reports and Play ownership; deal and closure reports add a salt",
+      "controller": "us",
+      "quantum": "Adequate; unsalted hashes of emails are reversible by dictionary today, which is a classical privacy limit, not a quantum one",
+      "trigger": "None for PQC"
+    },
+    {
+      "id": "CONTENT-HASHES",
+      "primitives": [
+        "SHA-256"
+      ],
+      "files": [
+        "supabase/functions/_shared/pageFingerprint.ts",
+        "supabase/functions/_shared/imageStorage.ts",
+        "ios/DesMoinesInsider/Services/QueryCache.swift",
+        "ios/DesMoinesInsider/Views/Components/CachedAsyncImage.swift",
+        "android/app/src/main/java/com/desmoines/aipulse/util/QueryCache.kt",
+        "scripts/indexnow-ping.ts",
+        "scripts/security-config-snapshot.ts"
+      ],
+      "purpose": "Cache keys, dedup and change detection; not a security control",
+      "controller": "us",
+      "quantum": "Not a security use",
+      "trigger": "None"
+    },
+    {
+      "id": "SECRET-HASHES",
+      "primitives": [
+        "SHA-256",
+        "pgcrypto-crypt"
+      ],
+      "files": [
+        "supabase/migrations/20251204000000_security_features.sql"
+      ],
+      "purpose": "SHA-256 of generated API keys (256-bit random); crypt() compares password history",
+      "controller": "us",
+      "quantum": "Adequate",
+      "trigger": "None"
+    },
+    {
+      "id": "APPLE-SIGNIN-NONCE",
+      "primitives": [
+        "SHA-256"
+      ],
+      "files": [
+        "ios/DesMoinesInsider/Services/AuthService.swift"
+      ],
+      "purpose": "Hash the Sign in with Apple nonce, as Apple requires",
+      "controller": "vendor: Apple",
+      "quantum": "Adequate",
+      "trigger": "None"
+    },
+    {
+      "id": "CSP-HASHES",
+      "primitives": [
+        "CSP-hash-SHA-256",
+        "SHA-256"
+      ],
+      "files": [
+        "public/_headers",
+        "scripts/check-csp-hashes.mjs"
+      ],
+      "purpose": "script-src hashes for the inline scripts in index.html",
+      "controller": "us",
+      "quantum": "Adequate",
+      "trigger": "None"
+    }
+  ]
+}

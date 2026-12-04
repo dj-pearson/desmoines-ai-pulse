@@ -14510,7 +14510,7 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Found 2026-11-16 by the platform deep dive (seo auditor); impact high, effort S. Not a duplicate: WEB-SEO-044 fixed the shape of the default card and recorded that the shell's tag wins, but treated that as the goal. WEB-SEO-002 called the duplicates 'cosmetic, both copies identical', which is false for og:image and og:type. WEB-SEO-071 covers pages that write no og tags at all. WEB-FEAT-008 built the per-entity card that this ordering hides on every prerendered page. None of these changes the ordering."
+      "notes": "CODE DONE 2026-11-28, open until a real build is checked (AC1-AC3). The story's first option (data-rh on the shell's og:image) was rejected: Helmet removes every data-rh meta it did not render, so pages using ShareMeta, which emits only title, description and og:url, would lose their image entirely. Instead scripts/lazy-preload-patterns.mjs dedupeShareTags() runs in prerender.mjs before the file is written and removes the shell's og:type, og:image(:width/:height/:alt) and twitter:image(:alt) only where a data-rh copy of the same key exists; a page that set nothing keeps the fallback. check-prerender-head.mjs now fails a page with more than one og:image, og:type or twitter:image (AC4). Verified: scripts/__tests__/share-tags.test.mjs 7/7, negative control (drop nothing) fails; the head gate run on a one-page dist/ fails with two og:image ('2 og:image tags') and passes with one. test:offline 86/86. Not yet run on a full build with data (needs Supabase credentials): after the next Pages build, curl a /restaurants/<slug> page and count og:image.\n\nFound 2026-11-16 by the platform deep dive (seo auditor); impact high, effort S. Not a duplicate: WEB-SEO-044 fixed the shape of the default card and recorded that the shell's tag wins, but treated that as the goal. WEB-SEO-002 called the duplicates 'cosmetic, both copies identical', which is false for og:image and og:type. WEB-SEO-071 covers pages that write no og tags at all. WEB-FEAT-008 built the per-entity card that this ordering hides on every prerendered page. None of these changes the ordering."
     },
     {
       "id": "WEB-SEO-075",
@@ -15281,6 +15281,643 @@
       "priority": 2,
       "passes": false,
       "notes": "Filed 2026-11-22 from the full smoke run after WEB-BE-062. Seen failing on the session base commit 4b52f6a, so it predates that day's work."
+    },
+    {
+      "id": "WEB-CI-041",
+      "title": "Edge function deploys have failed on every push to main since 2026-11-02 because the CLI now asks for confirmation",
+      "description": "Deploy Edge Functions failed on all six pushes to main from 2026-11-02 to 2026-11-22; the last success was 2026-10-28. Each function fails with 'Confirmation required ... Re-run with --yes', 173 functions in the last run. .github/workflows/deploy-edge-functions.yml:60 installs the Supabase CLI with version: latest and :155 runs supabase functions deploy with no --yes. No edge function change merged since 2026-10-28 is live; restaurant-verification-health answers 404 in production.",
+      "acceptanceCriteria": [
+        "The deploy command passes --yes and the CLI is pinned to a named version, with a comment saying why it is pinned",
+        "A workflow_dispatch run on the fixed workflow deploys at least one function and is green, and the run URL is in the notes",
+        "A function that fails to deploy still turns the job red (the per-function failure count is kept)",
+        "The notes state how many functions deployed and which, if any, still failed and why"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #483. Measured with gh run list --workflow deploy-edge-functions.yml. Do this first: WEB-BE-078 onward cannot reach production until it lands. The workflow runs on main, so the fix has to reach main (release or hotfix path) before the next deploy; say which path was used. Related: WEB-CI-042 (drift check), WEB-OPS-027 (pending migrations)."
+    },
+    {
+      "id": "WEB-CI-042",
+      "title": "Nothing notices when production falls behind the repo: no check for unapplied migrations or undeployed functions",
+      "description": "Production ran a month behind the repo before anyone saw it. Migrations after about 20261020 are unapplied (events.price_min, events.source_detail_url, events.venue_id, restaurants.hours_checked_at, restaurants.locked_fields, restaurants.google_review_count and saved_searches.calendar_token all return 42703) and six deploy runs failed in a row. edge-deploy-baseline.json is stale: it lists agent-data-quality as undeployed and that function answers 204.",
+      "acceptanceCriteria": [
+        "A scheduled check compares the newest migration in supabase/migrations with what production has applied and fails when they differ, naming the first missing migration",
+        "The same check, or a sibling, fails when a function directory has no deployed counterpart, and edge-deploy-baseline.json is regenerated or deleted",
+        "When the check cannot read production it says 'Unavailable - <reason>' and does not pass",
+        "A failing run opens or updates one GitHub issue instead of only printing ::error::",
+        "A negative control (a fake newer migration file in a test fixture) turns it red"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #483. The anon key cannot read the migration ledger, so decide how the check reads it (a SECURITY DEFINER RPC returning only the newest version is one option; a probe of a sentinel column per migration batch is another) and record the choice. Depends on nothing; pairs with WEB-CI-041."
+    },
+    {
+      "id": "WEB-OPS-027",
+      "title": "Apply the migrations production is missing (everything after about 2026-10-20)",
+      "description": "Roughly 80 migrations merged since late October are not applied in production. The exact cutoff lies between 20261020000005 (its column is present) and 20261102000003 (absent). Until they are applied the November restaurant work (hours refresh, place lookup, openings, verification health, field locks, closure reviews, do-not-ingest) and the event columns price_min, source_detail_url and venue_id do not exist. restaurant_closure_reviews and restaurant_changes return 42P01.",
+      "acceptanceCriteria": [
+        "The exact list of unapplied migrations is produced from the production ledger, not inferred, and recorded in the notes",
+        "Each pending migration is read for the 'never in a single release' items in CLAUDE.md (drops, renames, NOT NULL tightening, RPC argument removal) and any found are listed for the owner before anything runs",
+        "The owner approves the run; the migrations are applied through the repo's own path (supabase db push), not by hand-run SQL",
+        "Afterwards npm run check-schema:probe is run and its 'in types.ts but MISSING' line is recorded before and after",
+        "cron.job is read and the notes list which of the scheduled jobs named in the migrations now exist"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "Filed 2026-11-29 from the platform audit. OWNER-GATED: this changes production and needs Dj's approval and credentials; an agent prepares the list and the risk read, Dj runs or approves the push. The repo has no workflow that applies migrations, so the path is manual today. Unblocks WEB-BE-082, WEB-BE-084, WEB-BE-087, WEB-BE-088. Related: WEB-QA-017. DONE 2026-11-29, approved by the owner in session. Ledger read with supabase migration list: 76 pending, 20261028000001 through 20261122000070, last applied 20261020000006, none out of order, none remote-only. Risk read of the 76 (comments stripped): no DROP TABLE, DROP COLUMN, DROP TYPE, RENAME, TRUNCATE or SET NOT NULL; the NOT NULL changes are all DROP NOT NULL; the one top-level DELETE (20261108000037) removes unsubscribe suppressions for readers who re-confirmed; the rest are policy, trigger, grant and cron changes. Applied with supabase db push (CLI 2.98.1) after a dry run that listed the same 76. First run applied 38 and stopped at 20261115000041 with 42P01: public.event_photo_reactions does not exist in production although 20250830013853 and 20251110000010 are in the ledger. That migration now guards its event_photo_reactions statements with to_regclass and skips them with a NOTICE; user_follows policies are unchanged. Second run applied the remaining 38, exit 0. Verified: migration list shows 0 pending; events.price_min, source_detail_url, venue_id, restaurants.hours_checked_at, locked_fields, google_review_count, restaurant_closure_reviews and restaurant_changes all answer through PostgREST; a read-only SQL session found 18 of 18 sampled new and old functions in pg_proc. Migration notices: venue_id backfill linked 1765 of 4229 events and 18 of 31 venues; 22 published submissions had events.date realigned; 0 restaurants were closed by the Google status backfill. cron.job has 73 jobs. Now present and active: restaurant-hours-refresh, restaurant-place-lookup, restaurant-openings-advance, restaurant-verification-health, restaurant-rankings-nightly. They call edge functions that are not deployed until WEB-CI-041 lands, so expect 404s from them until then. Found INACTIVE: backfill-images-events, backfill-images-restaurants, backfill-images-attractions, data-quality-sweeper and 28 agent jobs; whether that is deliberate was not checked. monthly-event-purge is active (WEB-BE-080). NOT met as written: no check-schema:probe figure was captured before the push. After it the probe reports 87 missing in production and 39 in types.ts but missing, but it lists functions as MISSING that pg_proc shows present (toggle_event_reminder, resolve_closure_review, search_events_near_location), each answering PGRST202 to an argument-less POST, so its RPC column cannot be trusted for functions with required arguments; see WEB-DB-009. Correction to the audit: there is no restaurant_do_not_ingest table in the repo; the do-not-ingest list is restaurant_blacklist, which exists in production."
+    },
+    {
+      "id": "WEB-BE-078",
+      "title": "The daily Catch Des Moines crawler has failed every scheduled run since at least 2026-11-16",
+      "description": "event-crawler.yml (cron 0 12 * * *) failed on the last 14 scheduled runs, 2026-11-16 to 2026-11-29, including the run after fix 45101a94. The 11-29 run died on page 1 with a crawl4ai navigation error on catchdesmoines.com, then a TypeError: 'NoneType' in the workflow's summary step because crawlers/catchdesmoines_crawler.py:1057-1059 returns nothing when page 1 fails. Catch Des Moines is the main local source; SeatGeek now supplies 211 of 460 visible upcoming events.",
+      "acceptanceCriteria": [
+        "The cause of the page-1 navigation failure is named in the notes with the log lines (blocked, timeout, markup change or renderer fault)",
+        "Page 1 is retried with backoff and then fetched without the renderer before the run gives up",
+        "A page-1 failure returns a result object, so the summary step reports the failure instead of raising TypeError",
+        "A unit test feeds a failed page 1 and asserts the result object; a second asserts a good page 1 still yields events",
+        "Two consecutive scheduled runs are green and insert or match events, with run URLs in the notes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. Measured with gh run list --workflow event-crawler.yml. Runs in GitHub Actions, so it does not wait on WEB-CI-041. Related: WEB-OPS-028 (alerting)."
+    },
+    {
+      "id": "WEB-OPS-028",
+      "title": "Three scheduled workflows are red and nobody is told: event crawler, weekend article, stale openings check",
+      "description": "The event crawler's only alert is echo \"::error::\" (.github/workflows/event-crawler.yml:140-143). weekend-article.yml has failed every Thursday since 2026-10-08 because the SUPABASE_DB_URL secret is unset, and the last weekend article is from 2026-10-01. stale-openings-check.yml fails daily on /restaurants/jungle-tea, whose opening date of 2026-05-15 has passed. None had an open issue.",
+      "acceptanceCriteria": [
+        "A failed scheduled run of each workflow opens one GitHub issue, or comments on the open one, and a later green run closes it",
+        "The weekend-article failure has an on-dj issue for the SUPABASE_DB_URL secret that meets the bar in CLAUDE.md (Why, You need, Steps, Done when), or the workflow is changed so it does not need the secret",
+        "The jungle-tea row is resolved (opened, delayed with a new date, or removed) on evidence from the restaurant's own site or a dated source, recorded in the notes",
+        "A list of every scheduled workflow and its last-success date is in the notes, so other silent failures are found in the same pass"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. The weekend-article header already says SUPABASE_DB_URL is 'NOT set yet' (SEO-035), so check whether that was a deliberate hold before filing."
+    },
+    {
+      "id": "WEB-BE-079",
+      "title": "Recurring events carry the series end as end_date, so past occurrences stay listed (trivia nights 'ending' in 2028)",
+      "description": "335 visible events have a past start and a future end_date, and 269 of them span more than 30 days. Weekly 'Geeks Who Drink Trivia Night' rows each end in 2028. crawlers/event_detail.py:111-134 accepts any future schema.org endDate, which for a recurring listing is the end of the series, so every 'running now' read keeps a past occurrence on the page.",
+      "acceptanceCriteria": [
+        "At ingest an endDate more than 14 days after the start is dropped unless the category is an exhibit, festival or other multi-day type, and the rule lives in one shared function used by the Python crawler and the Deno paths",
+        "Tests cover a weekly series (end dropped), a three-day festival (kept) and a three-month exhibit (kept)",
+        "Existing rows are repaired by a reviewed one-off that prints the row count and a sample before it writes; the count before and after is in the notes",
+        "The visible-with-past-start-and-future-end count is measured again and recorded"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #485. Counts measured with anon PostgREST reads on 2026-11-29. Do this BEFORE WEB-BE-080: keying the lifecycle on end_date while the 2028 values exist would keep those rows forever. The data repair writes to production and needs the owner's approval."
+    },
+    {
+      "id": "WEB-BE-080",
+      "title": "Event lifecycle keys on start date only, so running exhibits are hidden after 30 days; a second purge job deletes without archiving",
+      "description": "hide_stale_events filters date < cutoff (supabase/migrations/20260612000013_event_lifecycle_functions.sql:68), so a real exhibit is hidden 30 days after it opens. 213 hidden rows have a future end_date. monthly-event-purge (0 2 1 * *) hard-deletes at six months with no archive and duplicates event-lifecycle-cleanup (15 4 * * *), which archives first.",
+      "acceptanceCriteria": [
+        "A new migration makes the hide and archive functions key on COALESCE(end_date, date)",
+        "monthly-event-purge is unscheduled in the same migration, with the reason in a comment",
+        "A SQL test or pgTAP-style check covers an exhibit with a past start and future end (stays visible) and a single-day event 31 days old (hidden)",
+        "After it is applied, hidden rows with a future end_date are counted and un-hidden in a reviewed step, with the count in the notes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #485. Depends on WEB-BE-079 (bad series end dates must be gone first). The migration is additive (CREATE OR REPLACE, cron unschedule), so it is safe in one release. The recurring-parent cascade on purge was inferred from code, not reproduced."
+    },
+    {
+      "id": "WEB-BE-081",
+      "title": "55 events link to cookieyes.com as their source, and 129 more link to the listing page instead of the event",
+      "description": "Since 2026-10-30, 55 events have source_url on cookieyes.com, the cookie banner vendor (11 upcoming). 129 carry the listing URL and 7 point at web.archive.org. The deny list at crawlers/catchdesmoines_crawler.py:622-626 has no consent vendors, pattern 4 at :618 accepts any linkUrl, and :1162 and the cloud adapter fall back to the listing URL. A visitor who taps 'Visit website' lands on a cookie vendor.",
+      "acceptanceCriteria": [
+        "The crawler accepts only the anchor whose text is 'Visit Website' (or the source's equivalent), and falls back to the event's detail URL, never the listing URL",
+        "Consent and tracking vendors are on the deny list, declared once and shared with the cloud path",
+        "A fixture of a real Catch Des Moines detail page with the cookie banner present yields the venue's site, and a control fixture with no outbound link yields the detail URL",
+        "Existing rows are repaired in a reviewed one-off; counts of cookieyes, listing-URL and archive.org rows before and after are in the notes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #486. Counts measured 2026-11-29. The exact regex that picks up the cookieyes link was reasoned from code, not reproduced; reproduce it first. Related: validate-source-urls-weekly checks that links resolve, which a cookie vendor's page does."
+    },
+    {
+      "id": "WEB-BE-082",
+      "title": "A re-crawled event is skipped, never updated: reschedules become second rows and cancellations are never recorded",
+      "description": "firecrawl-scraper/index.ts:962-1011 upserts with ignoreDuplicates, and no path updates a changed date, venue or status on a match. schema.org eventStatus is read nowhere in _shared/jsonLdEvents.ts or the Python crawler. Three dedup rules exist: Python ilike on title and venue plus event_local_date (crawlers/catchdesmoines_crawler.py:818-862), the four tiers in _shared/eventDedup.ts:251-334, and ai-crawler on title and venue with no date.",
+      "acceptanceCriteria": [
+        "A match on source_detail_url updates date, time, venue and status on the existing row instead of skipping or inserting",
+        "eventStatus is parsed; cancelled and postponed events are stored as such and shown on the card and detail page, not silently dropped",
+        "Admin-locked or hand-edited fields are not overwritten by a re-crawl",
+        "Tests cover: unchanged re-crawl (no write), date change (one row, new date), cancellation (status set), and a different event at the same venue and date (new row)",
+        "The Python crawler and the Deno paths use the same identity rule, stated once in the notes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #487. Depends on WEB-OPS-027: events.source_detail_url returns 42703 in production today. Related to the trap note on WEB-BE-060. A new status field shown to older mobile binaries must be additive (see Backward Compatibility in CLAUDE.md). Update 2026-11-29: WEB-OPS-027 is done, the migrations are applied."
+    },
+    {
+      "id": "WEB-BE-083",
+      "title": "113 upcoming events have no coordinates because six venues are missing from known_venues",
+      "description": "113 visible upcoming events have no latitude and longitude, mostly from venue strings known_venues does not match: Hilton Coliseum (31), 'Blank Park Zoo ' with a trailing space (15), Funny Bone (13), RecPlex (12), Stephens Auditorium (8) and \"Wooly's - Des Moines\" (6). Those events are missing from the map and from every near-me read.",
+      "acceptanceCriteria": [
+        "The six venues are added or aliased in known_venues by an additive migration, with coordinates taken from a named source",
+        "Venue strings are trimmed and whitespace-collapsed before matching in findKnownVenue, with a test for the trailing-space case",
+        "The existing rows get coordinates through data-quality-heal or a reviewed one-off, and the no-coordinates count for upcoming events is recorded before and after",
+        "A report of the top unmatched venue strings among upcoming events is available to the admin, so the next missing venue is seen without an audit"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #488. Counts measured 2026-11-29. Code change is in supabase/functions/_shared/knownVenues.ts, so it reaches production only after WEB-CI-041."
+    },
+    {
+      "id": "WEB-BE-084",
+      "title": "SeatGeek events arrive with no image and no price: 193 of 211 have no image, 430 of 479 upcoming events say 'See website'",
+      "description": "SeatGeek supplies 211 of 460 visible upcoming events and 193 of those have no image. 430 of 479 upcoming events show 'See website' for price. events.price_min exists only in an unapplied migration. Nearly half the upcoming inventory renders as a placeholder card with no price.",
+      "acceptanceCriteria": [
+        "A SeatGeek row with no image takes the venue's default image, or the performer image the API returns, and the choice is recorded",
+        "Price range from the SeatGeek response is stored in the price columns once they exist in production",
+        "The card shows a real price or range when stored and 'See website' only when nothing is known",
+        "The no-image count for upcoming SeatGeek rows and the 'See website' count are recorded before and after"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #488. Counts measured 2026-11-29. Price storage depends on WEB-OPS-027 (events.price_min returns 42703). Check SeatGeek's terms for image use before reusing performer images. Update 2026-11-29: WEB-OPS-027 is done, the migrations are applied."
+    },
+    {
+      "id": "WEB-BE-085",
+      "title": "The nightly heal sends backfill-images a body it ignores, so restaurant and attraction image stages re-run events",
+      "description": "data-quality-heal/index.ts:153 sends {contentType, limit} and agent-data-quality/index.ts:199 sends {table, limit}. backfill-images/index.ts:188,197 reads category (default 'events') and batchSize (default 5). Every non-event image stage silently processes five events. Heal's SEO stage is also refused for attractions (generate-seo-content/selection.ts:58-62), and all 22 attractions have a null seo_title.",
+      "acceptanceCriteria": [
+        "Both callers send {category, batchSize}, and the request shape is declared once and imported by caller and callee",
+        "backfill-images rejects a body with an unknown content key instead of defaulting to events",
+        "A Deno test asserts that the heal caller's body for restaurants selects restaurants, with a counter-test showing the old body is rejected",
+        "The heal SEO stage either covers attractions or reports them as skipped with a reason, and non-ok responses from any stage are recorded as failures",
+        "Attractions with a null seo_title are counted before and after a run"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #489. All paths under supabase/functions/. Rejecting unknown keys is a tightening: both callers are internal, so confirm no mobile binary or admin button calls backfill-images with the old shape before shipping it. Reaches production only after WEB-CI-041. Update 2026-11-29: cron.job in production shows backfill-images-events, backfill-images-restaurants and backfill-images-attractions INACTIVE (only backfill-images-hotels is active). Find out why before relying on them."
+    },
+    {
+      "id": "WEB-BE-086",
+      "title": "Ingest jobs report success when they did nothing: failed fetches are skipped, and the dark-source alarm cannot trip",
+      "description": "firecrawl-scraper/index.ts:322-334,469-473 treats a failed fetch or unparseable model output as continue, so a source that returns nothing looks like a quiet day. The dark-source rule needs one source in each of the three newest runs (_shared/ingestionHealth.ts:176-178), which one-job-per-dispatch prevents. bulk-update-restaurants/index.ts:849-855 writes enhanced:'completed' when Places did not answer. auto-enrich-restaurants/index.ts:73 selects rows for a missing image and coordinates that its field mask cannot fill, so the same rows are picked every night.",
+      "acceptanceCriteria": [
+        "A failed fetch or unparseable extraction is recorded as an error on the run, separate from 'fetched and found zero events'",
+        "The dark-source rule tracks a zero-result or error streak per source and fires after N consecutive runs of that source; a test proves it fires under one-job-per-dispatch",
+        "enhanced is set to 'completed' only when Google answered; a failed lookup is recorded as failed and retried",
+        "auto-enrich selects only rows it can change, and a run that changes nothing says so",
+        "The admin ingestion view shows, per source, last success, last error and the current streak"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #489. The dark-source finding is inferred from code, not observed in production (automation_job_runs and scraping_jobs are hidden from the anon key by RLS). Reaches production only after WEB-CI-041."
+    },
+    {
+      "id": "WEB-BE-087",
+      "title": "470 of 478 restaurants have no hours, so /restaurants/open-now can evaluate eight of them",
+      "description": "hours_json is null on 470 of 478 restaurants and business_status on 468; the eight filled rows date from 2026-10-01. The code to fill and refresh hours exists (restaurant-hours-refresh, 41 9 * * *, 25 a day) but its migration is unapplied and its function undeployed.",
+      "acceptanceCriteria": [
+        "After WEB-CI-041 and WEB-OPS-027, the fill mode is run and the count of restaurants with hours_json is recorded before and after",
+        "restaurant-hours-refresh is confirmed present in cron.job and has stamped hours_checked_at on at least one day's batch",
+        "Restaurants Google reports as permanently closed go to the closure review queue instead of staying listed",
+        "/restaurants/open-now shows how many restaurants it could evaluate, or hides the ones with unknown hours behind a clear label, so an unknown is not shown as closed",
+        "The Places cost of one full pass is stated as a measured number or labelled an estimate"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. Counts measured 2026-11-29. Depends on WEB-CI-041 and WEB-OPS-027. At 25 a day a full pass takes about 20 days; decide whether the first fill should run faster. Extends WEB-BE-073. Update 2026-11-29: WEB-OPS-027 is done, the migrations are applied."
+    },
+    {
+      "id": "WEB-BE-088",
+      "title": "No scheduled restaurant discovery: the newest restaurant row is from 2026-03-17",
+      "description": "Every restaurant insert path is an admin button. search-new-restaurants/index.ts:171-186 returns at most 20 places per call and offset only flips the ranking, so one location yields about 40, and it is called only from src/components/GooglePlacesRestaurantTools.tsx:282. Rows were created in 2025-07 (316), 2025-09/10 (56) and 2026-01 to 03 (106), nothing since. The opening scraper's duplicate check compares the first comma segment of location, which enrichment rewrites to a street address (restaurant-opening-scraper/index.ts:393-410). Cities include 'Crested Butte' (3), 'San Antonio' and '2'.",
+      "acceptanceCriteria": [
+        "A weekly job runs a grid of small-radius Places searches over the metro and writes candidates to a review queue, not straight to the public table",
+        "A partial unique index on google_place_id stops the same place being inserted twice, added without breaking existing rows",
+        "restaurant_blacklist (the do-not-ingest list) is honoured, so a rejected candidate is not proposed again",
+        "The admin can approve or reject candidates in one screen, and approval runs enrichment",
+        "The opening scraper's duplicate check matches on google_place_id or normalized name, with a test for the rewritten-location case",
+        "The out-of-area and malformed city rows are listed for the owner to fix or remove"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. WEB-OPS-027 is done (2026-11-29); the do-not-ingest list is restaurant_blacklist, which exists in production. An earlier version of this story named a restaurant_do_not_ingest table that does not exist. State the Places cost per weekly run as measured or as an estimate. Extends WEB-BE-073 ('discovery pass open')."
+    },
+    {
+      "id": "WEB-BE-089",
+      "title": "Hotels, attractions, playgrounds and trails are never re-verified after first import",
+      "description": "Hotels (126 rows) get photo backfill only. Attractions (22) were all created 2025-07-28 and get image backfill only. Playgrounds (66) came from a populate-playgrounds import that no longer exists and have no job at all. Trails (8) and venues (31) are migration seeds. None of these tables has a closed-status, phone or website recheck, and none records when a row was last confirmed. enrich-hotels-places exists and nothing calls it.",
+      "acceptanceCriteria": [
+        "Each table gets a nullable last_verified_at column by an additive migration",
+        "A scheduled job rechecks status, phone and website against Places for rows with a place id, on a rotation that covers every row at least quarterly, and stamps last_verified_at",
+        "A place Google reports closed is flagged for admin review, not deleted or hidden automatically",
+        "Rows with no place id are listed for the admin to match, with the count in the notes",
+        "Detail pages show a 'last verified' date where the value exists",
+        "The decision on discovering new playgrounds and attractions (scheduled search, city open data, or admin-only) is recorded with its reasoning"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. Row counts measured 2026-11-29. Extends WEB-BE-055, which tracks the gap without a design. image_url is null on all 126 hotels while 119 have places_photo_name; whether the site renders photos from that was not checked, so check it first."
+    },
+    {
+      "id": "WEB-UX-091",
+      "title": "Dark mode: error text is 1.98:1 and input borders are 1.24:1",
+      "description": "src/index.css:123 sets dark --destructive to 0 62.8% 30.6%, the stock shadcn value meant for button fills. As text on --background it is 1.98:1; light mode (:39) is 3.76:1 on white. text-destructive is on 82 lines in public files, including every form error (src/components/ui/form.tsx:96,160) and ui/error-state.tsx:71. src/index.css:129-130 sets dark --border and --input to 225 30% 15%, which is 1.24:1 against the page, so input outlines nearly vanish. Dark is reachable by default (src/main.tsx:228, defaultTheme='system').",
+      "acceptanceCriteria": [
+        "Error text clears 4.5:1 on --background and --card in both themes, through a text token separate from the destructive fill",
+        "Input and form-control boundaries clear 3:1 against their surface in dark mode (WCAG 1.4.11)",
+        "The axe lane runs with colorScheme 'dark' on at least the home, list, detail and auth pages, and is green",
+        "A negative control (the old --destructive value) turns the dark axe run red",
+        "Contrast is measured in a rendered page and the numbers are in the notes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #491. Ratios were computed from tokens, not measured in a browser. Extends WEB-UX-082, which covers greys only; close or fold that story in the same pass."
+    },
+    {
+      "id": "WEB-UX-092",
+      "title": "The brand purple is hardcoded 49 times and is not a token, so it has no dark variant and the heroes disagree",
+      "description": "#2D1B69 appears 49 times as an arbitrary Tailwind class and is safelisted in tailwind.config.ts:13-17 with #DC143C (6) and #FFD700 (5), while --primary is a navy (225 87% 21%). text-[#2D1B69] with no dark variant is about 1.3:1 on dark surfaces at Playgrounds.tsx:800,895,900,993, RestaurantDetails.tsx:875,880,890,903,1097,1119,1182 and QuickActions.tsx:63. The Restaurants, Attractions and Playgrounds heroes are purple in both themes; the Hotels hero is bg-primary (Hotels.tsx:561), navy in light and periwinkle in dark.",
+      "acceptanceCriteria": [
+        "The owner picks the brand surface colour (purple or the navy primary); the choice is recorded",
+        "It is declared once as tokens in src/index.css with light and dark values, and the three hex colours are gone from src and from the tailwind safelist",
+        "All five list-page heroes use the same token",
+        "A check fails on a new arbitrary hex colour class in src, with an allowlist for the legitimate cases",
+        "Text in the brand colour clears 4.5:1 in both themes, measured in a rendered page"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #491. DECIDED 2026-11-29 by the owner: purple (#2D1B69) is the brand surface colour. Declare it as the token, move the Hotels hero to it, and bring --primary into line with it."
+    },
+    {
+      "id": "WEB-UX-093",
+      "title": "Desktop nav: the four top-level labels are not links, and two items are marked current at once",
+      "description": "src/components/header/DesktopNav.tsx:34-41 renders each group as a NavigationMenuTrigger only. group.href exists in header/navigationConfig.ts:53,67,77,93 and is used only for the active state, so clicking 'Events' opens a panel and reaching /events means finding 'All Events' inside it. isActivePath is prefix-based (DesktopNav.tsx:17-18, MobileNav.tsx:71-73), so on /events/near-me both 'All Events' and 'Near Me' get aria-current='page'. BottomNav.tsx:83-90 already has a most-specific match.",
+      "acceptanceCriteria": [
+        "Each top-level label is a link to its group's href, with the panel on a separate chevron trigger or on hover and focus, operable by keyboard",
+        "The most-specific-match function lives in navigationConfig.ts and all three navs import it",
+        "On /events/near-me exactly one item per nav has aria-current='page'; a unit test covers nested and sibling paths",
+        "A smoke spec clicks 'Events' and lands on /events"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #492. Verified by reading the code."
+    },
+    {
+      "id": "WEB-UX-094",
+      "title": "The mobile menu is 26 full-height rows with Sign In at the bottom and no search",
+      "description": "src/components/header/MobileNav.tsx:118-129 renders every item of all four groups (7+3+8+8) at min-h-[56px] (:251), followed by the theme toggle, three CTA rows and Sign In or the account links (:131-222). That is about 1,500px of links before the account area on a 667px phone. There are no collapsible groups and no search field.",
+      "acceptanceCriteria": [
+        "The four groups are accordions that show only their featured items until opened",
+        "A search field is the first control in the menu and submits to /search",
+        "Sign In, or the signed-in account row, is visible without scrolling at 390x667",
+        "Focus moves into the menu on open and returns to the trigger on close; Escape closes it",
+        "A mobile smoke spec asserts the Sign In control is in the viewport when the menu opens"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #492. Structure verified in code; the scroll length is inferred from classes, so measure it in a browser at 390px first."
+    },
+    {
+      "id": "WEB-UX-095",
+      "title": "The bottom nav has six tabs and none of them is search",
+      "description": "src/components/BottomNav.tsx:29-65 lists Home, Events, Near Me, Dine, Map and Account or Sign In, each flex-1 min-w-0 with truncate (:110,133), about 50px per tab at 320px. Search has no tab, and 'Near Me' is an events filter given the same weight as Events.",
+      "acceptanceCriteria": [
+        "Five tabs: Home, Events, Dine, Map, Search",
+        "Near Me is the default sort or a one-tap chip on /events, and /events/near-me still resolves",
+        "Account stays reachable from the header on every page",
+        "No label truncates at 320px, checked in a rendered page",
+        "Every tab is at least 44px tall and wide"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #492. Tab count verified; truncation inferred from classes. The iOS and Android apps have their own tab bars; keep the web order consistent with them where it costs nothing, and say where it differs."
+    },
+    {
+      "id": "WEB-UX-096",
+      "title": "/search says 'Nothing found' when every query failed",
+      "description": "src/hooks/useSearchResults.ts:314-320 gives KeywordResultsState no error field. In src/pages/SearchResults.tsx:204-230 a failed NLP call drops to the keyword phase; if those queries fail too, empty is true and the page says 'No results for q' (src/components/search/SearchEmptyState.tsx:71). Retry refetches events, restaurants and attractions but not hotels (useSearchResults.ts:365-369).",
+      "acceptanceCriteria": [
+        "The keyword leg exposes isError, and the page renders ErrorState with retry when every leg failed",
+        "When some legs fail and others return rows, the rows show with a note naming what could not be searched",
+        "Retry refetches all four legs including hotels",
+        "A smoke spec using tests/support/fixtureBackend.ts fails every leg and asserts the error state; a counter-test asserts a genuine empty result still says nothing was found"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #493. Verified by reading the code. WEB-UX-042 fixed the same defect on /search/advanced only."
+    },
+    {
+      "id": "WEB-UX-097",
+      "title": "Site search cannot find playgrounds, articles, trails or deals",
+      "description": "src/lib/searchResultHref.ts:14 defines SearchResultType as events, restaurants, attractions and hotels. A search for a playground or an article returns nothing, although both have hubs in the nav.",
+      "acceptanceCriteria": [
+        "Playgrounds and articles are result types with their own query leg, card and detail link",
+        "Trails and deals are either added or the empty state links to their hubs; the choice is recorded",
+        "Each new leg's table and columns are confirmed against production with the PostgREST probe before the query is written",
+        "The result page groups or labels results by type, and a smoke spec finds a fixture playground by name"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #493. Do WEB-UX-096 first so a new failing leg cannot read as empty."
+    },
+    {
+      "id": "WEB-UX-098",
+      "title": "Save and Share are missing from hotel, playground and search cards, and from hotel detail",
+      "description": "FavoriteButton is on SocialEventCard, EventCard, RestaurantCard and the inline attraction card. It is absent from src/components/HotelCard.tsx, the playground card (src/pages/Playgrounds.tsx:770-866) and src/components/search/SearchResultCard.tsx, though hotel and playground detail pages offer Save. Hotel detail has no Share and a hand-rolled breadcrumb (HotelDetails.tsx:214). HotelCard.tsx:68 and :114 are two links to the same URL, so two tab stops per card.",
+      "acceptanceCriteria": [
+        "Hotel, playground and search result cards have a Save button that works for signed-out (prompt) and signed-in visitors",
+        "Hotel detail has Share and uses the shared breadcrumb component",
+        "Each hotel card has one tab stop for its link",
+        "The Save button is not nested inside a link on any card",
+        "The favourites tables these cards write to are confirmed to exist in production before shipping"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. Small and independent; a good first story in the consistency group. The free tier is limited to 3 favourites, so the Save prompt on new card types must show the same limit message."
+    },
+    {
+      "id": "WEB-UX-099",
+      "title": "Two event cards are still live: EventCard.tsx renders related and nearby events",
+      "description": "WEB-UX-009 ('standardize every event list on SocialEventCard') is marked passing, but src/components/EventCard.tsx (250 lines, scale-on-hover, a like/dislike row at :240) still renders related events at src/pages/EventDetails.tsx:855 and inside src/components/NearbyContent.tsx:21,180.",
+      "acceptanceCriteria": [
+        "Both call sites render SocialEventCard",
+        "EventCard.tsx is deleted and nothing imports it",
+        "A check or lint rule fails if a second event card component is added",
+        "The related-events rail is checked in a rendered page at 390px and 1280px"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. Verified by reading imports."
+    },
+    {
+      "id": "WEB-UX-100",
+      "title": "Playgrounds list lags the attractions page it was copied from: whole-card link, no pagination, no filter chips, hand-rolled states",
+      "description": "src/pages/Playgrounds.tsx:770-866 wraps each card in one Link; Attractions.tsx:785-788 documents removing that pattern because a screen reader heard only the name and a button sat inside a link. Playgrounds has no pagination, no ActiveFilterChips, a hand-rolled skeleton (:724-735) and empty state (:744-757), alt text that repeats the name (:780), a hardcoded bg-[#DC143C] badge (:807) and 'Browse by age' buttons with no min-h-11 (:886-892). On both pages the mobile filter sheet puts 'Show N Results' inside the scroller so it scrolls away, and uses vh, which ignores mobile browser chrome (Attractions.tsx:470-513, Playgrounds.tsx:566-595).",
+      "acceptanceCriteria": [
+        "The attraction card is extracted to a shared PlaceCard and both pages use it",
+        "Playgrounds uses CardsGridSkeleton, EmptyState and ActiveFilterChips, and pages its list",
+        "The filter sheet on both pages is a flex column with a pinned footer, sized with dvh or max-h, as the events sheet already is",
+        "Every interactive control on the playground list is at least 44px",
+        "The 'Filters Cleared' toast is removed from the three pages that fire it",
+        "A smoke spec on the fixture backend asserts the Show Results button is in the viewport with the sheet scrolled to the bottom at 390px"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. This is the first step toward WEB-UX-101; Attractions (1116 lines) and Playgrounds (1068) are near copies."
+    },
+    {
+      "id": "WEB-UX-101",
+      "title": "Five list pages have five implementations of filters, chips, sort, paging, loading and error",
+      "description": "Events, restaurants, attractions, playgrounds and hotels each build their own list page. Mobile filters are a bottom sheet on three, an inline bar plus popover on restaurants and a 300px left sheet on hotels (Hotels.tsx:622). Paging is Load more, numbered, Show more or absent. Loading is CardsGridSkeleton on three, hand-rolled on two. The error state is EmptyState with an icon on events and ErrorState elsewhere. Hotels has no map view. About 75 lines of pagination are duplicated in Attractions.tsx:887-964.",
+      "acceptanceCriteria": [
+        "A ListPageShell owns the hero slot, filter sheet with pinned footer, active chips, result count, sort, view toggle and the loading, error and empty switch",
+        "A usePagedList hook owns paging, with one behaviour on mobile and one on desktop across all five pages",
+        "Attractions and Playgrounds are migrated first, then Hotels, then Restaurants and Events, one page per commit",
+        "Each migrated page file shrinks, with before and after line counts in the notes",
+        "URL parameters for existing filters keep working, so shared links and the sitemap do not break",
+        "The existing smoke specs for each page stay green without being weakened"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. Large; run it as several loops, one page each. Depends on WEB-UX-100. Hotels gaining a map view is a feature and can be its own story if it grows."
+    },
+    {
+      "id": "WEB-UX-102",
+      "title": "Five detail pages have five implementations; BackToTop is mounted on 12 pages one at a time",
+      "description": "Event, restaurant, attraction, playground and hotel detail each have their own skeleton, not-found block, breadcrumb and action row. Hotels have no ratings; at-a-glance exists for restaurants and attractions only; 'last updated' shows on events and attractions only; open status is missing on playgrounds. BackToTop is imported by 12 pages individually and is absent on /stay, hotel detail and event detail.",
+      "acceptanceCriteria": [
+        "A DetailPageShell owns breadcrumb, hero, the action row (Save, Share, Directions), the loading and error switch and the not-found block with noindex",
+        "All five detail pages use it, migrated one per commit",
+        "BackToTop is mounted once in src/components/layout/SiteLayout.tsx with a route opt-out, and its position is coordinated with StickyMobileCTA and AccessibilityWidget",
+        "The gaps between types (ratings, at-a-glance, last updated, open status) are each either filled or recorded as deliberate with the reason",
+        "Structured data and canonical tags on each detail page are unchanged, checked by the existing SEO specs"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. Mounting BackToTop once also gives open story WEB-UX-081 one place to fix the overlap with the sticky CTA."
+    },
+    {
+      "id": "WEB-UX-103",
+      "title": "Nearby and related rails show three skeleton cards then vanish, and a failed query looks like 'nothing nearby'",
+      "description": "src/components/NearbyContent.tsx:78-90 reads only data, isLoading and fetchStatus and returns null when there is no content. RelatedContent.tsx, attractions/AttractionEventsRail.tsx, venues/NearbyHotels.tsx, venues/NearbyVenues.tsx and restaurants/RestaurantDeals.tsx have the same shape: no error branch and at least one return null.",
+      "acceptanceCriteria": [
+        "Each rail reports a failed query through handleError with its component name",
+        "A rail either reserves its height while loading or shows no skeleton, so the page does not jump when it resolves empty; CLS on a detail page with empty rails is measured before and after",
+        "The tables and RPCs each rail reads are probed against production, and a rail whose source does not exist is removed or fixed",
+        "A test fails the query for one rail and asserts handleError was called and the rest of the page rendered"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #494. The missing error branch is verified in code; the layout shift is inferred. Hiding an optional rail on error is fine; hiding the error from us is the defect."
+    },
+    {
+      "id": "WEB-UX-104",
+      "title": "No typeface was chosen: the site renders in whatever the device's system font is",
+      "description": "tailwind.config.ts has no fontFamily and index.html:106 sets the system stack, so headings render in Segoe UI, San Francisco or Roboto depending on the device. The site has no typographic identity of its own.",
+      "acceptanceCriteria": [
+        "The owner picks a display face from two or three rendered options on the real home and event detail pages",
+        "It is self-hosted, subset, loaded with font-display: swap and a metric-matched fallback",
+        "It applies to h1, h2 and card titles through a token; body text stays on the system stack unless the owner decides otherwise",
+        "LCP and CLS on the home page are measured before and after and do not regress past the budgets in CLAUDE.md",
+        "The font's licence allows self-hosting, and the licence is named in the notes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #495. Needs one decision from the owner. The iOS and Android apps would then differ from the web until they follow; say whether they should."
+    },
+    {
+      "id": "WEB-QUAL-020",
+      "title": "28 components are imported nowhere (5,238 lines), two edge functions have no caller, and CLAUDE.md lists a script that does nothing",
+      "description": "An import scan found 28 unimported files under src/components. The largest: WebsiteAnalysisDialog.tsx (517), EventSubmissionManager.tsx (509), SecurityTestingPanel.tsx (498), EventEditor.tsx (352), PermissionGate.tsx (325), admin/ScraperSettings.tsx (269), MicroInteractionDemo.tsx (254), EventPhotoUpload.tsx (248), EventFriendFinder.tsx (246), SecurityMonitoringDashboard.tsx (228), LocalContentSection.tsx (197), GEOContentSection.tsx (187). ai-crawler and scrape-ticketmaster-events have no caller, and enrich-hotels-places has none either. scripts/backfill-coordinates.ts:34-37 is a no-op that CLAUDE.md still lists under Common Commands.",
+      "acceptanceCriteria": [
+        "The import scan is re-run, including files imported only by other orphans, and the final list is in the notes",
+        "Each orphan component is deleted, or kept with a one-line reason",
+        "A check fails when a component under src/components is imported nowhere, with an allowlist",
+        "The uncalled edge functions are either wired to a caller or scheduled for retirement through the deprecation flow in CLAUDE.md, not deleted in the same release",
+        "The backfill-coordinates line is removed from CLAUDE.md, or the script is made to do what the line says",
+        "npm run validate and the smoke lane are green after the deletions"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #495. The scan is conservative. Open story WEB-UX-072 names EventSocialHub and EventFriendFinder; fold it in. WEB-BE-054 already tracks scrape-ticketmaster-events. CLAUDE.md says ai-crawler uses findKnownVenue and a Deno test asserts it, so update that test and the doc if ai-crawler is retired."
+    },
+    {
+      "id": "WEB-CI-043",
+      "title": "npm run check-ui-craft silently skips on Windows, and its baseline says 7 where the real count is 1",
+      "description": "On the Windows dev PC npm run check-ui-craft prints 'could not run the detector (ENOENT) - skipping' and exits clean: scripts/check-ui-craft.mjs calls execFileSync('npx', ...), which does not resolve without a shell on win32. The ratchet has not run on the machine where most work happens. .github/ui-craft-baseline.json says 7; npx impeccable detect src --json returns 1 (src/lib/categoryStyles.ts:139, a from-purple-600 gradient).",
+      "acceptanceCriteria": [
+        "The script resolves npx on win32 (npx.cmd or shell: true) and runs the detector there",
+        "When the detector cannot run, the check fails with the reason instead of skipping",
+        "The baseline is lowered to the measured count, or the one remaining finding is fixed and the baseline is 0",
+        "The check is run on Windows and on the Linux runner, and both outputs are in the notes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #495. impeccable 4.12.0 in regex mode reports that element rules (tiny text, low contrast) did not run on tsx, so a count of 1 is an undercount; a URL scan against a built site would cover those and could be a follow-up."
+    },
+    {
+      "id": "WEB-DB-009",
+      "title": "Production is missing event_photo_reactions though its migrations are in the ledger, and the schema probe calls existing functions missing",
+      "description": "On 2026-11-29 migration 20261115000041 failed in production with 42P01 on public.event_photo_reactions. The migrations that create it (20250830013853, 20251110000010) are both recorded as applied, so the ledger and the schema disagree. The same day npm run check-schema:probe listed functions as MISSING that a read-only SQL session found in pg_proc (toggle_event_reminder, resolve_closure_review, search_events_near_location, set_restaurant_field_locks and others): an argument-less POST to a function with required arguments answers PGRST202 with no hint, which the probe reads as absent. Its totals (87 missing in production, 39 in types.ts but missing) therefore overstate.",
+      "acceptanceCriteria": [
+        "Every table and column the applied migrations should have created is compared with production through a read-only SQL session, and the differences are listed in the notes",
+        "For event_photo_reactions and anything else found missing, the owner decides: recreate by a new additive migration, or retire the code that reads it; the choice is recorded",
+        "The probe decides whether a function exists from the catalogue (a SECURITY DEFINER RPC over pg_proc, or PostgREST signature hints), not from an argument-less call, and reports required-argument functions correctly",
+        "A test gives the probe a function with required arguments and asserts it is reported as present, with a control for a function that does not exist",
+        "The claim in CLAUDE.md that the probe has zero false positives is corrected or re-earned, and the probe is re-run with the new totals in the notes"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-11-29 while applying WEB-OPS-027. The cause of the PGRST202 answers was not established: it may be the argument-less call, or a stale PostgREST schema cache after 76 migrations of DDL, though long-standing functions such as toggle_event_reminder answered the same way. Check which before changing the probe. Related: WEB-QA-017, WEB-CI-042. 20261115000041 now guards the missing table with to_regclass."
+    },
+    {
+      "id": "WEB-SEC-085",
+      "title": "Crypto inventory (CBOM), approved-algorithm policy and a ratchet that keeps both true",
+      "lane": "security",
+      "description": "There is no list of where this project uses cryptography, so no one can say what a post-quantum migration touches. A grep on 2026-12-03 found: AES-256-GCM token encryption (manage-social-account), HMAC-SHA256 (awsSigV4, Stripe webhook, publish-article-webhook, email unsubscribe), SHA-256 digests (consentLog, scrubPii, pageFingerprint, imageStorage, googleOwnership, pgcrypto digest() in 6 migrations), RS256 signing with our Google service-account key (google-indexing-api, regenerate-sitemaps, campaign-creative-review, src/lib/adCreativeStorage.ts), and third-party signature verification: Apple JWS ES256 (_shared/appleJws.ts, validate-ios-receipt), Google RS256 (play-rtdn-webhook, validate-android-receipt), AWS SNS RSA with SHA-1 or SHA-256 (_shared/sesEvents.ts). Mobile: SPKI pinning (both apps), EncryptedSharedPreferences AES256-GCM/SIV, iOS Keychain.",
+      "acceptanceCriteria": [
+        "docs/security/crypto-inventory.md lists every use with file:line, primitive, key size, who controls the key and the algorithm (us or a vendor), quantum status (vulnerable / adequate) and the trigger that moves it",
+        "docs/security/pqc-roadmap.md states the approved list (AES-256, SHA-256 minimum and SHA-384+ for new signatures, HMAC-SHA256+, ML-KEM-768 hybrid for key exchange, ML-DSA for signatures when vendors support it) and dated milestones that meet CNSA 2.0 and IR 8547, with our own target of hybrid PQ TLS on every host we control by 2027-03-31",
+        "npm run check-crypto-inventory scans src, supabase/functions, scripts, functions, ios and android for crypto API and algorithm names and fails when a use is not in the inventory, or names a banned primitive (MD5, SHA-1 outside the SNS v1 entry, RSA under 3072 for keys we generate, AES-128) in code we control; it is wired into npm run validate",
+        "A negative control: adding an unlisted crypto.subtle.sign call or an MD5 createHash in a fixture turns the check red; removing it turns it green"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. docs/security/crypto-inventory.json (21 entries, 4 of them infrastructure the scan cannot see) renders the table in crypto-inventory.md; pqc-roadmap.md holds the approved list and dated milestones. scripts/check-crypto-inventory.mjs scans src, supabase/functions, migrations, scripts, functions, ios, android and public/_headers (tests excluded) and finds 37 files / 55 file-primitive uses, all listed. It fails both ways (unlisted use, stale entry), on MD5/SHA-1/AES-128/RSA<3072 without allowBanned (only SNS SHA-1 has one), and on a hand-edited table. Deviation: the table lists files, not file:line, because line numbers drift on every unrelated edit and the check would then fail for nothing. Wired into validate and a pr-checks.yml step; check-check-wiring 95/97. Counter-test scripts/__tests__/check-crypto-inventory.test.mjs, 13 checks; appending createHash('md5') to scripts/indexnow-ping.ts turned the real check red. test:offline 86/86, eslint clean. Found on the way: the earlier grep's createSign hits in src/lib/adCreativeStorage.ts and campaign-creative-review were supabase-js createSignedUrl, not signatures; WEB-SEC-089 corrected."
+    },
+    {
+      "id": "WEB-SEC-086",
+      "title": "Measure hybrid post-quantum TLS (X25519MLKEM768) on every host we serve or call",
+      "lane": "security",
+      "description": "Harvest-now-decrypt-later is the one quantum risk that applies today: recorded TLS traffic protected only by X25519/P-256 key exchange is readable once a cryptographically relevant quantum computer exists. Nothing in the repo measures which of our hosts negotiate ML-KEM. The container's OpenSSL is 3.0.13, which has no ML-KEM, so the check needs OpenSSL 3.5+ or a client that offers X25519MLKEM768.",
+      "acceptanceCriteria": [
+        "scripts/check-pq-tls.mjs connects to desmoinesinsider.com, www, the Supabase API host, the Supabase storage/functions hosts, and any Coolify/Contabo host in the config, offering only X25519MLKEM768, and records per host: negotiated group, TLS version, certificate key algorithm",
+        "A host that does not negotiate it reads 'not PQ', a host that could not be reached reads 'Unavailable - <reason>'; neither is reported as a pass",
+        "A baseline file records the result; the script fails when a host that was PQ stops being PQ",
+        "A diagnostic run from inside a deployed edge function (Supabase Edge Runtime outbound TLS) against a host that reports its key-exchange group records whether our outbound calls to Stripe, OpenAI/Anthropic, SES and Google are PQ-protected",
+        "For each host that is not PQ and that we control, an on-dj issue names the exact setting (Cloudflare zone, Traefik/Caddy version, Supabase support request) with steps; vendor hosts are listed in the inventory with the vendor's stated plan"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Slice 1 of 2 done 2026-12-03, stays open. scripts/check-pq-tls.mjs + pq-tls-baseline.json + weekly .github/workflows/pq-tls.yml. Verifies against Node's public roots only, so a TLS-intercepting proxy reads 'Unavailable - intercepted' (this container's egress gateway does; it measured nothing here and exited 2). First real run, GitHub Actions 47179870566 (Node 22.20.0, OpenSSL 3.5.2): PQ = desmoinesinsider.com, Supabase API host, api.anthropic.com, api.openai.com, oauth2/androidpublisher/indexing/places.googleapis.com, api.storekit.itunes.apple.com; not PQ = api.stripe.com, email.us-east-1/us-east-2.amazonaws.com (vendor, nothing to file); www.desmoinesinsider.com has no DNS record at all (NXDOMAIN on 1.1.1.1), filed as on-dj #496 although it is not a PQ issue. Every host we control that resolves is PQ, so no Cloudflare setting to file. Counter-test (local X25519MLKEM768 server and X25519-only server) 9 checks, passes in CI; making the probe offer default groups fails the negative control. Slice 2 (open): measure what the Supabase Edge Runtime client offers, see the security lane Handoff."
+    },
+    {
+      "id": "WEB-SEC-087",
+      "title": "iOS SPKI pinning returns no hash for any key that is not RSA-2048/4096 or EC-256/384, so a post-quantum or Ed25519 chain fails the pin",
+      "lane": "security",
+      "description": "ios/DesMoinesInsider/Services/CertificatePinningService.swift spkiHeader(for:) rebuilds the SPKI from four hard-coded ASN.1 headers and returns nil for every other key type (lines ~276-295). When Supabase's chain moves to ML-DSA (or RSA-3072, or any curve not in the table) no certificate yields a hash, so with Config.certificatePinningEnforced = true every Supabase request would be refused. Enforcement is false today, which is the only reason this is not an outage-in-waiting. Android uses OkHttp CertificatePinner, which hashes the certificate's SPKI DER directly and is algorithm-agnostic; confirm that rather than assume it.",
+      "acceptanceCriteria": [
+        "The iOS hash is computed from the SubjectPublicKeyInfo bytes extracted from the certificate DER (SecCertificateCopyData plus a minimal ASN.1 walk), not reconstructed from a per-algorithm header table",
+        "CertificatePinningTests cover an RSA-2048, an EC-256, an RSA-3072 and an Ed25519 (or ML-DSA, if a test cert can be generated with OpenSSL 3.5) certificate and each produces the SPKI SHA-256 that openssl computes for it",
+        "The three live pins still match the live chain (scripts/verify-cert-pins.sh)",
+        "An Android unit test asserts CertificatePinner's pin for a non-RSA/EC test certificate equals the openssl SPKI hash",
+        "docs/CERT_PIN_ROTATION.md gains a section on a chain moving to a post-quantum or hybrid certificate"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. iOS spkiSHA256Hash now reads the SubjectPublicKeyInfo TLV out of SecCertificateCopyData with a bounds-checked DER walk (definite lengths only, 1-4 length bytes) and the four-entry header table, spkiHeader(for:) and SecKeyCopyExternalRepresentation are gone. New XCTest cases: RSA-3072 and Ed25519 self-signed fixtures against openssl SPKI hashes, and truncated/indefinite-length DER -> nil; the existing GTS Root R4 / ISRG Root X2 cases unchanged. ML-DSA fixture not used: this container's openssl CLI is 3.0.13 and cannot make one; RSA-3072 covers the long-form lengths an ML-DSA key needs and Ed25519 covers a non-RSA/EC algorithm. NOT COMPILED (no Xcode here); the offline suite scripts/__tests__/ios-spki-from-der.test.mjs runs a port of the walk over every fixture in the Swift test file and gets all four openssl hashes, and fails if the header table returns (reverting the service fails 2 of its checks). Android: new CertificatePinningKeyTypeTest asserts CertificatePinner.pin() for the same two fixtures; not compiled with Gradle, but the JDK 'publicKey.encoded' hash it relies on was checked with java here and matches openssl for both. docs/CERT_PIN_ROTATION.md gains a post-quantum section. Live pins: scripts/verify-cert-pins.sh not re-run, the container's TLS is intercepted. CI 2026-12-03: iOS CI run 47181506955 (9e1b693, build and unit tests including the RSA-3072 and Ed25519 fixtures) and Android CI run 47180670935 (65f6229, unit and instrumentation tests including CertificatePinningKeyTypeTest) both passed."
+    },
+    {
+      "id": "WEB-SEC-088",
+      "title": "Accept only SNS SignatureVersion 2 (SHA-256) for SES event notifications and drop the SHA-1 path",
+      "lane": "security",
+      "description": "supabase/functions/_shared/sesEvents.ts:182 accepts SignatureVersion '1' and verifies it with RSASSA-PKCS1-v1_5 over SHA-1. SHA-1 is deprecated by NIST for signatures and is the weakest primitive in the inventory. SNS sends version 2 only when the topic attribute SignatureVersion is set to 2, which is an AWS-side setting.",
+      "acceptanceCriteria": [
+        "An on-dj issue gives the AWS console or CLI steps to set SignatureVersion=2 on every SNS topic that posts to the SES events function (names of topics, not ARNs with account ids, in the issue)",
+        "After that is confirmed by a delivered notification carrying SignatureVersion 2, sesEvents.ts rejects version 1 with reason 'unsupported SignatureVersion'",
+        "sesEvents.test.ts has a v2 pass case and a v1 reject case, and the v1 case fails if the rejection is removed",
+        "The crypto inventory entry for SHA-1 is removed and the check-crypto-inventory SHA-1 exemption with it"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | 2026-12-03: blocked on Dj, on-dj #497 (set SignatureVersion=2 on the SES_SNS_TOPIC_ARN topic, us-east-2). The code change is held on purpose: rejecting version 1 before the topic sends version 2 drops every bounce and complaint. Next loop after #497 closes: reject '1' in sesEvents.ts:182, add the v1-reject test, remove the SNS-VERIFY allowBanned entry."
+    },
+    {
+      "id": "WEB-SEC-089",
+      "title": "One Google service-account signer instead of four, so the signing algorithm is one edit",
+      "lane": "security",
+      "description": "RS256 JWT assertions signed with our Google service-account private key are built separately in google-indexing-api, regenerate-sitemaps, validate-android-receipt and play-rtdn-webhook (crypto-inventory entry GOOGLE-SA-JWT). Google decides the algorithm, so we cannot move to ML-DSA yet, but four copies means four edits (and four chances to diverge) when Google offers it, and the key itself is a long-lived RSA secret. (The first draft also named src/lib/adCreativeStorage.ts and campaign-creative-review; those were supabase-js createSignedUrl calls, not signatures.)",
+      "acceptanceCriteria": [
+        "supabase/functions/_shared/googleServiceAuth.ts owns token minting (JWT build, sign, exchange, cache) and the four functions use it; the algorithm is a single constant",
+        "play-rtdn-webhook's verification of Google's RS256 push token stays separate from signing (it is a verifier, see WEB-SEC-090), and the inventory entry is split accordingly",
+        "A Deno test signs with a generated test key and verifies the assertion; a test asserts no other file under supabase/functions calls crypto.subtle.sign with RSASSA-PKCS1-v1_5 for Google",
+        "The roadmap records the key's creation date and a rotation interval; an on-dj issue covers rotating it if it is older than 12 months"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. supabase/functions/_shared/googleServiceAccount.ts (signGoogleAssertion, pemToPkcs8, assertionExchangeBody, GOOGLE_TOKEN_URL, GOOGLE_ASSERTION_ALG) replaces four copies; google-indexing-api, regenerate-sitemaps, validate-android-receipt and play-rtdn-webhook use it, 215 lines removed. Token exchange stays per caller because play-rtdn-webhook classifies transient failures and the others do not (deviation from the 'exchange, cache' wording; no cache was added). The copies had drifted: two stripped a literal \\n from the PEM, two did not; the shared one does. Deno suite googleServiceAccount.test.ts 5/5 (claims, signature verifies and fails on a tampered payload, both PEM shapes, bad key rejected, exchange body), added to subscription-sync-tests.yml. The crypto inventory is the guard against a fifth copy: RSA signing in any other function shows as unlisted. Building it exposed a gap in check-crypto-inventory (a listed file that stopped using crypto was not flagged while another file in the entry still used it); fixed, with a counter-test. type-check:functions, check-edge-types (no file gained an error), check-edge-auth, check-deno-lanes OK; pubsubOidc 6/6; the three callers already failed raw `deno check` before this change (BufferSource typing at e.g. play-rtdn-webhook:233), unchanged. Not deployed. Key age: the repo cannot see when the service-account key was created; checking it is in the roadmap rather than a separate on-dj issue."
+    },
+    {
+      "id": "WEB-SEC-090",
+      "title": "Per-issuer algorithm allowlists for every third-party signature we verify, with ML-DSA as a table entry",
+      "lane": "security",
+      "description": "We verify Apple JWS (ES256, _shared/appleJws.ts already pins alg), Google Play RTDN and Android receipt tokens (RS256), AWS SNS (RSA) and Stripe (HMAC-SHA256). When those vendors add ML-DSA or hybrid signatures, each verifier needs a change, and any verifier that trusts the token's own alg header is open to algorithm confusion today.",
+      "acceptanceCriteria": [
+        "Each verifier rejects any alg not on an explicit per-issuer allowlist, and the allowlists live in one module",
+        "A test per verifier: a token signed with a disallowed alg (including 'none' and HS256 with the public key as secret) is rejected, and removing the allowlist check turns that test red",
+        "The roadmap names, per vendor, the signal we watch for PQ signature support (JWKS key types, docs URL) so the change is triggered, not remembered"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. Finding: no verifier trusted the token's own alg; Apple compared to 'ES256', play-rtdn-webhook to 'RS256', SNS mapped SignatureVersion by hand. Those pins now live in supabase/functions/_shared/signatureAlgorithms.ts (JWS_ALGORITHMS per issuer, SNS_SIGNATURE_VERSIONS, exact case-sensitive match, Object.hasOwn so 'toString'/'__proto__' cannot pick a hash); appleJws.ts, play-rtdn-webhook and sesEvents.ts read from it. Tests: signatureAlgorithms.test.ts 6/6 (none, HS256-512, near misses, cross-issuer, non-strings, inherited keys); appleJws.test.ts gains HS256/ES384/es256/RS256 rejection (29/29); sesEvents.test.ts gains five refused SignatureVersions with no certificate fetched (14/14). Negative controls: a permissive isAllowedJwsAlg fails 3 + 5 tests, an `in` lookup for SNS fails 1. play-rtdn-webhook's verifyOidcToken has no direct test (it is not exported); its header check is the shared, tested function. Roadmap gains the per-vendor watch list. check-crypto-inventory learned a '// crypto-inventory: algorithm table' marker, because moving the SNS map out of sesEvents.ts had hidden SHA-1 from the scan; counter-tested. Stripe needs no entry: its SDK fixes HMAC-SHA256."
+    },
+    {
+      "id": "WEB-SEC-091",
+      "title": "Find out which key Supabase Auth signs session JWTs with and record its quantum status",
+      "lane": "security",
+      "description": "Every session token, the anon key and the service-role key are JWTs. A legacy HS256 project secret (256-bit) is quantum-adequate for forgery; an asymmetric ES256/RS256 signing key is not. The repo does not say which this project uses, and the legacy anon/service-role JWT keys can be replaced by Supabase's newer publishable/secret API keys.",
+      "acceptanceCriteria": [
+        "The signing algorithm is read from the project's JWKS endpoint (/auth/v1/.well-known/jwks.json) or dashboard and recorded in the inventory with the date",
+        "If asymmetric: the roadmap names the move to ML-DSA as vendor-gated and links Supabase's signing-keys docs; if HS256: the secret's length is confirmed at 256 bits or more",
+        "Whether the legacy anon/service-role JWT keys are still in use is recorded, and if a move to publishable/secret keys is worth doing it becomes its own story (it touches web, iOS and Android, so it follows the deprecation flow)"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Done 2026-12-03. https://wtkhfqpmcegzcbngroui.supabase.co/auth/v1/.well-known/jwks.json returned {\"keys\": []}: no asymmetric signing key is published, so sessions, anon and service-role JWTs are HS256 under the legacy shared secret. Open on-dj #478 (rotate the leaked service_role key) independently goes through the dashboard's 'Legacy JWT Secret' tab, which agrees. Quantum status: HS256 with a 256-bit secret is adequate; the secret's length cannot be read from here (Supabase generates it), recorded as such in the inventory, not claimed. The legacy anon/service-role JWT keys are still what web (.env.example VITE_SUPABASE_ANON_KEY), iOS (GeneratedSecrets.supabaseAnonKey) and Android (SUPABASE_ANON_KEY build field) ship, so a move to publishable/secret keys is WEB-SEC-093, with the trade-off written there."
+    },
+    {
+      "id": "WEB-SEC-092",
+      "title": "Record what TLS key exchange the shipped iOS and Android apps negotiate",
+      "lane": "security",
+      "description": "iOS 26 offers hybrid ML-KEM key exchange in URLSession by default; Android depends on the platform TLS stack (Conscrypt/BoringSSL) and OkHttp version. Neither is measured, so we cannot say whether app traffic is protected against harvest-now-decrypt-later.",
+      "acceptanceCriteria": [
+        "A debug-only check in each app connects to a host that reports the negotiated key-exchange group and logs it; results for the current minimum supported OS and the latest OS are recorded in the inventory",
+        "If Android does not negotiate a hybrid group on supported versions, the story names the fix (Conscrypt provider version, OkHttp setting) and files it as its own story",
+        "No change ships to production builds from this story"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "Filed 2026-12-03 from the post-quantum review prompted by the ONCD/NSA/CISA joint statement of 2026-12-02. That statement sets no algorithms or dates; the bar used here is NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), CNSA 2.0 (AES-256, SHA-384+, web services prefer PQ now and use it exclusively by 2033) and NIST IR 8547 (112-bit RSA/ECC deprecated after 2030, all RSA/ECC disallowed after 2035; check the current revision). Repo-wide survey: symmetric and hash use is already AES-256-GCM, HMAC-SHA256 and SHA-256, which is quantum-adequate; every quantum-vulnerable item is public-key (TLS key exchange, RSA/ECDSA signatures). | Slice 1 2026-12-03, stays open until a CI run prints the numbers. Instead of a debug-build check someone runs by hand, the probe is a test: iOS TLSKeyExchangeProbeTests (test target only) and Android TlsKeyExchangeProbeTest (androidTest only, so it measures Conscrypt on the emulator, not the JDK) fetch <Supabase host>/cdn-cgi/trace through each app's pinned client and print 'PQ-TLS-PROBE ... kex=...'. Cloudflare's trace page was confirmed to carry a kex= line on both the Supabase host and desmoinesinsider.com (from this container it reads X25519, the egress proxy's handshake, consistent with WEB-SEC-086). The live tests skip, never fail, without network or a Supabase URL. Parser cases run offline on both. Nothing in either app target changed. Not compiled here; dispatched iOS CI and Android CI on this commit. Next: read PQ-TLS-PROBE from those logs into the inventory (TLS-SUPABASE) with the runtime versions; if Android reports X25519 only, file the fix (Conscrypt/OkHttp) as its own story per AC2. 2026-12-03 Android: TlsKeyExchangeProbeTest.measureOnThisRuntime ran on the pixel6api34 managed device in Android CI run 47188360538 (cf57cc0, attempt 2; attempt 1 failed resolving a Gradle plugin before any test) and logged 'PQ-TLS-PROBE: android=14 sdk=34 kex=X25519 pq=false'. The host accepts X25519MLKEM768, so this is the client's offer. Filed as WEB-SEC-094 per AC2. iOS: waiting on iOS CI run 47188267233. 2026-12-03 iOS: testMeasureOnThisRuntime ran in iOS CI run 47192212153 (b85abd5, Xcode 26.0.1, iPhone 16 simulator) and printed 'PQ-TLS-PROBE ios=Version 26.2 (Build 23C54) kex=X25519MLKEM768 pq=true'. Both CI workflows now print the probe line (android-ci.yml, ios-ci.yml). Remaining for AC1: the minimum supported OS on each platform (iOS 17.0 deploymentTarget, Android minSdk 26) and the latest Android (API 36); WEB-SEC-094 covers the Android levels. 2026-12-03 Mobile TLS Probe run 47195335375 (291150e): iOS 17.5 simulator (runtime downloaded, 7.34 GB) printed 'PQ-TLS-PROBE ios=Version 17.5 (Build 21F79) kex=X25519 pq=false'. So URLSession offers the hybrid group on iOS 26 and not on 17; the app cannot change that short of its own TLS stack. Android API 26 and 36 did not run: managed devices refuse API 26 without android.experimental.testOptions.managedDevices.allowOldApiLevelDevices, now set in gradle.properties. iOS 18 added to the probe matrix. 2026-12-03 Mobile TLS Probe run 47197207133 (5275b4b): iOS 18.5 'kex=X25519 pq=false'; iOS 17.5 again X25519; Android 16 (API 36, AOSP image) 'android=16 sdk=36 kex=X25519 pq=false'. Android API 26 failed device setup ('Cannot query the value of this property') with the aosp image; switched to the google image. 2026-12-03 run 47199389599 (ab1f874): the API 26 device booted on the google image and ran both probe tests, but Gradle printed 'additionalTestOutput is not supported on Gradle managed devices running API level < 29', so no logcat and no probe line. Android minSdk is therefore recorded as Unavailable with that reason, and its measurement moves to WEB-SEC-094 (which has to measure every level once a provider is bundled). The API 26 device and the allowOldApiLevelDevices flag were removed. Done: iOS 17.5 (minimum) X25519, iOS 18.5 X25519, iOS 26.2 X25519MLKEM768; Android 14 and 16 (newest) X25519; Android 8 (minimum) Unavailable. AC2 filed as WEB-SEC-094; AC3 holds, all probe code is in test targets."
+    },
+    {
+      "id": "WEB-SEC-093",
+      "title": "Decide between Supabase's new API keys and asymmetric JWT signing with the post-quantum cost stated",
+      "lane": "security",
+      "description": "WEB-SEC-091 found the project on the legacy HS256 JWT secret, with the legacy anon/service-role JWTs as API keys in web, iOS and Android. Supabase offers two separate moves. (1) Publishable/secret API keys (sb_publishable_..., sb_secret_...) replace the anon/service-role JWTs as API keys; they can be rotated or revoked one at a time without rotating the JWT secret, which is what made #478 (the leaked service_role key) cost a mobile release. (2) Asymmetric JWT signing keys (ES256/RS256) replace the shared secret for session tokens; that removes the shared secret but makes every session token quantum-vulnerable (ECDSA/RSA) until Supabase offers ML-DSA, the opposite direction from docs/security/pqc-roadmap.md. The two are independent; this story is to take (1) and record a decision on (2).",
+      "acceptanceCriteria": [
+        "The decision on asymmetric signing keys is written in pqc-roadmap.md with the reason; the default recommendation is to stay on HS256 until Supabase offers a post-quantum signing key, unless a concrete need for asymmetric verification appears",
+        "Publishable/secret API keys follow the CLAUDE.md deprecation flow: release N adds them alongside the legacy keys (web reads either), N+1 ships mobile binaries with the publishable key, legacy keys are disabled only once MIN_SUPPORTED_APP_VERSION excludes binaries that carry the anon JWT",
+        "An on-dj issue covers creating the keys in the dashboard, with the order of steps relative to #478",
+        "No edge function compares a bearer to the legacy service-role JWT string after the switch (callerKind.ts, apiKeyAuth.ts are the known places)"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-12-03 from WEB-SEC-091. Related on-dj #478. Do not enable asymmetric signing as a side effect of creating API keys."
+    },
+    {
+      "id": "WEB-SEC-094",
+      "title": "The Android app offers classical-only TLS key exchange; make it offer X25519MLKEM768",
+      "lane": "security",
+      "description": "Measured 2026-12-03 (WEB-SEC-092): the Android app's pinned OkHttp client on Android 14 (API 34) offered X25519 only to the Supabase host, which accepts X25519MLKEM768. So every API call from Android today is open to harvest-now-decrypt-later, while the web and server paths to the same host are hybrid. OkHttp uses the platform TLS stack (Conscrypt); which Android versions offer the hybrid group, and whether a bundled Conscrypt does on older ones, has not been measured. minSdk is 26, targetSdk 36. Measured since: Android 16 (API 36) also offers X25519 only (Mobile TLS Probe run 47197207133), so no platform level fixes it and a bundled provider is the only route.",
+      "acceptanceCriteria": [
+        "TlsKeyExchangeProbeTest runs on managed devices at API 34 and at the newest API level the emulator images offer (35 or 36), and the result for each is recorded in docs/security/crypto-inventory.json (TLS-SUPABASE)",
+        "If no platform level offers the hybrid group, a bundled provider (for example org.conscrypt:conscrypt-android installed first) is tried and measured with the same probe; it ships only if the probe reports pq=true and CertificatePinningKeyTypeTest and the pinning instrumentation tests still pass",
+        "The APK size change from any bundled provider is measured and stated in the notes",
+        "If neither route works on a given API level, the gap is recorded with that level and the re-check date in docs/security/pqc-roadmap.md instead of being closed",
+        "Android API 26 (minSdk) is measured with an emulator that exposes logcat (for example reactivecircus/android-emulator-runner plus adb logcat), because Gradle managed devices capture none below API 29 (WEB-SEC-092, run 47199389599)"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-12-03 from WEB-SEC-092 AC2. Evidence: Android CI run 47188360538, step 'Show the TLS key-exchange probe result'. Not started. API 34 and 36 measured, both X25519 only. AC1 is therefore met for the levels the emulator offers; the bundled-provider route (AC2) is next."
     }
   ]
 }

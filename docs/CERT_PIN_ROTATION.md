@@ -86,6 +86,31 @@ This is AC2 and it is not done. What has to be true first:
       back to.** Enforcement failures are invisible to us and total for the
       user, so the recovery path has to exist before the flip, not after.
 
+## When the chain moves to a post-quantum or hybrid certificate
+
+Pins are SHA-256 hashes of the SubjectPublicKeyInfo, which is the same shape for
+every key algorithm, so a chain that moves to ML-DSA (or a hybrid composite key)
+needs the same rotation as any other key change: add the new SPKI hashes in a
+release that ships before Supabase switches, keep the old ones until it has.
+
+Until 2026-12-03 that was not true on iOS. `CertificatePinningService.swift`
+rebuilt the SPKI from a table of four key types (RSA-2048/4096, EC P-256/384)
+and returned no hash for any other key, so a post-quantum chain could never
+match a pin, and with enforcement on every Supabase request would have been
+refused. It now reads the SPKI bytes out of the certificate DER (WEB-SEC-087).
+Android never had the problem: OkHttp hashes `publicKey.encoded`, which is
+already the SPKI. Both are covered by tests with RSA-3072 and Ed25519
+certificates, neither of which the old table knew.
+
+Two things to check when it happens:
+
+- `scripts/verify-cert-pins.sh` prints SPKI hashes with openssl. Post-quantum
+  keys need OpenSSL 3.5 or later to parse; an older openssl will fail on the
+  new chain, which is a tooling gap, not a pin mismatch.
+- The device has to support the new signature algorithm for `SecTrust` to
+  validate the chain at all. Pinning runs after that, so an OS that cannot
+  verify ML-DSA fails before the pin check, whatever the pins say.
+
 ## What enforcement does not protect
 
 `URLSession.shared` is unpinned, and everything outside `pinnedDomains`

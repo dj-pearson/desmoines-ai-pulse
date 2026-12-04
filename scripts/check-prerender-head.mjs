@@ -102,6 +102,13 @@ function readHead(html) {
     canonical: canonicalTag ? attrValue(canonicalTag[0], 'href') : null,
     title: titleTag ? decodeEntities(titleTag[1]).trim() : '',
     description: descTag ? (attrValue(descTag[0], 'content') ?? '').trim() : null,
+    // WEB-SEO-074: a crawler takes the first og:image, so two of them means the
+    // shell's default card won. One of each, or none, is fine.
+    shareTagCounts: {
+      'og:image': (head.match(/<meta\b[^>]*\bproperty=(["'])og:image\1[^>]*>/gi) || []).length,
+      'og:type': (head.match(/<meta\b[^>]*\bproperty=(["'])og:type\1[^>]*>/gi) || []).length,
+      'twitter:image': (head.match(/<meta\b[^>]*\bname=(["'])twitter:image\1[^>]*>/gi) || []).length,
+    },
   };
 }
 
@@ -146,6 +153,9 @@ for (const p of pages) {
   }
   if (!p.title) problems.push(`${p.route}: no title`);
   if (!p.description) problems.push(`${p.route}: no meta description`);
+  for (const [key, n] of Object.entries(p.shareTagCounts)) {
+    if (n > 1) problems.push(`${p.route}: ${n} ${key} tags (the first one wins, so the page's own is ignored)`);
+  }
 }
 
 const byTitle = new Map();

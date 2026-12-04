@@ -49,7 +49,6 @@
 -- followed), so a "your followers" list stays possible; nobody else sees it.
 
 DROP POLICY IF EXISTS "Anyone can view follows" ON public.user_follows;
-DROP POLICY IF EXISTS "Anyone can view photo reactions" ON public.event_photo_reactions;
 
 DROP POLICY IF EXISTS "Users read follows they are part of" ON public.user_follows;
 CREATE POLICY "Users read follows they are part of"
@@ -65,16 +64,33 @@ CREATE POLICY "Admins read all follows"
   TO authenticated
   USING (public.is_admin());
 
-DROP POLICY IF EXISTS "Users read own photo reactions" ON public.event_photo_reactions;
-CREATE POLICY "Users read own photo reactions"
-  ON public.event_photo_reactions
-  FOR SELECT
-  TO authenticated
-  USING (auth.uid() = user_id);
+-- event_photo_reactions is guarded: production answered 42P01 for it when this
+-- migration was first pushed (2026-11-29), although 20250830013853 and
+-- 20251110000010 are both in its ledger. With no table there is nothing to
+-- lock down, and an unguarded statement stopped every migration after this
+-- one. A database built from the migrations has the table and gets the same
+-- policies as before.
+DO $$
+BEGIN
+  IF to_regclass('public.event_photo_reactions') IS NULL THEN
+    RAISE NOTICE 'WEB-SEC-073: public.event_photo_reactions does not exist here; its policies were skipped';
+    RETURN;
+  END IF;
 
-DROP POLICY IF EXISTS "Admins read all photo reactions" ON public.event_photo_reactions;
-CREATE POLICY "Admins read all photo reactions"
-  ON public.event_photo_reactions
-  FOR SELECT
-  TO authenticated
-  USING (public.is_admin());
+  DROP POLICY IF EXISTS "Anyone can view photo reactions" ON public.event_photo_reactions;
+
+  DROP POLICY IF EXISTS "Users read own photo reactions" ON public.event_photo_reactions;
+  CREATE POLICY "Users read own photo reactions"
+    ON public.event_photo_reactions
+    FOR SELECT
+    TO authenticated
+    USING (auth.uid() = user_id);
+
+  DROP POLICY IF EXISTS "Admins read all photo reactions" ON public.event_photo_reactions;
+  CREATE POLICY "Admins read all photo reactions"
+    ON public.event_photo_reactions
+    FOR SELECT
+    TO authenticated
+    USING (public.is_admin());
+END;
+$$;

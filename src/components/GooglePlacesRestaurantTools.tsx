@@ -58,6 +58,8 @@ interface GooglePlacesResult {
   formatted_phone_number?: string;
   website?: string;
   cuisine_type?: string;
+  /** Listings sharing this name: another location, or this place without a place id. */
+  same_name_listings?: Array<{ location: string | null; has_place_id: boolean }>;
 }
 
 interface RestaurantStatus {
@@ -575,6 +577,14 @@ export default function GooglePlacesRestaurantTools() {
                           <SpriteIcon name="map-pin" className="h-3 w-3" />
                           {restaurant.formatted_address}
                         </p>
+                        {restaurant.same_name_listings && restaurant.same_name_listings.length > 0 && (
+                          <p className="text-sm">
+                            Another location of a listed restaurant. Already listed at:{" "}
+                            {restaurant.same_name_listings
+                              .map((l) => `${l.location || "no address"}${l.has_place_id ? "" : " (no Google link, may be this place)"}`)
+                              .join("; ")}
+                          </p>
+                        )}
                         {restaurant.rating && (
                           <p className="text-sm">
                             Rating: {restaurant.rating}/5 (

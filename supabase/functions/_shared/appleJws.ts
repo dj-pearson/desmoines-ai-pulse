@@ -35,6 +35,8 @@
  * checks Apple's real WWDR G6 intermediate against the real G3 root.
  */
 
+import { assertAllowedJwsAlg } from './signatureAlgorithms.ts';
+
 // ---------------------------------------------------------------------------
 // Pinned trust anchor
 // ---------------------------------------------------------------------------
@@ -372,7 +374,7 @@ export async function verifyAppleJWS<T>(jws: string, opts: VerifyAppleJwsOptions
 
   const header = JSON.parse(new TextDecoder().decode(base64UrlToBytes(encodedHeader)));
   if (!header || typeof header !== 'object') throw new Error('Invalid JWS header');
-  if (header.alg !== 'ES256') throw new Error(`Unsupported JWS algorithm: ${String(header.alg)}`);
+  assertAllowedJwsAlg('apple', header.alg, 'JWS');
   const x5c = header.x5c;
   if (!Array.isArray(x5c) || x5c.length !== 3 || !x5c.every((c: unknown) => typeof c === 'string')) {
     throw new Error('JWS x5c must hold exactly [leaf, intermediate, root]');

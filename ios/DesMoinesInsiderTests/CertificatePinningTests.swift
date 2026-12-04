@@ -117,6 +117,65 @@ final class CertificatePinningTests: XCTestCase {
         XCTAssertEqual(service.spkiSHA256Hash(of: cert), "diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=")
     }
 
+    // MARK: - Key types the old header table did not know (WEB-SEC-087)
+
+    /// Self-signed RSA-3072 certificate, generated 2026-12-03 for this test only
+    /// (`openssl req -x509 -newkey rsa:3072 ... -subj /CN=pin-fixture-rsa3072`).
+    /// The old per-algorithm header table had RSA-2048 and RSA-4096 only, so
+    /// this returned nil. Its long-form DER lengths also exercise the parser
+    /// the way a large post-quantum (ML-DSA) key would.
+    private static let rsa3072FixtureDER =
+        "MIIEHTCCAoWgAwIBAgIUGtvDv4iuQCGRBqeRSvtFDbfOdIIwDQYJKoZIhvcNAQELBQAwHjEc" +
+        "MBoGA1UEAwwTcGluLWZpeHR1cmUtcnNhMzA3MjAeFw0yNjEyMDMxOTAwNDNaFw0zNjExMzAx" +
+        "OTAwNDNaMB4xHDAaBgNVBAMME3Bpbi1maXh0dXJlLXJzYTMwNzIwggGiMA0GCSqGSIb3DQEB" +
+        "AQUAA4IBjwAwggGKAoIBgQDXsj9NXWFHz7QcoWpwKvkz5njlD4VCZBpXneMT7LqeNIw5+04T" +
+        "EKijTB0tNgrACNS6ZCVzwJOq3VITz7mhYrvZjTM6/98RNyd4XHgT7rIS9ez97ifR4nytzcbm" +
+        "eSIGw8tEH+XH4AIRSVfRXnSi4PgWHv2eiL49VQt8bgRoEh0SgTbxaDV6BHbRWG9OPwuGOFaQ" +
+        "U8jQDEtbLMApl3S0T6kusY7Sluc9iMAazRuMPwPsN4tL9iorJG6VE3fFpYkoEvxuek3H8Z2E" +
+        "Mk4cR7JfESxfXu3eC93a6TdJEYCI+6e/M29eTHBy8tT3gs2XO5aBZS8bfWEndBLA02V537Jf" +
+        "KCR54pJdLYej6HQEgPxwhFMXjJrN58rZ9ZS4bX0vHbLZRChJqYje2p7i1DP3b2caoSq54otF" +
+        "Y40YqxVBbI+lDGtZxIt4gP0+Fb3NrcjGa59YqkZ095qdw3XSvbjXPBfYz7asRaibwzW4rofV" +
+        "GdwiyBr6ggXI8g5eKOHDirfjMNXwGAkCAwEAAaNTMFEwHQYDVR0OBBYEFFEN8Yl1/hguvvkx" +
+        "fHp6HbwlkMCjMB8GA1UdIwQYMBaAFFEN8Yl1/hguvvkxfHp6HbwlkMCjMA8GA1UdEwEB/wQF" +
+        "MAMBAf8wDQYJKoZIhvcNAQELBQADggGBAAeV9MbbzIPCzklbI97SYGcWSZaKdfpNjsc1+nde" +
+        "jGNCBdXJJp+noi+KqvVkfPIhS3+iVbv52y68iT2f9fv5KAh1yPI2WOv+MFAajXMOnAbGNonu" +
+        "xLh5ynfMglIRLoo8aknPZIuuLlBj+023VFm2QELdGfADwY7xpiG/Ecr+UFTdyUb31TLUX21J" +
+        "s8mjtL8N3rlketmtve6vaIs1lwy7e6HYzt6YE4mJBcpMKaPBCMGBey8YCb/mw8u8GTV5JH7s" +
+        "g1q5vnr1f3IlsxARuXZGjj2iWCSR1bWOYOkWAbVAOTNJEs4YEvbiGvzoYgr3rxvk7oj77DG9" +
+        "XWpOrF5Up07YMx4Xqtgmqk8cFp0qWTf7tQV9XnQWeBjg8p0SeYcaamTPunLIjUx74kaepj1z" +
+        "rmilxga2DJ9+PHELoIwf3ljcvuOWsEmRF0lNR70d/SrkQZ79dnCLY3pVYcS/EIX7mGjVr4eu" +
+        "TcwurmsvuIPXktCTrtNRrDRFEdONec9ftTc6hwATtg=="
+
+    /// Self-signed Ed25519 certificate, generated 2026-12-03 for this test only.
+    /// Stands in for any key type that is neither RSA nor NIST EC, which is
+    /// what a post-quantum or hybrid certificate will be.
+    private static let ed25519FixtureDER =
+        "MIIBUTCCAQOgAwIBAgIUeqEqvB5vfVjMMN3ltr+wQZ4uKGIwBQYDK2VwMB4xHDAaBgNVBAMM" +
+        "E3Bpbi1maXh0dXJlLWVkMjU1MTkwHhcNMjYxMjAzMTkwMDQzWhcNMzYxMTMwMTkwMDQzWjAe" +
+        "MRwwGgYDVQQDDBNwaW4tZml4dHVyZS1lZDI1NTE5MCowBQYDK2VwAyEAxNwv8kZySvjsomJf" +
+        "0CHllulNsYNJ1oTAMQRZqdeexEmjUzBRMB0GA1UdDgQWBBQQTCiCAwIlz5SZDDOQwxDS55ur" +
+        "wzAfBgNVHSMEGDAWgBQQTCiCAwIlz5SZDDOQwxDS55urwzAPBgNVHRMBAf8EBTADAQH/MAUG" +
+        "AytlcANBALHSh/x8utSrrMrEGi3kXcWDUqhSuu84T7l0nyiPC5q9QTeZikVD6VhSipvwgaeF" +
+        "766pRekHyFsIP8gdfZTOEgE="
+
+    func testSPKIHashMatchesOpenSSLForRSA3072() throws {
+        let cert = try certificate(fromBase64: Self.rsa3072FixtureDER)
+        XCTAssertEqual(service.spkiSHA256Hash(of: cert), "kSuCCShH5YuYTG+1C7uCY181q2BlofRgApm+HUQWJ6o=")
+    }
+
+    func testSPKIHashMatchesOpenSSLForEd25519() throws {
+        let cert = try certificate(fromBase64: Self.ed25519FixtureDER)
+        XCTAssertEqual(service.spkiSHA256Hash(of: cert), "6G0lKt3NSl6bqdWrBdv2ztwnqsUJ/ejPgqzHNs6frrA=")
+    }
+
+    /// A truncated certificate must yield nil, never a hash of a partial read.
+    func testTruncatedCertificateDERYieldsNoSPKI() throws {
+        let der = try XCTUnwrap(Data(base64Encoded: Self.gtsRootR4DER))
+        XCTAssertNotNil(CertificatePinningService.subjectPublicKeyInfo(fromCertificateDER: der))
+        XCTAssertNil(CertificatePinningService.subjectPublicKeyInfo(fromCertificateDER: der.prefix(200)))
+        XCTAssertNil(CertificatePinningService.subjectPublicKeyInfo(fromCertificateDER: Data([0x30, 0x80])))
+    }
+
     // MARK: - Which hosts are pinned
 
     func testOnlySupabaseHostsArePinned() {

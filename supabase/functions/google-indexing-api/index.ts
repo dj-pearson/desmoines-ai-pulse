@@ -18,10 +18,10 @@ import { getCorsHeaders, handleCors, isOriginAllowed } from "../_shared/cors.ts"
 import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
+import { assertionExchangeBody, GOOGLE_TOKEN_URL, signGoogleAssertion } from "../_shared/googleServiceAccount.ts";
 
 const INDEXING_API_ENDPOINT = "https://indexing.googleapis.com/v3/urlNotifications:publish";
 const BATCH_ENDPOINT = "https://indexing.googleapis.com/batch";
-const TOKEN_URI = "https://oauth2.googleapis.com/token";
 const SCOPE = "https://www.googleapis.com/auth/indexing";
 
 interface ServiceAccountKey {
@@ -50,80 +50,17 @@ interface IndexingResult {
 }
 
 /**
- * Base64url encode a Uint8Array or string
- */
-function base64urlEncode(data: Uint8Array | string): string {
-  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-  const base64 = btoa(String.fromCharCode(...bytes));
-  return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-/**
- * Create a signed JWT for Google OAuth2 service account authentication
- */
-async function createSignedJWT(
-  serviceAccount: ServiceAccountKey
-): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-
-  const header = {
-    alg: "RS256",
-    typ: "JWT",
-  };
-
-  const payload = {
-    iss: serviceAccount.client_email,
-    scope: SCOPE,
-    aud: TOKEN_URI,
-    iat: now,
-    exp: now + 3600, // 1 hour
-  };
-
-  const encodedHeader = base64urlEncode(JSON.stringify(header));
-  const encodedPayload = base64urlEncode(JSON.stringify(payload));
-  const signingInput = `${encodedHeader}.${encodedPayload}`;
-
-  // Import the private key for signing
-  const pemContents = serviceAccount.private_key
-    .replace(/-----BEGIN PRIVATE KEY-----/g, "")
-    .replace(/-----END PRIVATE KEY-----/g, "")
-    .replace(/\s/g, "");
-
-  const binaryKey = Uint8Array.from(atob(pemContents), (c) => c.charCodeAt(0));
-
-  const cryptoKey = await crypto.subtle.importKey(
-    "pkcs8",
-    binaryKey,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    cryptoKey,
-    new TextEncoder().encode(signingInput)
-  );
-
-  const encodedSignature = base64urlEncode(new Uint8Array(signature));
-  return `${signingInput}.${encodedSignature}`;
-}
-
-/**
  * Exchange a signed JWT for a Google OAuth2 access token
  */
 async function getAccessToken(
   serviceAccount: ServiceAccountKey
 ): Promise<string> {
-  const jwt = await createSignedJWT(serviceAccount);
+  const jwt = await signGoogleAssertion(serviceAccount, SCOPE);
 
-  const response = await fetchWithTimeout(TOKEN_URI, {
+  const response = await fetchWithTimeout(GOOGLE_TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: jwt,
-    }),
+    body: assertionExchangeBody(jwt),
   });
 
   if (!response.ok) {

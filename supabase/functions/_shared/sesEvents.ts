@@ -16,6 +16,8 @@
  * Reference: https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html
  */
 
+import { snsSignatureHash } from "./signatureAlgorithms.ts";
+
 export interface SnsEnvelope {
   Type: "Notification" | "SubscriptionConfirmation" | "UnsubscribeConfirmation";
   MessageId: string;
@@ -179,7 +181,7 @@ export async function verifySnsMessage(
   if (!isAllowedTopic(env.TopicArn, opts.allowedTopics)) return { ok: false, reason: "topic not allowed" };
   const region = topicRegion(env.TopicArn);
   if (!isAllowedCertUrl(env.SigningCertURL, region)) return { ok: false, reason: "certificate URL not allowed" };
-  const hash = env.SignatureVersion === "1" ? "SHA-1" : env.SignatureVersion === "2" ? "SHA-256" : null;
+  const hash = snsSignatureHash(env.SignatureVersion);
   if (!hash) return { ok: false, reason: "unknown SignatureVersion" };
   try {
     const pem = await opts.fetchCert(env.SigningCertURL);

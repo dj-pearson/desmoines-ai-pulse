@@ -26,6 +26,12 @@ import { handleCors, getCorsHeaders, isOriginAllowed } from '../_shared/cors.ts'
 import { checkRateLimit, addRateLimitHeaders } from '../_shared/rateLimit.ts';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
 import {
+  assertionExchangeBody,
+  GOOGLE_TOKEN_URL,
+  type GoogleServiceAccount,
+  signGoogleAssertion,
+} from '../_shared/googleServiceAccount.ts';
+import {
   decideGoogleOwnership,
   hashAccountId,
   isOwnershipEnforced,
@@ -46,95 +52,21 @@ const ALL_PRODUCT_IDS = new Set([...INSIDER_PRODUCT_IDS, ...VIP_PRODUCT_IDS]);
 const GOOGLE_API_BASE = 'https://androidpublisher.googleapis.com/androidpublisher/v3';
 
 /** Google OAuth2 token endpoint. */
-const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
 // ---------------------------------------------------------------------------
 // Google Service Account JWT generation (RS256)
 // ---------------------------------------------------------------------------
 
-function base64UrlEncode(data: Uint8Array): string {
-  const base64 = btoa(String.fromCharCode(...data));
-  return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function base64UrlEncodeString(str: string): string {
-  return base64UrlEncode(new TextEncoder().encode(str));
-}
-
-/**
- * Import a PKCS#8 PEM private key as a CryptoKey for RS256 signing.
- */
-async function importServiceAccountKey(pemContents: string): Promise<CryptoKey> {
-  const stripped = pemContents
-    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
-    .replace(/-----END PRIVATE KEY-----/g, '')
-    .replace(/\\n/g, '')
-    .replace(/\s+/g, '');
-
-  const binaryDer = Uint8Array.from(atob(stripped), (c) => c.charCodeAt(0));
-
-  return crypto.subtle.importKey(
-    'pkcs8',
-    binaryDer,
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-}
-
-/**
- * Generate a short-lived JWT for Google Service Account authentication.
- * See: https://developers.google.com/identity/protocols/oauth2/service-account
- */
-async function generateServiceAccountJWT(
-  privateKey: CryptoKey,
-  clientEmail: string
-): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-
-  const header = {
-    alg: 'RS256',
-    typ: 'JWT',
-  };
-
-  const payload = {
-    iss: clientEmail,
-    scope: 'https://www.googleapis.com/auth/androidpublisher',
-    aud: GOOGLE_TOKEN_URL,
-    iat: now,
-    exp: now + 60 * 60, // 1 hour
-  };
-
-  const encodedHeader = base64UrlEncodeString(JSON.stringify(header));
-  const encodedPayload = base64UrlEncodeString(JSON.stringify(payload));
-  const signingInput = `${encodedHeader}.${encodedPayload}`;
-
-  const signature = await crypto.subtle.sign(
-    'RSASSA-PKCS1-v1_5',
-    privateKey,
-    new TextEncoder().encode(signingInput)
-  );
-
-  const encodedSignature = base64UrlEncode(new Uint8Array(signature));
-  return `${signingInput}.${encodedSignature}`;
-}
-
 /**
  * Exchange a service account JWT for a Google OAuth2 access token.
  */
-async function getGoogleAccessToken(
-  privateKey: CryptoKey,
-  clientEmail: string
-): Promise<string> {
-  const jwt = await generateServiceAccountJWT(privateKey, clientEmail);
+async function getGoogleAccessToken(account: GoogleServiceAccount): Promise<string> {
+  const jwt = await signGoogleAssertion(account, 'https://www.googleapis.com/auth/androidpublisher');
 
   const response = await fetchWithTimeout(GOOGLE_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion: jwt,
-    }),
+    body: assertionExchangeBody(jwt),
   });
 
   if (!response.ok) {
@@ -394,8 +326,7 @@ serve(async (req) => {
       );
     }
 
-    const privateKey = await importServiceAccountKey(serviceAccountKey.private_key);
-    const accessToken = await getGoogleAccessToken(privateKey, serviceAccountKey.client_email);
+    const accessToken = await getGoogleAccessToken(serviceAccountKey);
 
     // -----------------------------------------------------------------------
     // 4. Verify the purchase with Google Play

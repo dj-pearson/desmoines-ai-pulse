@@ -758,6 +758,11 @@ jobs:
       # checked against the AWS published test vectors; sendEmail against a
       # stubbed fetch and DB, so nothing here can send mail.
       - run: deno test supabase/functions/_shared/awsSigV4.test.ts
+      # One Google service-account signer for four functions (WEB-SEC-089):
+      # claims, a signature that verifies, both PEM shapes.
+      - run: deno test supabase/functions/_shared/googleServiceAccount.test.ts
+      # Per-issuer signature algorithm allowlists: none, HS256 and near misses refused (WEB-SEC-090).
+      - run: deno test supabase/functions/_shared/signatureAlgorithms.test.ts
       - run: deno test --allow-env supabase/functions/_shared/email.test.ts
       - run: deno test --allow-env supabase/functions/_shared/emailTemplates.test.ts
       - run: deno test supabase/functions/email-unsubscribe/handler.test.ts
@@ -798,3 +803,6 @@ jobs:
       # Primary -> backup Browserless (BROWSERLESS_API_KEY_BACKUP): one retry,
       # on access-denied pages too, and no key ever sent to the other host.
       - run: deno test --allow-read --allow-env supabase/functions/_tests/scraper-browserless-backup.test.ts
+      # A second location of a listed restaurant is offered with the listing it
+      # shares a name with, instead of being dropped as "existing".
+      - run: deno test --allow-read supabase/functions/_tests/search-new-restaurants-locations.test.ts
