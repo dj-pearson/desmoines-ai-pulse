@@ -701,6 +701,13 @@ jobs:
 
       # And every gate also runs on a push to develop, where work lands with
       # no PR (WEB-CI-044).
+      # The check parses the workflows with js-yaml, and this job had installed
+      # nothing: every run since the step was added died on "Cannot find module
+      # 'js-yaml'", which made Migration Safety red on develop and on any
+      # release PR that requires it.
+      - name: Install dependencies for the trigger check
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
       - name: Every gate runs on a push to develop
         run: node scripts/check-develop-push-triggers.mjs
 
