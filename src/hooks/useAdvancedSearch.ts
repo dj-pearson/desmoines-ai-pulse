@@ -73,7 +73,10 @@ export interface SearchResult {
   rating?: number;
   price?: string;
   imageUrl?: string;
-  /** Restaurants only: the slug column their detail route prefers. */
+  /**
+   * Restaurants, attractions and playgrounds: the stored slug column their
+   * detail routes resolve by (WEB-PERF-031).
+   */
   slug?: string | null;
   /** Events only: what createEventSlugWithCentralTime needs for the link. */
   date?: string | null;
@@ -374,6 +377,7 @@ async function searchAttractions(f: AdvancedSearchFilters): Promise<SearchResult
     location: attraction.location,
     rating: attraction.rating,
     imageUrl: attraction.image_url,
+    slug: attraction.slug,
   }));
 }
 
@@ -405,6 +409,7 @@ async function searchPlaygrounds(f: AdvancedSearchFilters): Promise<SearchResult
     location: playground.location,
     rating: playground.rating,
     imageUrl: playground.image_url,
+    slug: playground.slug,
   }));
 }
 

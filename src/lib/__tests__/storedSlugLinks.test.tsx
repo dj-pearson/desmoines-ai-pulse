@@ -113,6 +113,22 @@ describe("stored-slug links on the attraction and playground pages", () => {
     expect(sql).toContain("SELECT a.id, a.name, a.slug, a.website");
   });
 
+  it("advanced search carries the attraction and playground slug to its links", () => {
+    const search = read("src/hooks/useAdvancedSearch.ts");
+    expect(search).toContain("slug: attraction.slug,");
+    expect(search).toContain("slug: playground.slug,");
+    const page = read("src/components/AdvancedSearchPage.tsx");
+    expect(page).not.toMatch(/createSlug\(result\.title/);
+    expect(page).toContain('from "@/lib/searchResultLink"');
+  });
+
+  it("the admin SEO tools sitemap uses the stored attraction and playground slug", () => {
+    const seo = read("src/components/SEOTools.tsx");
+    expect(seo).not.toMatch(/createSlug\((attraction|playground)\.name\)/);
+    expect(seo).toContain("contentSlug(attraction)");
+    expect(seo).toContain("contentSlug(playground)");
+  });
+
   it("the sitemap submits the stored slug for attractions and playgrounds", () => {
     const gen = read("scripts/generate-dynamic-sitemaps.ts");
     expect(gen).not.toMatch(/createSlug\((attraction|playground)\.name\)/);

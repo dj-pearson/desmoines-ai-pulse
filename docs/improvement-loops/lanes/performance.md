@@ -8,6 +8,26 @@
 
 ## Handoff
 
+Loop 34 (drain round) moved the last two attraction/playground link builders
+on WEB-PERF-031 to the stored slug. No builder in src/ or scripts/ rebuilds
+an attraction or playground link from the name any more. The story stays
+open only for what this container cannot do: a real types.ts regeneration
+against production and applying migration 20261206000010 (until it is, the
+claim teaser and unclaimed-listing RPCs fall back to the name). Both need
+production credentials; the next loop should not take this story again
+unless those are available.
+
+What loop 34 did:
+- Advanced search: the attraction and playground mappers in useAdvancedSearch
+  now carry slug (both projections already selected it). resultLink moved to
+  src/lib/searchResultLink.ts and links through contentSlug (stored slug,
+  then the title, then the list page; never the id).
+- SEOTools (admin sitemap generator) writes contentSlug(row) for attractions
+  and playgrounds instead of createSlug(name); useAttractions and
+  usePlaygrounds already select slug.
+- searchResultLink.test.ts (6 cases) and 2 new storedSlugLinks cases; the
+  two scan cases fail on the old sources.
+
 Loop 33 (drain round) moved the business-claim links on WEB-PERF-031 to the
 stored slug. The story stays open for a real types.ts regeneration and two
 builders: AdvancedSearchPage resultLink (needs slug on its search result
@@ -370,3 +390,4 @@ a keydown on document.body to test "?".
 | 2026-11-16 | WEB-PERF-031 | this commit | /map attraction and playground pins and the attractions/playgrounds sitemaps use the stored slug (both selects add slug; new storedSlug in scripts/lib/sitemapSlugs.ts); storedSlugLinks.test.tsx 11/11, 3 fail on the old sources; sitemap-slugs test 0 failures; eslint clean on touched files, type ratchet 30/30, type-check:scripts clean, check-schema clean, check-list-columns 22/22; discover-map + discover-map-time smoke 15/15 in Chrome; story open for types regeneration and 8 remaining builders |
 | 2026-12-06 | WEB-PERF-031 | this commit | Favorites attraction link (was by id, a Not Found) and playground link, pSEO attraction listings, best-of leaderboard/category results and deal venue links use the stored slug; 3 selects add slug; storedSlugLinks + listingHrefs 22/22, 7 fail on the old sources; bestOfCategorySeo 9/9; eslint 0 errors, type ratchet passes (1 improved), check-schema and check-list-columns 22/22 clean; vitest 4102/4103 (dealFreshness fails on base too); deals, best-of-voting, best-of-pass2, account-home smoke 35/35 in Chrome; story open for types regeneration and 4 builders |
 | 2026-12-06 | WEB-PERF-031 | this commit | Business workspace (owner dashboard + listing search), admin outreach list and claim page link attractions by the stored slug; migration 20261206000010 makes both claim RPCs return slug (same signatures, not yet applied, name fallback until then); claimOutreach + storedSlugLinks + business tests 59/59, 5 fail on the old sources; eslint clean, type ratchet 28/28, migrations-parse/migration-order/check-schema/check-list-columns clean; story open for types regeneration and 2 builders |
+| 2026-12-06 | WEB-PERF-031 | this commit | Advanced search links attractions and playgrounds by the stored slug (mappers carry slug; resultLink moved to src/lib/searchResultLink.ts) and the admin SEOTools sitemap uses contentSlug; searchResultLink 6/6 and storedSlugLinks 22/22, 2 scan cases fail on the old sources; eslint 0 errors, type ratchet 28/28, check-schema and check-list-columns clean; vitest src/hooks+components+lib 3522/3522; story open only for types regeneration and applying 20261206000010 (need production credentials) |
