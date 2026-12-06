@@ -8,6 +8,24 @@
 
 ## Handoff
 
+Loop 35 (drain round) took WEB-PERF-084 instead of WEB-PERF-031, because
+031 is parked on production credentials (see below). useWeather now calls
+the weather function with `invoke('weather', { method: 'GET' })` and no
+body, so the function's `Cache-Control: public, max-age=900` can apply.
+AC2 is done (useWeather.request.test.tsx drives the real supabase-js client
+with a stubbed fetch; both cases fail on the old source with POST). AC1 is
+verified locally only: a build pointed at a stub serving the function's
+exact CORS and Cache-Control headers saw 1 GET + 1 OPTIONS over first load
+of /, a reload and a move to /events/today; the old build sent 3 POSTs for
+the same steps. Still open, and needing production: AC1 on the real
+functions host (confirm the gateway passes Cache-Control through and does
+not add `no-store`, and add a Cloudflare cache rule for GET
+/functions/v1/weather if one fronts it) and AC3 (weather invocation count
+over 24 hours before and after deploy). Audit result: no other invoke() call
+targets a function that sends a public Cache-Control; image-proxy,
+image-transform and og-image do, but they are reached as plain URLs (img
+src, og:image), which are already GETs.
+
 Loop 34 (drain round) moved the last two attraction/playground link builders
 on WEB-PERF-031 to the stored slug. No builder in src/ or scripts/ rebuilds
 an attraction or playground link from the name any more. The story stays
@@ -391,3 +409,4 @@ a keydown on document.body to test "?".
 | 2026-12-06 | WEB-PERF-031 | this commit | Favorites attraction link (was by id, a Not Found) and playground link, pSEO attraction listings, best-of leaderboard/category results and deal venue links use the stored slug; 3 selects add slug; storedSlugLinks + listingHrefs 22/22, 7 fail on the old sources; bestOfCategorySeo 9/9; eslint 0 errors, type ratchet passes (1 improved), check-schema and check-list-columns 22/22 clean; vitest 4102/4103 (dealFreshness fails on base too); deals, best-of-voting, best-of-pass2, account-home smoke 35/35 in Chrome; story open for types regeneration and 4 builders |
 | 2026-12-06 | WEB-PERF-031 | this commit | Business workspace (owner dashboard + listing search), admin outreach list and claim page link attractions by the stored slug; migration 20261206000010 makes both claim RPCs return slug (same signatures, not yet applied, name fallback until then); claimOutreach + storedSlugLinks + business tests 59/59, 5 fail on the old sources; eslint clean, type ratchet 28/28, migrations-parse/migration-order/check-schema/check-list-columns clean; story open for types regeneration and 2 builders |
 | 2026-12-06 | WEB-PERF-031 | this commit | Advanced search links attractions and playgrounds by the stored slug (mappers carry slug; resultLink moved to src/lib/searchResultLink.ts) and the admin SEOTools sitemap uses contentSlug; searchResultLink 6/6 and storedSlugLinks 22/22, 2 scan cases fail on the old sources; eslint 0 errors, type ratchet 28/28, check-schema and check-list-columns clean; vitest src/hooks+components+lib 3522/3522; story open only for types regeneration and applying 20261206000010 (need production credentials) |
+| 2026-12-06 | WEB-PERF-084 | this commit | useWeather calls the weather function as a bodiless GET so its public max-age=900 applies; useWeather.request.test 2/2 (both fail on the old source with POST), useWeather + tonightPairings 58/58; stub-backed build: 1 GET over load, reload and /events/today vs 3 POSTs before; weather-aware-events, home-rails-cls, add-to-calendar-card 13/13; eslint 0 errors, type ratchet 28/28; story open for production AC1 (gateway/CDN) and AC3 (24h invocation count) |

@@ -60,7 +60,11 @@ export const WEATHER_UNAVAILABLE: WeatherSnapshot = {
 const STALE_TIME_MS = 15 * 60 * 1000;
 
 async function fetchWeather(): Promise<WeatherSnapshot> {
-  const { data, error } = await supabase.functions.invoke('weather');
+  // GET, not invoke's default POST (WEB-PERF-084). The function answers with
+  // `Cache-Control: public, max-age=900`, and browsers and CDNs never cache a
+  // POST, so without this every pageview on /, /events and /events/today was a
+  // fresh Deno invocation. Send no body: a body would make it a POST again.
+  const { data, error } = await supabase.functions.invoke('weather', { method: 'GET' });
 
   // Deliberately not routed through handleError: a weather miss is an expected
   // degradation, not an incident, and it must not surface a toast on the
