@@ -596,6 +596,14 @@ jobs:
       # CHECK refuses, so every App Store expiry failed whole. Writes each
       # status they can produce against the real CHECK in PGlite.
       - run: deno test --allow-read supabase/functions/_tests/apple-subscription-status-check.test.ts
+      # XPLAT-017, Android half. validate-android-receipt and play-rtdn-webhook
+      # wrote 'expired' too, and the webhook logged the refused update as
+      # 'applied' and answered 200. Pins the mapping, that both writers build
+      # their write with the shared builders and that a failed update answers
+      # 500; the PGlite suite writes every state against the real CHECK.
+      # --allow-read: wiring checks and the migration.
+      - run: deno test --allow-read supabase/functions/_shared/googleSubscriptionRow.test.ts
+      - run: deno test --allow-read supabase/functions/_tests/play-subscription-status-check.test.ts
       # The App Store notifications webhook checked only that the LAST x5c
       # cert was Apple's root and verified the JWS with the FIRST, so a
       # self-made leaf with Apple's public root appended passed and could

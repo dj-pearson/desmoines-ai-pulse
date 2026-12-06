@@ -23,6 +23,7 @@
 
 import { assert, assertEquals, assertExists } from 'jsr:@std/assert@1';
 import { buildReceiptSubscriptionRow } from '../_shared/appleSubscriptionRow.ts';
+import { buildGoogleReceiptRow } from '../_shared/googleSubscriptionRow.ts';
 
 // -----------------------------------------------------------------------------
 // 1. validate-ios-receipt scopes its UPDATE to platform='ios'
@@ -78,10 +79,20 @@ Deno.test('validate-android-receipt update is scoped to platform=android', async
     source.includes(".eq('platform', 'android')"),
     'validate-android-receipt must scope user_subscriptions lookup to platform=android',
   );
+  // The payload is built by buildGoogleReceiptRow since XPLAT-017, so run it
+  // rather than grep.
   assert(
-    source.includes("platform: 'android'"),
-    'validate-android-receipt must set platform=android on insert/update payloads',
+    source.includes('= buildGoogleReceiptRow({'),
+    'validate-android-receipt must build its insert/update payload with buildGoogleReceiptRow',
   );
+  const row = buildGoogleReceiptRow({
+    userId: 'u1',
+    purchaseToken: 'tok',
+    productId: 'insider_monthly',
+    purchase: {},
+    now: new Date(0),
+  });
+  assertEquals(row.platform, 'android', 'validate-android-receipt must set platform=android on insert/update payloads');
 });
 
 // -----------------------------------------------------------------------------

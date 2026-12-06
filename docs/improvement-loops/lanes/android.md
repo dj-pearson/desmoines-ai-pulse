@@ -8,6 +8,19 @@
 
 ## Handoff
 
+XPLAT-017's Android half landed 2026-12-06: validate-android-receipt and play-rtdn-webhook build their
+user_subscriptions writes with new _shared/googleSubscriptionRow.ts (googleReceiptState,
+buildGoogleReceiptRow, playNotificationTransition, buildPlayNotificationPatch), which store an expiry as
+'canceled' + canceled_at through _shared/subscriptionStatus.ts. play-rtdn-webhook now answers 500 on a
+failed update before play_rtdn_log is written, so Pub/Sub redelivers and nothing is logged 'applied'.
+No Android app code changed. Still open on XPLAT-017, neither of it Android's: the Stripe mapping and
+AC4's check-* ratchet (no status literal outside the five in a file that writes user_subscriptions);
+with the Apple and Google literals gone, the ratchet's remaining blockers are the Stripe writers only.
+XPLAT-022's Android half (trial_start/trial_end when paymentState is 2) is the next natural slice:
+add a googleTrialColumns spread to buildGoogleReceiptRow, and decide what play-rtdn-webhook should do,
+since its patch has the purchase (paymentState) but SUBSCRIPTION_PURCHASED is the only type that
+starts a trial.
+
 AND-AUDIT-047 (restaurant hours column) slice 1 of 2 landed 2026-12-06: Restaurant decodes hours_json and
 business_status (business_hours and dietary_options, neither a restaurants column, are gone) and
 data/model/RestaurantHours.kt ports iOS RestaurantHours (periods to weekly intervals, merge, Central week
@@ -279,3 +292,4 @@ ParallaxHeroHeader.swift, BrandedRefreshView.swift); they are iOS-lane files and
 | 2026-12-06 | AND-AUDIT-047 | this commit | Slice 1 of 2: Restaurant decodes hours_json + business_status (was business_hours, a business_profiles column, so every row was unknown and Open now emptied the list); new RestaurantHours.kt ports iOS RestaurantHours. 16 JVM tests (11 RestaurantHoursTest mirroring the iOS cases, 5 RestaurantOpenNowTest decoding the tests/business-hub.spec.ts row) pass on a stub harness (kotlinc 2.2.10, kotlinx-serialization 1.7.3 plugin and runtime, JUnit 5.10); decoding business_hours again fails 2, a UTC clock fails 6. check-mobile-schema OK. App module not compiled (no Android SDK); no device check |
 | 2026-12-06 | AND-AUDIT-047 | this commit | Slice 2 (AC4): check-mobile-schema-usage.mjs reads @SerialName/parameter keys of 10 Android and CodingKeys of 10 iOS table-backed models (new scripts/lib/mobileModelKeys.mjs) and fails on a key that is not a snapshot column, not allowlisted, and added by no migration; post-snapshot migration columns print as unverified. 350 keys checked, events.description baselined on both platforms. Check exits 0; reverting Restaurant.kt or Restaurant.swift to business_hours exits 1 naming it. 7 offline reader tests pass (mobile-model-keys.test.mjs); the old regex comment-stripper fails one. eslint, type-check:scripts, check-check-wiring clean. No app code changed; AC3 and AC5 remain |
 | 2026-12-06 | AND-AUDIT-047 | this commit | AC3 Android half: tests/fixtures/restaurant-hours-cases.json (22 rows) read by new RestaurantHoursFixtureTest.kt and by a web vitest through resolveOpenStatus (18 override-free rows), so Android is held to the web's answers; row cases moved out of RestaurantHoursTest.kt; fixture declared a Gradle test input. 31 JVM tests pass on the stub harness (kotlinc 2.2.10, JUnit 5.10); vitest 19/19. Mutations: a wrong fixture label fails both readers, CLOSING_SOON_MINUTES 30 fails 4. App module not compiled (no Android SDK). iOS reader (ios lane) and AC5 device check remain |
+| 2026-12-06 | XPLAT-017 (Android half) | this commit | validate-android-receipt and play-rtdn-webhook store a Play expiry as 'canceled' + canceled_at via new _shared/googleSubscriptionRow.ts (were 'expired', refused whole by the CHECK: Restore on a lapsed plan got 500, the webhook logged 'applied' and answered 200); the webhook answers 500 on a failed update before logging, so Pub/Sub redelivers. Deno: googleSubscriptionRow 8/8, PGlite play-subscription-status-check 4/4 (real CHECK from its migration), cross-platform-sync 7/7, billing-webhook-idempotency 5/5; with the mapper reverted 6 fail, with the old writers the 2 wiring tests fail. type-check:functions, check-deno-lanes, check-deno-lane-paths, check-edge-auth, check-edge-types clean. No app code; Stripe and the AC4 ratchet remain |

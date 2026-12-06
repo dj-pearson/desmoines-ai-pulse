@@ -36,6 +36,7 @@ import {
   hashAccountId,
   isOwnershipEnforced,
 } from '../_shared/googleOwnership.ts';
+import { buildGoogleReceiptRow, googleReceiptState } from '../_shared/googleSubscriptionRow.ts';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -141,39 +142,6 @@ function resolveProductTier(productId: string): 'insider' | 'vip' | null {
     return 'insider';
   }
   return null;
-}
-
-/**
- * Determine subscription status from Google's purchase data.
- */
-function resolveSubscriptionStatus(purchase: GoogleSubscriptionPurchase): string {
-  const now = Date.now();
-  const expiryMs = purchase.expiryTimeMillis ? parseInt(purchase.expiryTimeMillis, 10) : 0;
-
-  // Check if expired
-  if (expiryMs && expiryMs < now) {
-    return 'expired';
-  }
-
-  // Check for cancellation (but still active until expiry)
-  if (purchase.cancelReason !== undefined && purchase.cancelReason !== null) {
-    // Cancelled but not yet expired — still active until period end
-    if (expiryMs && expiryMs > now) {
-      return 'canceled';
-    }
-    return 'expired';
-  }
-
-  // Check payment state
-  if (purchase.paymentState === 0) {
-    return 'past_due'; // Payment pending
-  }
-
-  if (purchase.paymentState === 2) {
-    return 'trialing'; // Free trial
-  }
-
-  return 'active';
 }
 
 // ---------------------------------------------------------------------------
@@ -364,8 +332,10 @@ serve(async (req) => {
       ? new Date(parseInt(googleResult.expiryTimeMillis, 10)).toISOString()
       : null;
 
-    // Determine subscription status
-    const status = resolveSubscriptionStatus(googleResult);
+    // What Google says the subscription is. An expiry is stored as 'canceled'
+    // with canceled_at (buildGoogleReceiptRow); 'expired' is not a status the
+    // table accepts (XPLAT-017).
+    const status = googleReceiptState(googleResult, Date.now());
 
     console.log(
       `Google Play verification OK: user=${user.id}, tier=${tier}, product=${productId}, ` +
@@ -435,21 +405,14 @@ serve(async (req) => {
     // (WEB-BE-032 AC3).
     if (planError) console.warn(`[validate-android-receipt] subscription_plans lookup failed: ${planError.message}`);
 
-    const subscriptionData = {
-      user_id: user.id,
-      status,
-      google_purchase_token: purchaseToken,
-      google_product_id: productId,
-      google_order_id: googleResult.orderId || null,
-      platform: 'android',
-      current_period_end: expiresAt,
-      current_period_start: googleResult.startTimeMillis
-        ? new Date(parseInt(googleResult.startTimeMillis, 10)).toISOString()
-        : null,
-      cancel_at_period_end: googleResult.cancelReason !== undefined && googleResult.cancelReason !== null,
-      updated_at: new Date().toISOString(),
-      ...(plan?.id ? { plan_id: plan.id } : {}),
-    };
+    const subscriptionData = buildGoogleReceiptRow({
+      userId: user.id,
+      purchaseToken,
+      productId,
+      purchase: googleResult,
+      planId: plan?.id ?? null,
+      now: new Date(),
+    });
 
     // Check if user already has an Android subscription record. Scoped to
     // platform='android' so we don't clobber a web/Stripe or iOS row.
