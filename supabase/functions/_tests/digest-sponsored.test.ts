@@ -17,14 +17,14 @@ import {
 } from "../_shared/digestSponsored.ts";
 import { buildUpgradePromptEmail } from "../_shared/billingLinks.ts";
 
-const NOW = new Date("2026-12-06T18:00:00Z");
+const NOW = new Date("2025-12-06T18:00:00Z");
 const SITE = "https://desmoinesinsider.test";
 
 const rows: DigestPlaceRow[] = [
   { id: "o1", name: "Organic One", is_sponsored: false },
-  { id: "s1", name: "Paid Bistro", is_sponsored: true, sponsored_until: "2026-12-31T00:00:00Z" },
+  { id: "s1", name: "Paid Bistro", is_sponsored: true, sponsored_until: "2025-12-31T00:00:00Z" },
   { id: "s2", name: "Paid Diner", is_sponsored: true, sponsored_until: null },
-  { id: "x1", name: "Lapsed Cafe", is_sponsored: true, sponsored_until: "2026-11-01T00:00:00Z" },
+  { id: "x1", name: "Lapsed Cafe", is_sponsored: true, sponsored_until: "2025-11-01T00:00:00Z" },
   { id: "o2", name: "Organic Two", is_sponsored: null },
 ];
 
