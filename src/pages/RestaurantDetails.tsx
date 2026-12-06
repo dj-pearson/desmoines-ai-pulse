@@ -417,7 +417,7 @@ export default function RestaurantDetails() {
               <Button
                 onClick={() => void refetch()}
                 disabled={isFetching}
-                className="min-h-11 bg-[#2D1B69] hover:bg-[#2D1B69]/90"
+                className="min-h-11 bg-[#2D1B69] hover:bg-[#2D1B69]/90 text-white"
               >
                 <RefreshCw className={`h-4 w-4 mr-2 ${isFetching ? "animate-spin motion-reduce:animate-none" : ""}`} />
                 {isFetching ? "Trying again" : "Try again"}
@@ -457,7 +457,7 @@ export default function RestaurantDetails() {
               <p className="text-muted-foreground mb-6">
                 The restaurant you're looking for doesn't exist or has been removed.
               </p>
-              <Button asChild className="min-h-11 bg-[#2D1B69] hover:bg-[#2D1B69]/90">
+              <Button asChild className="min-h-11 bg-[#2D1B69] hover:bg-[#2D1B69]/90 text-white">
                 <Link to="/restaurants">
                   <ArrowLeft className="h-4 w-4 mr-2" />
                   Back to Restaurants
@@ -866,7 +866,7 @@ export default function RestaurantDetails() {
             {/* Closed or not-yet-open notice (WP8 item 2) */}
             {lifecycle && (
               <div className="px-4 md:px-6 pt-4">
-                <div role="note" className="rounded-xl border bg-gray-100 p-4 text-gray-900">
+                <div role="note" className="rounded-xl border bg-muted p-4 text-foreground">
                   {lifecycle === "closed" && (
                     <p>
                       <strong>{restaurant.name} has closed permanently.</strong>{" "}
@@ -947,7 +947,7 @@ export default function RestaurantDetails() {
                 gone: the at-a-glance phone above is already a tel: link.
                 Nothing is left for a place closed for good. */}
             {!closedForGood && (
-            <div className="flex flex-wrap gap-3 p-4 md:p-6 bg-gray-50 border-b">
+            <div className="flex flex-wrap gap-3 p-4 md:p-6 bg-muted border-b">
               {/* WEB-FEAT-024: booking is the highest-intent action on this
                   page and previously had no path at all. Only rendered when
                   there is real evidence the place takes reservations, and
@@ -1015,7 +1015,7 @@ export default function RestaurantDetails() {
 
             {/* On-page section navigation: one row that scrolls sideways on a
                 phone, rather than wrapping to three (WEB-UX-088). */}
-            <nav className="flex flex-nowrap gap-2 px-4 md:px-6 py-3 bg-white border-b overflow-x-auto" aria-label="Page sections">
+            <nav className="flex flex-nowrap gap-2 px-4 md:px-6 py-3 bg-card border-b overflow-x-auto" aria-label="Page sections">
               {aboutText && (
                 <a href="#about" className={chipClass}>
                   About
@@ -1094,7 +1094,7 @@ export default function RestaurantDetails() {
               {restaurant.latitude && restaurant.longitude && (
                 <section aria-labelledby="location-heading">
                   <Separator className="my-8" />
-                  <h2 id="location-heading" className="text-xl font-bold text-gray-900 mb-4 flex items-center gap-2">
+                  <h2 id="location-heading" className="text-xl font-bold text-foreground mb-4 flex items-center gap-2">
                     <SpriteIcon name="map-pin" className="h-5 w-5 text-[#2D1B69]" />
                     Location
                   </h2>
@@ -1129,7 +1129,7 @@ export default function RestaurantDetails() {
                           {aboutSourceLabel}
                         </p>
                       )}
-                      <p className="text-gray-700 leading-relaxed text-lg">
+                      <p className="text-muted-foreground leading-relaxed text-lg">
                         {aboutText}
                       </p>
                     </div>
@@ -1193,12 +1193,12 @@ export default function RestaurantDetails() {
                       />
                       <p className="mt-2 text-xs text-muted-foreground">{aiGeneratedLine(geoGeneratedAt)}</p>
                       {restaurant.geo_summary && (
-                        <p className="mt-3 text-gray-700 leading-relaxed">{restaurant.geo_summary}</p>
+                        <p className="mt-3 text-muted-foreground leading-relaxed">{restaurant.geo_summary}</p>
                       )}
                       {restaurant.geo_key_facts && restaurant.geo_key_facts.length > 0 && (
                         <div className="mt-4">
-                          <h3 className="text-lg font-semibold text-gray-900 mb-3">Key facts</h3>
-                          <ul className="list-disc space-y-2 pl-5 text-gray-700">
+                          <h3 className="text-lg font-semibold text-foreground mb-3">Key facts</h3>
+                          <ul className="list-disc space-y-2 pl-5 text-muted-foreground">
                             {restaurant.geo_key_facts.map((fact, index) => (
                               <li key={index}>{fact}</li>
                             ))}

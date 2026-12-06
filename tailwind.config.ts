@@ -75,6 +75,21 @@ export default {
 					ring: 'hsl(var(--sidebar-ring))'
 				}
 			},
+			// Error text and error outlines read --destructive-text, not the
+			// --destructive fill: in dark mode the fill is a deep red that was
+			// 1.98:1 as text (WEB-UX-091). bg-destructive is unchanged.
+			textColor: {
+				destructive: {
+					DEFAULT: 'hsl(var(--destructive-text))',
+					foreground: 'hsl(var(--destructive-foreground))'
+				}
+			},
+			borderColor: {
+				destructive: {
+					DEFAULT: 'hsl(var(--destructive-text))',
+					foreground: 'hsl(var(--destructive-foreground))'
+				}
+			},
 			borderRadius: {
 				lg: 'var(--radius)',
 				md: 'calc(var(--radius) - 2px)',

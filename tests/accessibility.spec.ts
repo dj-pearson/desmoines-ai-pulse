@@ -1,5 +1,6 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { installFixtureBackend, fixtureEvents, fixtureRestaurants } from './support/fixtureBackend';
 
 /**
  * Accessibility (a11y) Testing Suite
@@ -168,6 +169,154 @@ test.describe('Automated Accessibility Testing with Axe', () => {
       expect(criticalViolations.length, 'Should have no critical accessibility violations').toBe(0);
     });
   }
+});
+
+/**
+ * Dark mode (WEB-UX-091, WEB-UX-082). src/main.tsx gives ThemeProvider
+ * defaultTheme="system", so every phone set to dark gets the dark theme
+ * without touching a toggle, and the block above never emulated it: dark
+ * mode shipped error text at 1.98:1, input outlines at 1.23:1 and restaurant
+ * detail headings at 1.07:1 while this lane stayed green.
+ *
+ * Scope is color-contrast only. The other axe rules read structure, which is
+ * the same in both themes and is scanned above; scanning them twice would
+ * make this block fail on findings that belong to other stories (the
+ * restaurant-detail definition list is WEB-UX-083).
+ *
+ * Rows come from tests/support/fixtureBackend.ts, so the two detail pages
+ * render a real record rather than their error or not-found branch whatever
+ * backend the build points at. 375px, because dark mode is a phone setting.
+ */
+test.describe('Automated Accessibility Testing with Axe, dark mode', () => {
+  const darkRoutes = [
+    { path: '/', name: 'homepage' },
+    { path: '/events', name: 'events' },
+    { path: '/restaurants', name: 'restaurants' },
+    { path: '/pricing', name: 'pricing' },
+    { path: '/auth', name: 'auth' },
+    { path: '/restaurants/fixture-restaurant-0', name: 'restaurant detail', detail: 'restaurants' as const },
+    { path: '/events/jazz-night-at-the-fixture-2026-10-01', name: 'event detail', detail: 'events' as const },
+  ];
+
+  /** The one row a detail page asks for, as an array or a single object. */
+  function oneRow(route: Route, row: unknown) {
+    const wantsObject = (route.request().headers()['accept'] || '').includes('application/vnd.pgrst.object');
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*', 'content-range': '0-0/1' },
+      body: JSON.stringify(wantsObject ? row : [row]),
+    });
+  }
+
+  async function openDark(pw: Page, path: string, detail?: 'restaurants' | 'events') {
+    await pw.setViewportSize({ width: 375, height: 812 });
+    await pw.emulateMedia({ colorScheme: 'dark' });
+    // The fixture event is dated 2026-10-01; keep it upcoming.
+    await pw.clock.setFixedTime(new Date('2026-09-25T17:00:00Z'));
+    await installFixtureBackend(pw);
+    if (detail === 'restaurants') {
+      const row = fixtureRestaurants()[0];
+      await pw.route('**/rest/v1/restaurants*', (route) => oneRow(route, row));
+      await pw.route('**/rest/v1/restaurant_menus*', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
+      );
+    }
+    if (detail === 'events') {
+      const row = fixtureEvents()[0];
+      await pw.route('**/rest/v1/events*', (route) => oneRow(route, row));
+    }
+    await pw.goto(path, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await pw.waitForSelector('#main-content', { timeout: 60_000 });
+    // Scanning at #main-content alone measured a half-rendered page: the
+    // lazy footer (its Insider upsell was 2.91:1) and the /restaurants search
+    // box (1.05:1) were not in the DOM yet, so the old build passed. Wait for
+    // the page heading and the footer, then let the fixture reads settle.
+    await expect(pw.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 30_000 });
+    // /auth renders without the site footer (SiteLayout chrome="minimal").
+    if (path !== '/auth') await expect(pw.locator('footer')).toBeAttached({ timeout: 30_000 });
+    await pw.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {
+      /* best effort: a long-poll must not fail the scan; the waits above are the gate */
+    });
+    // Not a light-theme scan reported as dark: the theme class must be on.
+    await expect(pw.locator('html')).toHaveClass(/\bdark\b/);
+  }
+
+  async function contrastViolations(pw: Page) {
+    await waitForAnimations(pw);
+    const { violations } = await new AxeBuilder({ page: pw }).withRules(['color-contrast']).analyze();
+    return violations.flatMap((v) =>
+      v.nodes.map((n) => `${n.target.join(' ')}: ${(n.any[0]?.message ?? '').slice(0, 140)}`),
+    );
+  }
+
+  for (const route of darkRoutes) {
+    test(`${route.name} has no dark-mode contrast failures`, async ({ page: pw }) => {
+      test.setTimeout(120_000);
+      await openDark(pw, route.path, route.detail);
+      if (route.detail) {
+        // The record, not the error or not-found branch.
+        await expect(pw.getByRole('heading', { level: 1 })).not.toHaveText(/couldn't load|not found/i);
+      }
+      expect(await contrastViolations(pw)).toEqual([]);
+    });
+  }
+
+  test('form errors on /auth are legible in dark mode', async ({ page: pw }) => {
+    test.setTimeout(120_000);
+    await openDark(pw, '/auth');
+    await pw.getByRole('button', { name: 'Sign in', exact: true }).click();
+    // FormLabel and FormMessage both turn text-destructive on a field error.
+    const message = pw.locator('#main-content form p.text-destructive').first();
+    await expect(message).toBeVisible();
+    expect(await contrastViolations(pw)).toEqual([]);
+
+    // Counter-assertion: the scan does see the error text. Put the old dark
+    // value (the --destructive fill, 1.98:1 as text) back on the text token
+    // and the same scan must go red.
+    await pw.addStyleTag({ content: '.dark { --destructive-text: 0 62.8% 30.6%; }' });
+    expect((await contrastViolations(pw)).length).toBeGreaterThan(0);
+  });
+
+  test('input outlines clear 3:1 in dark mode (WCAG 1.4.11)', async ({ page: pw }) => {
+    test.setTimeout(120_000);
+    await openDark(pw, '/auth');
+    const email = pw.getByRole('textbox', { name: 'Email' });
+    await expect(email).toBeVisible();
+
+    /** The outline against the input's own fill and against the surface it sits on, whichever is lower. */
+    const outlineRatio = () =>
+      email.evaluate((el) => {
+        const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+        const lum = ([r, g, b]: number[]) => {
+          const ch = (v: number) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          };
+          return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+        };
+        const ratio = (a: number[], b: number[]) => {
+          const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+          return (hi + 0.05) / (lo + 0.05);
+        };
+        const solidBg = (start: Element | null) => {
+          for (let n = start; n; n = n.parentElement) {
+            const c = rgb(getComputedStyle(n).backgroundColor);
+            if (c.length >= 3 && (c[3] === undefined || c[3] === 1)) return c;
+          }
+          return [255, 255, 255];
+        };
+        const border = rgb(getComputedStyle(el).borderTopColor);
+        return Math.min(ratio(border, solidBg(el)), ratio(border, solidBg(el.parentElement)));
+      });
+
+    expect(await outlineRatio()).toBeGreaterThanOrEqual(3);
+
+    // Counter-assertion: the old dark --input (225 30% 15%, 1.23:1) fails
+    // the same measurement.
+    await pw.addStyleTag({ content: '.dark { --input: 225 30% 15%; }' });
+    expect(await outlineRatio()).toBeLessThan(3);
+  });
 });
 
 test.describe('Keyboard Navigation', () => {

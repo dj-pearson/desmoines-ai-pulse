@@ -38,6 +38,11 @@
 
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 210 40% 98%;
+    /* Error TEXT and error outlines (WEB-UX-091), separate from the fill
+     * above. tailwind.config.ts points text-destructive and
+     * border-destructive here; bg-destructive keeps --destructive. The fill
+     * as text was 3.76:1 on white; this is 6.47:1 on white, 5.87:1 on muted. */
+    --destructive-text: 0 72% 42%;
 
     --warning: 38 92% 50%;
     --warning-foreground: 225 87% 10%;
@@ -122,12 +127,20 @@
 
     --destructive: 0 62.8% 30.6%;
     --destructive-foreground: 225 20% 98%;
+    /* The fill above is a deep red meant to sit under light text (9.55:1).
+     * As text on the page it was 1.98:1, so every form error in dark mode
+     * was close to invisible (WEB-UX-091). Text gets its own light red:
+     * 6.57:1 on --background, 6.31:1 on --card, 5.33:1 on --muted. */
+    --destructive-text: 0 90% 68%;
 
     --warning: 38 92% 60%;
     --warning-foreground: 225 87% 10%;
 
     --border: 225 30% 15%;
-    --input: 225 30% 15%;
+    /* Form-control outlines must clear 3:1 against their surface (WCAG
+     * 1.4.11). 225 30% 15% was 1.23:1 on --background; this is 3.56:1 on
+     * --background and 3.42:1 on --card. Dividers keep --border. */
+    --input: 225 20% 45%;
     --ring: 225 87% 60%;
 
     --sidebar-background: 225 50% 6%;

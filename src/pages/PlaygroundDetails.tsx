@@ -149,7 +149,7 @@ export default function PlaygroundDetails() {
               <p className="text-muted-foreground mb-6">
                 The playground you're looking for doesn't exist or has been removed.
               </p>
-              <Button asChild className="bg-[#2D1B69] hover:bg-[#2D1B69]/90">
+              <Button asChild className="bg-[#2D1B69] hover:bg-[#2D1B69]/90 text-white">
                 <Link to="/playgrounds">
                   <ArrowLeft className="h-4 w-4 mr-2" />
                   Back to Playgrounds

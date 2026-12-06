@@ -208,7 +208,7 @@ function EventCardComponent({ event, onViewDetails, priority = false }: EventCar
           <div className="flex gap-2 flex-wrap">
             <Button
               onClick={handleViewDetails}
-              className="bg-primary hover:bg-primary/90 text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               View Details
             </Button>
