@@ -198,6 +198,75 @@ test.describe('/search results', () => {
     await expect(page.locator('#main-content [role="alert"]')).toHaveCount(0);
   });
 
+  // WEB-UX-096. PGRST002 is a permanent error to the shared retry policy
+  // (src/lib/queryConfig.ts), so the failure lands without three retries.
+  async function failTables(page: Page, tables: string[]) {
+    const fail = (route: Parameters<Parameters<Page['route']>[1]>[0]) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' },
+        body: JSON.stringify({ code: 'PGRST002', message: 'Could not query the database for the schema cache' }),
+      });
+    await page.route(new RegExp(`/rest/v1/(${tables.join('|')})\\?`), fail);
+    // The restaurant and event searches also go through RPCs (relevance, fuzzy).
+    const rpcs = tables.filter((t) => t === 'events' || t === 'restaurants');
+    if (rpcs.length > 0) await page.route(new RegExp(`/rest/v1/rpc/[a-z_]*(${rpcs.join('|')})`), fail);
+  }
+
+  test('every search leg failing shows an error with retry, not "Nothing found"', async ({ page }) => {
+    await stubSearch(page, { status: 500 });
+    await failTables(page, ['events', 'restaurants', 'attractions', 'hotels']);
+    await page.goto('/search?q=jazz');
+    const alert = page.locator('#main-content [role="alert"]');
+    await expect(alert).toContainText("Search isn't working right now", { timeout: 30_000 });
+    await expect(page.getByRole('status')).toContainText("Search isn't working right now");
+    await expect(page.getByText(/Nothing found for/)).toHaveCount(0);
+
+    // Retry re-runs all four legs, hotels included.
+    const hotelsAgain = page.waitForRequest((r) => /\/rest\/v1\/hotels\?/.test(r.url()));
+    await alert.getByRole('button', { name: /try again|retry/i }).click();
+    await hotelsAgain;
+  });
+
+  test('one failed leg keeps the other rows and names what could not be searched', async ({ page }) => {
+    await stubSearch(page, { status: 500 });
+    await failTables(page, ['hotels']);
+    await page.goto('/search?q=jazz');
+    await expect(results(page).filter({ hasText: 'Jazz Night at the Fixture' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/couldn.t search places to stay just now/)).toBeVisible();
+    await expect(page.locator('#main-content [role="alert"]')).toHaveCount(0);
+  });
+
+  test('counter-check: a search that genuinely matches nothing still says so', async ({ page }) => {
+    await installFixtureBackend(page);
+    const none = (route: Parameters<Parameters<Page['route']>[1]>[0]) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*', 'content-range': '*/0' },
+        body: '[]',
+      });
+    await page.route(/\/rest\/v1\/(events|restaurants|attractions|hotels)\?/, none);
+    await page.route(/\/rest\/v1\/rpc\/[a-z_]*(events|restaurants)/, none);
+    await page.route('**/functions/v1/nlp-search**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' },
+        body: JSON.stringify({
+          success: true,
+          results: { events: [], restaurants: [], attractions: [], hotels: [] },
+          matchType: 'understood',
+        }),
+      }),
+    );
+    await page.goto('/search?q=zzqxv');
+    await expect(page.getByRole('heading', { name: /Nothing found for/ })).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('#main-content [role="alert"]')).toHaveCount(0);
+    await expect(page.getByText(/couldn.t search/)).toHaveCount(0);
+  });
+
   test('opening a result and pressing Back makes no new nlp-search request', async ({ page }) => {
     const stub = await stubSearch(page);
     await page.goto('/search?q=jazz');

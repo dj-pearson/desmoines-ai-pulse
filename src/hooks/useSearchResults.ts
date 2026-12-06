@@ -317,6 +317,19 @@ export interface KeywordResultsState {
   isLoading: boolean;
   /** The term the hub hooks were given (loosened), for the "Keyword matches for" line. */
   term: string;
+  /**
+   * Legs whose query failed (WEB-UX-096). Without this a failed leg read as an
+   * empty one, and a search where every query failed said "Nothing found".
+   */
+  failed: SearchResultType[];
+  /**
+   * Legs not searched at all: attractions and hotels when the term sanitizes
+   * to nothing (their rows would be the whole table). Neither empty nor failed.
+   */
+  skipped: SearchResultType[];
+  /** The first leg error, for ErrorState's offline-or-server wording. */
+  error: string | null;
+  /** Re-runs all four legs. */
   refetch: () => void;
 }
 
@@ -354,18 +367,63 @@ export function useKeywordResults(rawQuery: string): KeywordResultsState {
     [events.events, restaurants.restaurants, attractions.attractions, hotels.hotels, pattern],
   );
 
+  const skipped: SearchResultType[] = pattern ? [] : ["attractions", "hotels"];
+  const legErrors: Record<SearchResultType, string | null> = {
+    events: events.error,
+    restaurants: restaurants.error,
+    attractions: attractions.error,
+    hotels: hotels.error,
+  };
+  const failed = SEARCH_TYPES.filter((t) => Boolean(legErrors[t]) && !skipped.includes(t));
+
   const refetchEvents = events.refetch;
   const refetchRestaurants = restaurants.refetch;
   const refetchAttractions = attractions.refetch;
+  const refetchHotels = hotels.refetch;
 
   return {
     results,
     isLoading: events.isLoading || restaurants.isLoading || attractions.isLoading || hotels.isLoading,
     term,
+    failed,
+    skipped,
+    error: failed.length > 0 ? legErrors[failed[0]] : null,
     refetch: () => {
       void refetchEvents();
       void refetchRestaurants();
       void refetchAttractions();
+      void refetchHotels();
     },
   };
+}
+
+export interface SearchCoverage {
+  /** Types no leg could answer because a query failed: the "could not search" note. */
+  failed: SearchResultType[];
+  /** True when every type that was searched failed: the page shows ErrorState, not "Nothing found". */
+  allFailed: boolean;
+}
+
+/**
+ * Which result types /search could not answer (WEB-UX-096).
+ *
+ * A type is answered by nlp-search when it responded, was not degraded, did not
+ * report that type in `errors`, and either returned rows for it or is a
+ * deployment whose absent key means "excluded" (appliedFilters present). A type
+ * nlp-search did not answer falls back to the keyword leg, so it is lost only
+ * when that leg failed too. A skipped keyword leg is neither failed nor empty:
+ * it counts toward allFailed but never triggers it on its own.
+ */
+export function searchCoverage(
+  nlp: Pick<SearchResultsState, "data" | "isError">,
+  keyword: Pick<KeywordResultsState, "failed" | "skipped">,
+): SearchCoverage {
+  const data = nlp.isError || nlp.data?.degraded ? null : nlp.data;
+  const trustAbsence = Boolean(data?.appliedFilters);
+  const answered = (type: SearchResultType) =>
+    data !== null && !data.errors?.[type] && (Boolean(data.results?.[type]) || trustAbsence);
+
+  const failed = SEARCH_TYPES.filter((t) => keyword.failed.includes(t) && !answered(t));
+  const lost = (t: SearchResultType) => failed.includes(t) || (keyword.skipped.includes(t) && !answered(t));
+  return { failed, allFailed: failed.length > 0 && SEARCH_TYPES.every(lost) };
 }

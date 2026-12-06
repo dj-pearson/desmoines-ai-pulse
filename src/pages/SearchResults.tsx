@@ -5,6 +5,7 @@ import SEOHead from "@/components/SEOHead";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/error-state";
 import { IntentChips } from "@/components/search/IntentChips";
 import { SearchEmptyState } from "@/components/search/SearchEmptyState";
 import { SearchResultSection } from "@/components/search/SearchResultSection";
@@ -15,6 +16,7 @@ import {
   KEYWORD_TYPE_LIMIT,
   NLP_TYPE_LIMIT,
   SEARCH_TYPES,
+  searchCoverage,
   useKeywordResults,
   useSearchResults,
   type NLPSearchBody,
@@ -115,6 +117,12 @@ function statusText(phase: Phase, q: string, term: string, total: number, capped
       if (capped) return `Top ${total} results for "${q}"`;
       return `${total} ${total === 1 ? "result" : "results"} for "${q}"`;
   }
+}
+
+/** "events and places to stay": the types a partial failure left out, for the note. */
+function typeList(types: readonly SearchResultType[]): string {
+  const names = types.map((t) => SECTION_LABELS[t].toLowerCase());
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 function ResultsSkeleton() {
@@ -225,12 +233,28 @@ function ResultsView({ state, navigate }: ResultsViewProps) {
 
   const waiting = (nlp.isPending || keyword.isLoading) && total === 0;
   const settled = !nlp.isPending && !keyword.isLoading;
-  const empty = settled && total === 0;
+  // WEB-UX-096. A failed leg used to read as an empty one, so a search where
+  // every query failed said "Nothing found". Only judged once everything has
+  // answered, so a slow leg never shows as a failed one.
+  const coverage = settled ? searchCoverage(nlp, keyword) : { failed: [], allFailed: false };
+  const allFailed = coverage.allFailed && total === 0;
+  const partlyFailed = !allFailed && coverage.failed.length > 0;
+  const empty = settled && total === 0 && !allFailed;
   const busy = nlp.isPending || keyword.isLoading;
 
-  const status = empty
-    ? `No results for "${q}"`
-    : statusText(phase, q, keyword.term, total, capped, total > 0);
+  const keywordError = allFailed ? keyword.error : null;
+  useEffect(() => {
+    // Shown on the page as ErrorState, so no toast.
+    if (keywordError) {
+      handleError(new Error(keywordError), { component: "SearchResults", action: "keyword-search" }, ErrorSeverity.WARNING);
+    }
+  }, [keywordError]);
+
+  const status = allFailed
+    ? `Search isn't working right now`
+    : empty
+      ? `No results for "${q}"`
+      : statusText(phase, q, keyword.term, total, capped, total > 0);
 
   const onOpen = useCallback(
     (item: SearchRow, type: SearchResultType) => {
@@ -270,6 +294,27 @@ function ResultsView({ state, navigate }: ResultsViewProps) {
 
       <div aria-busy={busy} className="space-y-10">
         {waiting && <ResultsSkeleton />}
+        {allFailed && (
+          <ErrorState
+            error={keyword.error}
+            onRetry={retry}
+            title="Search isn't working right now"
+            description={`We couldn't search for "${q}". This is usually temporary, so try again in a moment.`}
+          />
+        )}
+        {partlyFailed && (
+          <p className="text-sm text-muted-foreground">
+            We couldn&rsquo;t search {typeList(coverage.failed)} just now, so{" "}
+            {coverage.failed.length === 1 ? "that section is" : "those sections are"} missing.{" "}
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center font-medium text-primary underline underline-offset-2"
+              onClick={retry}
+            >
+              Try again
+            </button>
+          </p>
+        )}
         {empty && <SearchEmptyState query={q} onRetry={retry} />}
         {!empty && total > 0 && visible.length === 0 && onlyType && (
           <p className="text-muted-foreground">
