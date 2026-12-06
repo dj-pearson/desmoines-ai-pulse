@@ -276,6 +276,10 @@ jobs:
       # anon read agent_tasks payloads through agent_tasks_overdue. Reads each
       # view as anon, a non-admin and an admin, before and after the fix.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/view-security-invoker.test.ts
+      # WEB-SEC-095. purge_old_events and twelve other SECURITY DEFINER jobs kept
+      # the default PUBLIC EXECUTE grant: anon could delete every event. Replays
+      # the revoke in PGlite and fails when a later migration grants one back.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/definer-ops-rpcs-service-role-only.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-rankings.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-changes.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-opening-progress.test.ts
