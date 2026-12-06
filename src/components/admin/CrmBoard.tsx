@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCrmBoard, useCrmAction, useProposal, CRM_STAGES, type CrmAccount, type CrmOpportunity } from "@/hooks/useCrm";
+import { CrmWonCampaign } from "@/components/admin/CrmWonCampaign";
 import { useAuth } from "@/contexts/AuthContext";
 import { advertiserOnboardingLink, listingFromBusinessRef } from "@/lib/advertiserOnboardingLink";
 import { handleError } from "@/lib/errorHandler";
@@ -208,6 +209,14 @@ export default function CrmBoard() {
                             </Button>
                           )}
                           {o.onboarding_started && <p className="mt-1 text-xs font-medium text-green-600">onboarding started</p>}
+                          {o.stage === "won" && (
+                            <CrmWonCampaign
+                              opportunity={o}
+                              matchUnavailable={!!data?.campaign_match_error}
+                              disabled={action.isPending}
+                              onLink={(campaignId, name) => run({ action: "link_campaign", id: o.id, campaignId }, `Linked ${name} to this deal.`)}
+                            />
+                          )}
                         </div>
                       );
                     })}
