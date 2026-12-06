@@ -63,6 +63,11 @@ import {
   processVoidedPurchase,
   TransientPlayApiError,
 } from '../_shared/playVoidedPurchase.ts';
+import {
+  buildPlayNotificationPatch,
+  PLAY_NOTIFICATION_TYPES,
+  playNotificationTransition,
+} from '../_shared/googleSubscriptionRow.ts';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -75,23 +80,6 @@ const VIP_PRODUCT_IDS = new Set(['vip_monthly']);
 
 const GOOGLE_API_BASE = 'https://androidpublisher.googleapis.com/androidpublisher/v3';
 const GOOGLE_OAUTH_CERTS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
-
-// RTDN subscriptionNotification.notificationType enum
-const NOTIFICATION_TYPES: Record<number, string> = {
-  1: 'SUBSCRIPTION_RECOVERED',
-  2: 'SUBSCRIPTION_RENEWED',
-  3: 'SUBSCRIPTION_CANCELED',
-  4: 'SUBSCRIPTION_PURCHASED',
-  5: 'SUBSCRIPTION_ON_HOLD',
-  6: 'SUBSCRIPTION_IN_GRACE_PERIOD',
-  7: 'SUBSCRIPTION_RESTARTED',
-  8: 'SUBSCRIPTION_PRICE_CHANGE_CONFIRMED',
-  9: 'SUBSCRIPTION_DEFERRED',
-  10: 'SUBSCRIPTION_PAUSED',
-  11: 'SUBSCRIPTION_PAUSE_SCHEDULE_CHANGED',
-  12: 'SUBSCRIPTION_REVOKED',
-  13: 'SUBSCRIPTION_EXPIRED',
-};
 
 // ---------------------------------------------------------------------------
 // Pub/Sub envelope types
@@ -331,39 +319,6 @@ function resolveProductTier(productId: string): 'insider' | 'vip' | null {
     return 'insider';
   }
   return null;
-}
-
-function statusForNotificationType(typeName: string): {
-  status: string | null;
-  cancelAtPeriodEnd: boolean | null;
-} {
-  switch (typeName) {
-    case 'SUBSCRIPTION_PURCHASED':
-    case 'SUBSCRIPTION_RENEWED':
-    case 'SUBSCRIPTION_RECOVERED':
-    case 'SUBSCRIPTION_RESTARTED':
-      return { status: 'active', cancelAtPeriodEnd: false };
-
-    case 'SUBSCRIPTION_CANCELED':
-      // User canceled — sub is still active until expiry, but won't renew
-      return { status: null, cancelAtPeriodEnd: true };
-
-    case 'SUBSCRIPTION_ON_HOLD':
-    case 'SUBSCRIPTION_IN_GRACE_PERIOD':
-      return { status: 'past_due', cancelAtPeriodEnd: null };
-
-    case 'SUBSCRIPTION_PAUSED':
-      return { status: 'paused', cancelAtPeriodEnd: null };
-
-    case 'SUBSCRIPTION_REVOKED':
-      return { status: 'canceled', cancelAtPeriodEnd: true };
-
-    case 'SUBSCRIPTION_EXPIRED':
-      return { status: 'expired', cancelAtPeriodEnd: null };
-
-    default:
-      return { status: null, cancelAtPeriodEnd: null };
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -622,7 +577,7 @@ serve(async (req) => {
   // 4b. Subscription notification — fetch fresh state from Play API
   // -------------------------------------------------------------------------
   const subNotif = sn!;
-  const typeName = NOTIFICATION_TYPES[subNotif.notificationType] ?? `UNKNOWN_${subNotif.notificationType}`;
+  const typeName = PLAY_NOTIFICATION_TYPES[subNotif.notificationType] ?? `UNKNOWN_${subNotif.notificationType}`;
 
   let purchase: GoogleSubscriptionPurchase | null = null;
   let fetchError: string | null = null;
@@ -680,18 +635,10 @@ serve(async (req) => {
     throw subRowError;
   }
 
-  const { status: nextStatus, cancelAtPeriodEnd } = statusForNotificationType(typeName);
+  const transition = playNotificationTransition(typeName);
 
   if (subRow) {
-    const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (nextStatus !== null) update.status = nextStatus;
-    if (cancelAtPeriodEnd !== null) update.cancel_at_period_end = cancelAtPeriodEnd;
-    if (purchase?.expiryTimeMillis) {
-      update.current_period_end = new Date(parseInt(purchase.expiryTimeMillis, 10)).toISOString();
-    }
-    if (purchase?.orderId) update.google_order_id = purchase.orderId;
-    update.google_product_id = subNotif.subscriptionId;
-
+    let planId: string | null = null;
     const tier = resolveProductTier(subNotif.subscriptionId);
     if (tier) {
       // WEB-BE-032: genuinely optional - the rest of the update still applies
@@ -712,8 +659,18 @@ serve(async (req) => {
         console.warn(`No subscription_plans row matches tier=${tier}; plan_id left unchanged.`);
       }
 
-      if (plan?.id) update.plan_id = plan.id;
+      planId = plan?.id ?? null;
     }
+
+    // XPLAT-017: an expiry is stored as 'canceled' with canceled_at. It was
+    // 'expired', which the table's CHECK refuses, so the whole update failed.
+    const update = buildPlayNotificationPatch({
+      transition,
+      purchase,
+      subscriptionId: subNotif.subscriptionId,
+      planId,
+      now: new Date(),
+    });
 
     const { error: updErr } = await supabase
       .from('user_subscriptions')
@@ -721,14 +678,21 @@ serve(async (req) => {
       .eq('id', subRow.id);
 
     if (updErr) {
+      // A 500 before play_rtdn_log is written, so the message_id stays
+      // unrecorded and Pub/Sub redelivers it. This used to log the message as
+      // 'applied' and answer 200, dropping the change for good.
       console.error(`user_subscriptions update failed id=${subRow.id}:`, updErr.message);
-    } else {
-      console.log(
-        `Play RTDN applied: type=${typeName}, user=${subRow.user_id}, ` +
-          `status=${nextStatus ?? 'unchanged'}, cancelAtPeriodEnd=${cancelAtPeriodEnd ?? 'unchanged'}, ` +
-          `expires=${update.current_period_end ?? 'unchanged'}`,
-      );
+      return new Response(JSON.stringify({ error: 'Subscription update failed, retry', retry: true }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
+
+    console.log(
+      `Play RTDN applied: type=${typeName}, user=${subRow.user_id}, ` +
+        `status=${update.status ?? 'unchanged'}, cancelAtPeriodEnd=${transition.cancelAtPeriodEnd ?? 'unchanged'}, ` +
+        `expires=${update.current_period_end ?? 'unchanged'}`,
+    );
   } else {
     console.warn(
       `No Android user_subscriptions row found for purchaseToken=${subNotif.purchaseToken} ` +

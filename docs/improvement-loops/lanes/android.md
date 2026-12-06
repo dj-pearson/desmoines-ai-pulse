@@ -8,6 +8,46 @@
 
 ## Handoff
 
+XPLAT-017's Android half landed 2026-12-06: validate-android-receipt and play-rtdn-webhook build their
+user_subscriptions writes with new _shared/googleSubscriptionRow.ts (googleReceiptState,
+buildGoogleReceiptRow, playNotificationTransition, buildPlayNotificationPatch), which store an expiry as
+'canceled' + canceled_at through _shared/subscriptionStatus.ts. play-rtdn-webhook now answers 500 on a
+failed update before play_rtdn_log is written, so Pub/Sub redelivers and nothing is logged 'applied'.
+No Android app code changed. Still open on XPLAT-017, neither of it Android's: the Stripe mapping and
+AC4's check-* ratchet (no status literal outside the five in a file that writes user_subscriptions);
+with the Apple and Google literals gone, the ratchet's remaining blockers are the Stripe writers only.
+XPLAT-022's Android half (trial_start/trial_end when paymentState is 2) is the next natural slice:
+add a googleTrialColumns spread to buildGoogleReceiptRow, and decide what play-rtdn-webhook should do,
+since its patch has the purchase (paymentState) but SUBSCRIPTION_PURCHASED is the only type that
+starts a trial.
+
+AND-AUDIT-047 (restaurant hours column) slice 1 of 2 landed 2026-12-06: Restaurant decodes hours_json and
+business_status (business_hours and dietary_options, neither a restaurants column, are gone) and
+data/model/RestaurantHours.kt ports iOS RestaurantHours (periods to weekly intervals, merge, Central week
+minute, closing-soon, next-opening label, CLOSED_* and unvisitable-lifecycle overrides). isOpenNow/isOpenAt
+keep their Boolean? shape, so the list badge and both Open now filters pick it up unchanged; openStatusText
+now reads the web/iOS line ("Open until 10 PM"). Slice 2 (AC4) landed the same day:
+check-mobile-schema-usage.mjs now reads the keys of 20 table-backed models (10 per platform, MODEL_TABLES)
+through scripts/lib/mobileModelKeys.mjs and fails on a key that is neither a snapshot column, an
+allowlisted client-side field (MODEL_KEY_ALLOWLIST: android VotingCategory.vote_count), nor added by some
+migration. Keys a migration adds but the 2026-08-24 snapshot lacks (hours_json, business_status, time_tbd,
+attractions.slug, the four reservation columns) print as "unverified", not pass and not fail; a snapshot
+refresh turns them into plain columns. events.description is baselined on both platforms
+(.github/mobile-schema-baseline.json modelKeys). What remains:
+  - AC3, iOS half only. tests/fixtures/restaurant-hours-cases.json (22 rows: hours_json, an ISO instant
+    with offset, business_status, lifecycle, expected {status, closesAt, nextOpensAt, line} in the web's
+    names) is now read by android RestaurantHoursFixtureTest.kt (all 22, parameterized) and by
+    src/lib/__tests__/restaurantHoursFixture.test.ts (the 18 with no override, through web
+    resolveOpenStatus), so the expectations are the web's answers. RestaurantHoursTest.kt kept only the
+    non-row cases. Left: an XCTest that reads the same file (bundle it as a test resource, or read it by
+    #filePath relative to ios/DesMoinesInsiderTests) and maps OpenStatus to the same four names; the
+    row cases in RestaurantHoursTests.swift can then go. That is ios/ code, so it belongs to the ios lane;
+    Android's part of AC3 is done.
+  - AC5 device check: with the Dining tab never opened, adb am start https://desmoinesinsider.com/restaurants/open-now
+    and confirm the list is non-empty during Central business hours and rows show Open/Closed badges. The
+    trap: if every row is unknown, logcat a row's JSON; a select() that names columns would drop hours_json
+    (the direct read and get_rotated_restaurants both return the whole row today).
+
 XPLAT-012 (Android Apple Sign-In) is code-complete; two things close it, and neither is code:
 
 1. Owner step: the hosted Supabase project's redirect allowlist (Auth > URL Configuration) must accept
@@ -249,3 +289,7 @@ ParallaxHeroHeader.swift, BrandedRefreshView.swift); they are iOS-lane files and
 | 2026-11-16 | AND-AUDIT-046 | this commit | /events/date-night opens a native Search with the web's DATE_NIGHT_FILTER over 14 Central days, evenings only unless ?time=all, and a removable chip (was the in-app web view); matches iOS IOS-AUDIT-008. 8 new DateNightFilterTest and 2 new DeepLinkPendingFilterTest JVM tests pass, 86/86 across six util suites on a stub harness (kotlinc 2.2.10, JUnit 5.10); a mutation routing date-night back to the web and counting no-time rows as evenings fails exactly 2. New vitest androidDateNightParity 5/5, src/lib/__tests__ 2273/2273, check-mobile-schema OK. SearchViewModel, SearchScreen, EventsRemoteDataSource and app module not compiled (no Android SDK); instrumented DeepLinkHandlerTest updated, not run; no device check |
 | 2026-11-16 | AND-AUDIT-017 | this commit | Deleted the 14 cosmetic/superseded orphans from the AC2 triage (6 whole files, AppTypography.kt, GlassCard, BrandDestructiveButton; 968 lines). A static check over android/app/src finds 0 remaining references to any removed name and 0 unresolved com.desmoines.aipulse imports across 1305 (a planted reference fails it); the orphan scan drops 49 -> 35, the rest being revenue surfaces, wire-up candidates, tokens and scan false positives. Not compiled (no Android SDK); no device check needed (nothing reachable changed) |
 | 2026-11-16 | AND-AUDIT-017 | this commit | Slice 2: the search-suggestion and onboarding "wire-up candidates" were duplicates of UI SearchScreen and OnboardingScreen already render inline, so SearchSuggestions.kt and three OnboardingPage.kt composables are deleted (355 lines net) and PermissionPrimingCard moves to its own file. Static check over android/app/src: 0 references to any removed name; 1305 project imports, the only unresolved being generated R/BuildConfig (11, same as before), and a planted import of a removed name fails it; orphan scan 35 -> 27, the rest being revenue surfaces, entranceAnimation, tokens and scan false positives. Not compiled (no Android SDK); no device check needed (nothing reachable changed) |
+| 2026-12-06 | AND-AUDIT-047 | this commit | Slice 1 of 2: Restaurant decodes hours_json + business_status (was business_hours, a business_profiles column, so every row was unknown and Open now emptied the list); new RestaurantHours.kt ports iOS RestaurantHours. 16 JVM tests (11 RestaurantHoursTest mirroring the iOS cases, 5 RestaurantOpenNowTest decoding the tests/business-hub.spec.ts row) pass on a stub harness (kotlinc 2.2.10, kotlinx-serialization 1.7.3 plugin and runtime, JUnit 5.10); decoding business_hours again fails 2, a UTC clock fails 6. check-mobile-schema OK. App module not compiled (no Android SDK); no device check |
+| 2026-12-06 | AND-AUDIT-047 | this commit | Slice 2 (AC4): check-mobile-schema-usage.mjs reads @SerialName/parameter keys of 10 Android and CodingKeys of 10 iOS table-backed models (new scripts/lib/mobileModelKeys.mjs) and fails on a key that is not a snapshot column, not allowlisted, and added by no migration; post-snapshot migration columns print as unverified. 350 keys checked, events.description baselined on both platforms. Check exits 0; reverting Restaurant.kt or Restaurant.swift to business_hours exits 1 naming it. 7 offline reader tests pass (mobile-model-keys.test.mjs); the old regex comment-stripper fails one. eslint, type-check:scripts, check-check-wiring clean. No app code changed; AC3 and AC5 remain |
+| 2026-12-06 | AND-AUDIT-047 | this commit | AC3 Android half: tests/fixtures/restaurant-hours-cases.json (22 rows) read by new RestaurantHoursFixtureTest.kt and by a web vitest through resolveOpenStatus (18 override-free rows), so Android is held to the web's answers; row cases moved out of RestaurantHoursTest.kt; fixture declared a Gradle test input. 31 JVM tests pass on the stub harness (kotlinc 2.2.10, JUnit 5.10); vitest 19/19. Mutations: a wrong fixture label fails both readers, CLOSING_SOON_MINUTES 30 fails 4. App module not compiled (no Android SDK). iOS reader (ios lane) and AC5 device check remain |
+| 2026-12-06 | XPLAT-017 (Android half) | this commit | validate-android-receipt and play-rtdn-webhook store a Play expiry as 'canceled' + canceled_at via new _shared/googleSubscriptionRow.ts (were 'expired', refused whole by the CHECK: Restore on a lapsed plan got 500, the webhook logged 'applied' and answered 200); the webhook answers 500 on a failed update before logging, so Pub/Sub redelivers. Deno: googleSubscriptionRow 8/8, PGlite play-subscription-status-check 4/4 (real CHECK from its migration), cross-platform-sync 7/7, billing-webhook-idempotency 5/5; with the mapper reverted 6 fail, with the old writers the 2 wiring tests fail. type-check:functions, check-deno-lanes, check-deno-lane-paths, check-edge-auth, check-edge-types clean. No app code; Stripe and the AC4 ratchet remain |

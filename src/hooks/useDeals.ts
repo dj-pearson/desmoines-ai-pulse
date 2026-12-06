@@ -1,7 +1,7 @@
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { handleError } from '@/lib/errorHandler';
-import { createSlug } from '@/lib/slug';
+import { attractionHref } from '@/lib/slugHref';
 import {
   DEAL_RESTAURANT_STATUS_COLUMNS,
   DEAL_VENUE_RESTAURANT_COLUMNS,
@@ -447,7 +447,7 @@ export async function fetchDealVenueLinks(deals: Deal[] | undefined): Promise<Re
       ? supabase.from('restaurants').select(DEAL_VENUE_RESTAURANT_COLUMNS).in('id', restaurantIds)
       : Promise.resolve({ data: [], error: null }),
     attractionIds.length
-      ? supabase.from('attractions').select('id, name').in('id', attractionIds)
+      ? supabase.from('attractions').select('id, name, slug').in('id', attractionIds)
       : Promise.resolve({ data: [], error: null }),
     hotelIds.length
       ? supabase.from('hotels').select('id, slug').in('id', hotelIds)
@@ -472,8 +472,8 @@ export async function fetchDealVenueLinks(deals: Deal[] | undefined): Promise<Re
   }
 
   const links: Record<string, string> = restaurantVenueLinks(restaurantRows, survivors);
-  for (const row of (attractions.data ?? []) as Array<{ id: string; name: string | null }>) {
-    if (row.name) links[`attraction:${row.id}`] = `/attractions/${createSlug(row.name)}`;
+  for (const row of (attractions.data ?? []) as Array<{ id: string; name: string | null; slug?: string | null }>) {
+    if (row.slug || row.name) links[`attraction:${row.id}`] = attractionHref(row);
   }
   for (const row of (hotels.data ?? []) as Array<{ id: string; slug: string | null }>) {
     if (row.slug) links[`hotel:${row.id}`] = `/stay/${row.slug}`;

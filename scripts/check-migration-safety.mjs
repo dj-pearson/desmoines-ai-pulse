@@ -69,7 +69,11 @@ try {
  * (a local run, a shallow clone) the old, stricter scope applies.
  */
 function baseMigrations() {
-  const base = process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : 'origin/main';
+  // MIGRATION_BASE_REF: a push to develop compares against the commit before the
+  // push (pr-checks.yml sets it), not a branch (WEB-CI-044).
+  const base =
+    process.env.MIGRATION_BASE_REF ||
+    (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : 'origin/main');
   try {
     const out = execFileSync('git', ['ls-tree', '--name-only', `${base}:${MIGRATIONS_DIR}`], {
       encoding: 'utf8',

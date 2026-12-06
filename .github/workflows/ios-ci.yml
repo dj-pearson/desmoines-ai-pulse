@@ -15,8 +15,15 @@
 # (+1) on every push to ios/ on the main branch. For MINOR or MAJOR
 # bumps, update ios/project.yml manually before merging.
 #
-# Runs only on pushes to main that touch ios/ (or this file), plus
-# manual dispatch. Pull requests do not run it: macOS minutes bill 10x.
+# Runs on pull requests, on pushes to develop and main that touch ios/
+# (or this file), and on manual dispatch. The build and unit tests run on
+# all of them; the UI tests run on main and manual dispatch only, which
+# bounds the macOS minutes (billed at 10x) a develop push or a PR costs.
+#
+# XPLAT-018: this used to trigger on main only, so Swift written in Linux
+# containers (no Xcode) reached the production branch before any compiler
+# saw it. scripts/check-ci-triggers.mjs (run by validate-config below and
+# by its test in scripts/__tests__) fails if the pre-main trigger goes away.
 #
 # ================================================================
 
@@ -30,10 +37,18 @@ name: iOS CI
 # subscription-sync-tests.yml already do this; ios-ci was the odd one out.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
     paths:
       - 'ios/**'
       - '.github/workflows/ios-ci.yml'
+      - 'scripts/check-ci-triggers.mjs'
+      - '!ios/README.md'
+      - '!ios/fastlane/metadata/**'
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-ci.yml'
+      - 'scripts/check-ci-triggers.mjs'
       - '!ios/README.md'
       - '!ios/fastlane/metadata/**'
   workflow_dispatch:
@@ -54,13 +69,14 @@ env:
   PROJECT_DIR: 'ios'
   SCHEME: 'DesMoinesInsider'
 
-# GITHUB_TOKEN needs contents:write so the version-bump job can push
-# the updated ios/project.yml back to main. All other jobs only read.
+# Read-only by default: pull requests and develop pushes run this workflow
+# now, and nothing but the (disabled) version-bump job writes. That job asks
+# for contents:write itself so it can push ios/project.yml back to main.
 # NOTE: Repo admins must also enable "Allow GitHub Actions to create
 # and approve pull requests / push" under Settings → Actions → General
 # → Workflow permissions (or set the default to "Read and write").
 permissions:
-  contents: write
+  contents: read
 
 # Prevent duplicate runs on the same branch and cancel stale ones
 concurrency:
@@ -83,6 +99,8 @@ jobs:
     #   !contains(github.event.head_commit.message, '[skip ci]') &&
     #   !contains(github.event.head_commit.message, '[version bump]')
     if: false
+    permissions:
+      contents: write
     outputs:
       new_version: ${{ steps.bump.outputs.new_version }}
       new_build: ${{ steps.bump.outputs.new_build }}
@@ -334,7 +352,13 @@ jobs:
       # numbers: total 14 minutes, of which build 2 and unit tests 3, against a
       # 30-minute job cap. So 5 + 20 = 25 leaves the job timeout as a real
       # backstop, and 20 is over twice the slowest observed run.
+      #
+      # MAIN AND MANUAL DISPATCH ONLY (XPLAT-018). Pull requests and develop
+      # pushes get the build and unit tests above, which is what catches a
+      # compile error before main; the UI suite is the 6-9 minute step, so it
+      # stays where it ran before those triggers existed.
       - name: Run UI tests
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         timeout-minutes: 20
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
@@ -450,6 +474,11 @@ jobs:
       # submission missing a required size. Offline; reads three files.
       - name: Screenshot device lists agree
         run: node scripts/check-screenshot-devices.mjs
+
+      # XPLAT-018: the build and unit-test steps must keep running before
+      # main (pull_request or a develop push). Offline; reads the workflows.
+      - name: Mobile CI runs before main
+        run: node scripts/check-ci-triggers.mjs
 
       - name: Verify certificate pins against the live host
         run: bash scripts/verify-cert-pins.sh

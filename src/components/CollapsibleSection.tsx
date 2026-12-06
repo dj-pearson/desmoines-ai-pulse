@@ -42,7 +42,7 @@ export function CollapsibleSection({
         >
           <div className="flex items-center gap-2">
             {icon}
-            <h2 className="text-xl font-bold text-gray-900">{title}</h2>
+            <h2 className="text-xl font-bold text-foreground">{title}</h2>
             {badge}
           </div>
           <div className="flex items-center gap-2 text-muted-foreground">

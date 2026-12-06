@@ -4,10 +4,10 @@ import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Heart, Loader2, Trash2, UtensilsCrossed, Landmark, Play, Hotel as HotelIcon } from "lucide-react";
+import { Heart, Loader2, Trash2, UtensilsCrossed, Landmark, Play, Hotel as HotelIcon, BookOpen } from "lucide-react";
 import { useFavorites } from "@/hooks/useFavorites";
 import { Badge } from "@/components/ui/badge";
-import { createSlug } from "@/lib/slug";
+import { attractionHref, playgroundHref } from "@/lib/slugHref";
 import { createEventSlugWithCentralTime, formatEventPart } from "@/lib/timezone";
 import { safeWebUrl } from "@/lib/reservations";
 import { useFavoritedRows } from "@/hooks/useFavoritedRows";
@@ -17,6 +17,7 @@ import {
   ATTRACTION_LIST_COLUMNS,
   PLAYGROUND_LIST_COLUMNS,
   HOTEL_LIST_COLUMNS,
+  ARTICLE_LIST_COLUMNS,
 } from "@/lib/listColumns";
 import { createLogger } from '@/lib/logger';
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
@@ -89,7 +90,16 @@ export function FavoritesView() {
   const { data: favoritedHotels, isLoading: hotelsLoading } =
     useFavoritedRows<Record<string, unknown>>("hotel", "hotels", HOTEL_LIST_COLUMNS);
 
-  const isLoading = eventsLoading || restaurantsLoading || attractionsLoading || playgroundsLoading || hotelsLoading;
+  // Fetch saved guides (XPLAT-013 AC8). iOS and the web article page both
+  // write content_favorites with content_type 'article', but this screen never
+  // read that type, so a guide saved on the phone showed as a filled Save on
+  // its web page and in no web list. RLS on articles serves published rows
+  // only, so a guide that was unpublished after saving drops out of the list.
+  const { data: favoritedArticles, isLoading: articlesLoading } =
+    useFavoritedRows<Record<string, unknown>>("article", "articles", ARTICLE_LIST_COLUMNS);
+
+  const isLoading =
+    eventsLoading || restaurantsLoading || attractionsLoading || playgroundsLoading || hotelsLoading || articlesLoading;
 
   if (isLoading) {
     return (
@@ -105,7 +115,8 @@ export function FavoritesView() {
     (favoritedRestaurants?.length || 0) +
     (favoritedAttractions?.length || 0) +
     (favoritedPlaygrounds?.length || 0) +
-    (favoritedHotels?.length || 0);
+    (favoritedHotels?.length || 0) +
+    (favoritedArticles?.length || 0);
 
   if (totalFavorites === 0) {
     return (
@@ -113,7 +124,7 @@ export function FavoritesView() {
         <Heart className="h-16 w-16 text-muted-foreground mx-auto mb-4" />
         <h3 className="text-xl font-semibold mb-2">No Favorites Yet</h3>
         <p className="text-muted-foreground mb-6">
-          Start exploring and save your favorite events, restaurants, attractions and playgrounds!
+          Start exploring and save your favorite events, restaurants, attractions, playgrounds and guides!
         </p>
         <div className="flex gap-3 justify-center">
           <Button asChild>
@@ -135,7 +146,7 @@ export function FavoritesView() {
 
   return (
     <Tabs defaultValue="events" className="w-full">
-      <TabsList className="grid w-full grid-cols-5">
+      <TabsList className="grid w-full grid-cols-6">
         <TabsTrigger value="events" className="flex items-center gap-2">
           <SpriteIcon name="calendar" className="h-4 w-4" />
           Events ({events?.length || 0})
@@ -155,6 +166,10 @@ export function FavoritesView() {
         <TabsTrigger value="hotels" className="flex items-center gap-2">
           <HotelIcon className="h-4 w-4" />
           Hotels ({favoritedHotels?.length || 0})
+        </TabsTrigger>
+        <TabsTrigger value="guides" className="flex items-center gap-2">
+          <BookOpen className="h-4 w-4" />
+          Guides ({favoritedArticles?.length || 0})
         </TabsTrigger>
       </TabsList>
 
@@ -344,12 +359,11 @@ export function FavoritesView() {
                   )}
 
                   <Button asChild size="sm" className="w-full">
-                    {/* The id, not a slug: attractions.slug is not in the
-                        generated types yet (migration 20260919000008 is not
-                        applied), and selecting a column that does not exist
-                        makes PostgREST reject the WHOLE projection with 42703.
-                        The id route works for both. */}
-                    <a href={`/attractions/${attraction.id}`}>
+                    {/* The stored slug (WEB-PERF-031). This linked by id,
+                        but AttractionDetails resolves only by the slug column,
+                        so /attractions/<uuid> was a Not Found page.
+                        ATTRACTION_LIST_COLUMNS selects slug. */}
+                    <a href={attractionHref(attraction)}>
                       View Details
                     </a>
                   </Button>
@@ -399,7 +413,7 @@ export function FavoritesView() {
                   )}
 
                   <Button asChild size="sm" className="w-full">
-                    <a href={`/playgrounds/${createSlug(playground.name)}`}>
+                    <a href={playgroundHref(playground)}>
                       View Details
                     </a>
                   </Button>
@@ -461,6 +475,51 @@ export function FavoritesView() {
           <div className="text-center py-8">
             <HotelIcon className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
             <p className="text-muted-foreground">No favorite hotels yet</p>
+          </div>
+        )}
+      </TabsContent>
+
+      {/* Guides Tab */}
+      <TabsContent value="guides" className="space-y-4 mt-6">
+        {favoritedArticles && favoritedArticles.length > 0 ? (
+          <div className="grid gap-4 md:grid-cols-2">
+            {favoritedArticles.map((article: Record<string, unknown>) => (
+              <Card key={String(article.id)} className="hover:shadow-md transition-shadow">
+                <CardContent className="p-6">
+                  <div className="flex items-start justify-between mb-3">
+                    <div className="flex-1">
+                      <h3 className="font-semibold text-lg mb-1 line-clamp-2">
+                        {String(article.title ?? "")}
+                      </h3>
+                      {typeof article.category === "string" && article.category && (
+                        <Badge variant="secondary" className="mb-2">
+                          {article.category}
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+
+                  {typeof article.excerpt === "string" && article.excerpt && (
+                    <p className="text-sm text-muted-foreground mb-4 line-clamp-2">
+                      {article.excerpt}
+                    </p>
+                  )}
+
+                  <Button asChild size="sm" className="w-full">
+                    {/* The stored slug: articles.slug is NOT NULL and is the
+                        only key /articles/:slug resolves. */}
+                    <a href={`/articles/${encodeURIComponent(String(article.slug ?? ""))}`}>
+                      Read Guide
+                    </a>
+                  </Button>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        ) : (
+          <div className="text-center py-8">
+            <BookOpen className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
+            <p className="text-muted-foreground">No saved guides yet</p>
           </div>
         )}
       </TabsContent>

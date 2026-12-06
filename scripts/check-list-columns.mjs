@@ -38,6 +38,7 @@ const TABLE_FOR = {
   HOTEL_LIST_COLUMNS: 'hotels',
   HOTEL_PLACES_PHOTO_COLUMNS: 'hotels',
   PLAYGROUND_LIST_COLUMNS: 'playgrounds',
+  ARTICLE_LIST_COLUMNS: 'articles',
   EVENT_SLUG_COLUMNS: 'events',
   TONIGHT_EVENT_COLUMNS: 'events',
   TONIGHT_RESTAURANT_COLUMNS: 'restaurants',

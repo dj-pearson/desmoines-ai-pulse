@@ -30,6 +30,23 @@ describe("claim page URLs", () => {
     expect(listingPath("restaurant", ID, "Taqueria", null)).toBe(`/restaurants/${ID}`);
     expect(listingPath("attraction", ID, "Science Center of Iowa")).toBe("/attractions/science-center-of-iowa");
   });
+
+  // WEB-PERF-031: the backfill suffixed duplicate names, so the second Union
+  // Park is union-park-2. Rebuilding from the name opens the other park.
+  it("links an attraction by its stored slug, falling back to the name", () => {
+    expect(listingPath("attraction", ID, "Union Park", "union-park-2")).toBe("/attractions/union-park-2");
+    expect(listingPath("attraction", ID, "Union Park", null)).toBe("/attractions/union-park");
+  });
+});
+
+describe("parseClaimTeaser slug", () => {
+  it("carries the stored slug when the function returns one, and omits it otherwise", () => {
+    const base = { name: "Union Park", claimed: false, closed: false, views_30d_floor: null };
+    expect(parseClaimTeaser({ ...base, slug: "union-park-2" })?.slug).toBe("union-park-2");
+    expect(parseClaimTeaser(base)).not.toHaveProperty("slug");
+    expect(parseClaimTeaser({ ...base, slug: null })).not.toHaveProperty("slug");
+    expect(parseClaimTeaser({ ...base, slug: "" })).not.toHaveProperty("slug");
+  });
 });
 
 describe("parseClaimTeaser", () => {

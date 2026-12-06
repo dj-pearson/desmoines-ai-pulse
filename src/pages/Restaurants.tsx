@@ -760,7 +760,7 @@ export default function Restaurants() {
                   // 400ms debounce already searches as you type, and Enter
                   // searches at once), so only the 44px clear button is
                   // reserved: 258px to type in at 390px.
-                  className={`w-full h-12 sm:h-14 pl-11 sm:pl-14 ${searchInput ? "pr-14 sm:pr-48" : "pr-4 sm:pr-36"} text-base md:text-lg bg-white border-0 rounded-2xl focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-0 placeholder:text-slate-500`}
+                  className={`w-full h-12 sm:h-14 pl-11 sm:pl-14 ${searchInput ? "pr-14 sm:pr-48" : "pr-4 sm:pr-36"} text-base md:text-lg bg-white text-slate-900 border-0 rounded-2xl focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-0 placeholder:text-slate-500`}
                   aria-label="Search restaurants"
                 />
                 <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-2">

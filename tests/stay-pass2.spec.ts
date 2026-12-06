@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { installFixtureBackend } from './support/fixtureBackend';
+import { expectStickyBarUncovered, skipCookieBanner } from './support/floatingControls';
 
 /**
  * Plan & Stay pass 2, WP2 (docs/page-plans/plan-stay-pass2.md).
@@ -367,5 +368,15 @@ test.describe('/stay/:slug pass 2', () => {
     const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
     await expect(crumbs).toBeVisible();
     await expect(crumbs.locator('[aria-current="page"]')).toHaveText('Pass Two Hotel 0');
+  });
+
+  test('on a phone no floating button covers the sticky action bar (WEB-UX-081)', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await skipCookieBanner(page);
+    await installHotels(page, [hotel(0)]);
+    await page.goto('/stay/pass-two-hotel-0');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    // Hotel detail does not mount BackToTop (WEB-UX-102 notes it).
+    await expectStickyBarUncovered(page, { expectBackToTop: false });
   });
 });

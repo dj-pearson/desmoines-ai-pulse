@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { installFixtureBackend } from './support/fixtureBackend';
+import { expectStickyBarUncovered, skipCookieBanner } from './support/floatingControls';
 
 /**
  * Explore pass 2 WP3, the attraction detail page.
@@ -307,4 +308,13 @@ test.describe('attraction detail (explore pass 2 WP3)', () => {
       expect(results.violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')}`))).toEqual([]);
     });
   }
+
+  test('on a phone no floating button covers the sticky action bar (WEB-UX-081)', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await skipCookieBanner(page);
+    await install(page, row());
+    await page.goto('/attractions/detail-fixture-museum');
+    await expect(page.getByRole('heading', { level: 1, name: 'Detail Fixture Museum' })).toBeVisible();
+    await expectStickyBarUncovered(page, { expectBackToTop: true });
+  });
 });

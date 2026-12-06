@@ -63,10 +63,10 @@ export default function Footer({ preferredSource = true }: FooterProps = {}) {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="text-center md:text-left">
-              <h3 className="text-xl font-bold text-white mb-1">
+              <h3 className="text-xl font-bold text-primary-foreground mb-1">
                 Unlock premium features
               </h3>
-              <p className="text-white/90 text-sm">
+              <p className="text-primary-foreground/90 text-sm">
                 Unlimited favorites, saved-search alerts and no ads with Insider
               </p>
             </div>

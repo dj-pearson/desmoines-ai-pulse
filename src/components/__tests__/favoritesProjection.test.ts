@@ -6,6 +6,7 @@ import {
   ATTRACTION_LIST_COLUMNS,
   PLAYGROUND_LIST_COLUMNS,
   HOTEL_LIST_COLUMNS,
+  ARTICLE_LIST_COLUMNS,
 } from "@/lib/listColumns";
 
 /**
@@ -31,6 +32,7 @@ const TABS = [
   { variable: "favoritedAttractions", item: "attraction", columns: ATTRACTION_LIST_COLUMNS },
   { variable: "favoritedPlaygrounds", item: "playground", columns: PLAYGROUND_LIST_COLUMNS },
   { variable: "favoritedHotels", item: "hotel", columns: HOTEL_LIST_COLUMNS },
+  { variable: "favoritedArticles", item: "article", columns: ARTICLE_LIST_COLUMNS },
 ] as const;
 
 const SOURCE = readFileSync("src/components/FavoritesView.tsx", "utf8");

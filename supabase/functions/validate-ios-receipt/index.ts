@@ -34,6 +34,8 @@ import { handleCors, getCorsHeaders, isOriginAllowed } from '../_shared/cors.ts'
 import { checkRateLimit, addRateLimitHeaders } from '../_shared/rateLimit.ts';
 import { decideAppleOwnership } from '../_shared/appleOwnership.ts';
 import { decideSandboxGrant, SANDBOX_NOT_ENTITLED } from '../_shared/appleSandboxPolicy.ts';
+import { buildReceiptSubscriptionRow } from '../_shared/appleSubscriptionRow.ts';
+import { appleReceiptState } from '../_shared/appleSubscriptionRow.ts';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -180,6 +182,12 @@ interface AppleTransactionInfo {
   inAppOwnershipType: string;
   /** The UUID the app passed as Product.PurchaseOption.appAccountToken (IOS-DD-MONETIZATION-02). */
   appAccountToken?: string;
+  /** milliseconds; anchors trial_start for an introductory free trial (XPLAT-022). */
+  purchaseDate?: number;
+  /** 1 introductory, 2 promotional, 3 offer code, 4 win-back. */
+  offerType?: number;
+  /** FREE_TRIAL, PAY_AS_YOU_GO or PAY_UP_FRONT (App Store Server API 1.10+). */
+  offerDiscountType?: string;
 }
 
 /**
@@ -550,11 +558,11 @@ serve(async (req) => {
       ? new Date(txInfo.expiresDate).toISOString()
       : null;
 
-    // Determine subscription status
-    let status = 'active';
-    if (txInfo.expiresDate && txInfo.expiresDate < Date.now()) {
-      status = 'expired';
-    }
+    // Determine subscription status. An expired receipt reports 'expired',
+    // which buildReceiptSubscriptionRow stores as 'canceled' + canceled_at:
+    // the table's CHECK has no 'expired', and writing it failed the whole
+    // update and answered the app 500 on Restore (XPLAT-017).
+    const status = appleReceiptState(txInfo.expiresDate, Date.now());
 
     console.log(
       `Apple verification OK: user=${user.id}, tier=${tier}, product=${txInfo.productId}, ` +
@@ -579,17 +587,18 @@ serve(async (req) => {
     // (WEB-BE-032 AC3).
     if (planError) console.warn(`[validate-ios-receipt] subscription_plans lookup failed: ${planError.message}`);
 
-    const subscriptionData = {
-      user_id: user.id,
+    // An introductory free trial also writes trial_start/trial_end, which the
+    // web trial guard counts on any platform (XPLAT-022); a paid transaction
+    // leaves them alone.
+    const subscriptionData = buildReceiptSubscriptionRow({
+      userId: user.id,
       status,
-      apple_transaction_id: transactionId,
-      apple_original_transaction_id: appleOriginalId,
-      apple_product_id: txInfo.productId,
-      platform: 'ios',
-      current_period_end: expiresAt,
-      updated_at: new Date().toISOString(),
-      ...(plan?.id ? { plan_id: plan.id } : {}),
-    };
+      transactionId,
+      appleOriginalId,
+      tx: txInfo,
+      planId: plan?.id ?? null,
+      now: new Date(),
+    });
 
     // Check if user already has an iOS subscription record. Scoped to
     // platform='ios' so we don't clobber a web/Stripe or Android row.

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { fromUnknownTable } from "@/integrations/supabase/unknownTable";
 import { useAuth } from "@/hooks/useAuth";
-import { createSlug } from "@/lib/slug";
+import { attractionHref } from "@/lib/slugHref";
 import { ErrorSeverity, handleError } from "@/lib/errorHandler";
 import type { ClaimStatus, ListingType } from "@/hooks/useBusinessClaim";
 import type { OwnerPeriod } from "@/lib/ownerHours";
@@ -111,6 +111,8 @@ interface RestaurantRow {
 interface AttractionRow {
   id: string;
   name: string;
+  /** Stored slug (WEB-PERF-031); a duplicate name is suffixed, e.g. union-park-2. */
+  slug: string | null;
   description: string | null;
   website: string | null;
   image_url: string | null;
@@ -142,7 +144,7 @@ async function loadListings(claims: ClaimRow[]): Promise<Map<string, ClaimedList
     attractionIds.length
       ? supabase
           .from("attractions")
-          .select("id, name, description, website, image_url")
+          .select("id, name, slug, description, website, image_url")
           .in("id", attractionIds)
       : Promise.resolve({ data: [] as AttractionRow[], error: null }),
     venueIds.length
@@ -175,7 +177,7 @@ async function loadListings(claims: ClaimRow[]): Promise<Map<string, ClaimedList
     for (const a of (attractions.data ?? []) as AttractionRow[]) {
       out.set(`attraction:${a.id}`, {
         name: a.name,
-        href: `/attractions/${createSlug(a.name)}`,
+        href: attractionHref(a),
         values: { description: a.description, website: a.website, image_url: a.image_url },
       });
     }
@@ -350,7 +352,7 @@ export function useListingSearch(term: string) {
       const pattern = `%${trimmed}%`;
       const [restaurants, attractions] = await Promise.all([
         supabase.from("restaurants").select("id, name, slug").ilike("name", pattern).limit(5),
-        supabase.from("attractions").select("id, name").ilike("name", pattern).limit(5),
+        supabase.from("attractions").select("id, name, slug").ilike("name", pattern).limit(5),
       ]);
       if (restaurants.error && attractions.error) throw restaurants.error;
 
@@ -368,7 +370,7 @@ export function useListingSearch(term: string) {
           type: "attraction",
           id: a.id,
           name: a.name,
-          href: `/attractions/${createSlug(a.name)}`,
+          href: attractionHref(a),
         });
       }
       return results;

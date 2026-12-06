@@ -8,6 +8,88 @@
 
 ## Handoff
 
+Loop 35 (drain round) took WEB-PERF-084 instead of WEB-PERF-031, because
+031 is parked on production credentials (see below). useWeather now calls
+the weather function with `invoke('weather', { method: 'GET' })` and no
+body, so the function's `Cache-Control: public, max-age=900` can apply.
+AC2 is done (useWeather.request.test.tsx drives the real supabase-js client
+with a stubbed fetch; both cases fail on the old source with POST). AC1 is
+verified locally only: a build pointed at a stub serving the function's
+exact CORS and Cache-Control headers saw 1 GET + 1 OPTIONS over first load
+of /, a reload and a move to /events/today; the old build sent 3 POSTs for
+the same steps. Still open, and needing production: AC1 on the real
+functions host (confirm the gateway passes Cache-Control through and does
+not add `no-store`, and add a Cloudflare cache rule for GET
+/functions/v1/weather if one fronts it) and AC3 (weather invocation count
+over 24 hours before and after deploy). Audit result: no other invoke() call
+targets a function that sends a public Cache-Control; image-proxy,
+image-transform and og-image do, but they are reached as plain URLs (img
+src, og:image), which are already GETs.
+
+Loop 34 (drain round) moved the last two attraction/playground link builders
+on WEB-PERF-031 to the stored slug. No builder in src/ or scripts/ rebuilds
+an attraction or playground link from the name any more. The story stays
+open only for what this container cannot do: a real types.ts regeneration
+against production and applying migration 20261206000010 (until it is, the
+claim teaser and unclaimed-listing RPCs fall back to the name). Both need
+production credentials; the next loop should not take this story again
+unless those are available.
+
+What loop 34 did:
+- Advanced search: the attraction and playground mappers in useAdvancedSearch
+  now carry slug (both projections already selected it). resultLink moved to
+  src/lib/searchResultLink.ts and links through contentSlug (stored slug,
+  then the title, then the list page; never the id).
+- SEOTools (admin sitemap generator) writes contentSlug(row) for attractions
+  and playgrounds instead of createSlug(name); useAttractions and
+  usePlaygrounds already select slug.
+- searchResultLink.test.ts (6 cases) and 2 new storedSlugLinks cases; the
+  two scan cases fail on the old sources.
+
+Loop 33 (drain round) moved the business-claim links on WEB-PERF-031 to the
+stored slug. The story stays open for a real types.ts regeneration and two
+builders: AdvancedSearchPage resultLink (needs slug on its search result
+first) and SEOTools (admin).
+
+What loop 33 did:
+- useMyBusinessClaims: the owner dashboard's attraction select and the
+  listing search select add slug and link through attractionHref.
+- claimOutreach.listingPath uses attractionHref({ id, name, slug }), so the
+  admin outreach list and the claim page link the stored slug.
+- Migration 20261206000010_claim_rpcs_return_slug.sql: get_listing_claim_teaser
+  adds a 'slug' key to its jsonb, list_unclaimed_listings_by_views returns
+  a.slug instead of NULL::text in the attraction branch. Same signatures and
+  return types; NOT YET APPLIED. Until it is, both fall back to the name, as
+  before. parseClaimTeaser carries slug only when the function returns one.
+- 5 new test cases in claimOutreach.test.ts and storedSlugLinks.test.tsx fail
+  on the old sources.
+
+Loop 32 (drain round) moved four more public link builders on WEB-PERF-031
+to the stored slug. The story stays open for a real types.ts regeneration and
+four builders.
+
+What loop 32 did:
+- FavoritesView linked a saved attraction by id. AttractionDetails resolves
+  only by the slug column, so "View Details" on every saved attraction opened
+  Not Found. It and the playground link now use attractionHref/playgroundHref
+  (both list projections already select slug).
+- pSEO live listings (attractionListingHref, the select adds slug), the
+  best-of leaderboard and category results in useVoting (both attraction
+  selects add slug) and deal venue links in useDeals (select adds slug).
+- bestOfCategorySeo.test.tsx pinned the old "slug is not applied yet" premise;
+  it now asserts the stored-slug link instead. storedSlugLinks.test.tsx and
+  listingHrefs.test.ts gained cases: 7 of 22 fail on the old sources.
+
+Still building attraction/playground links from createSlug(name):
+useMyBusinessClaims (two hrefs, owner dashboard and claim search), the
+claimOutreach listingPath that mirrors it, AdvancedSearchPage resultLink (needs
+slug on the search RPC/select result first) and SEOTools (admin). The first
+two go together, in one loop.
+
+Pre-existing failure, not this lane's: src/lib/__tests__/dealFreshness.test.ts
+"fetchDeals asks for the column..." fails on the base commit too (expected
+['fresh'], got []); it looks date-dependent.
+
 Loop 31 (drain round) moved the two builders loop 30 named as most
 important, /map and the sitemap generator, to the stored slug. WEB-PERF-031
 stays open for a real types.ts regeneration and eight link builders.
@@ -324,3 +406,7 @@ a keydown on document.body to test "?".
 | 2026-11-16 | WEB-PERF-031 | this commit | fetchBySlug fallback and cast deleted (one slug request, 42703 throws); slug hand-added to types.ts and to the attraction/playground list and card projections; new slugHref.ts drives hub cards, schema, detail canonicals, side cards and trending links by stored slug (riverview-park-2 linked to the wrong park before); check-list-columns 22/22, check-schema clean, type ratchet 30/30, vitest 3836/3836, 48 attraction/playground smoke tests; resolveBySlug and dashboardItems tests with negative controls (1 and 2 fail on revert); story open for real types regeneration |
 | 2026-11-16 | WEB-PERF-031 | this commit | Six more link builders on the stored slug: attractions/playgrounds maps, playground hub guide (and its ItemList URLs), free-admission list (useAttractionFacts selects slug), neighborhood attraction cards, outdoors nearby/outdoor-attraction links (both selects add slug; dedupe now by name); new storedSlugLinks.test.tsx, 9 of 9 fail on revert; eslint clean, type ratchet 30/30, check-schema clean, check-list-columns 22/22, vitest 3885/3885, 57 attraction/playground/outdoors smoke tests in Chrome; story open for types regeneration and 10 remaining builders |
 | 2026-11-16 | WEB-PERF-031 | this commit | /map attraction and playground pins and the attractions/playgrounds sitemaps use the stored slug (both selects add slug; new storedSlug in scripts/lib/sitemapSlugs.ts); storedSlugLinks.test.tsx 11/11, 3 fail on the old sources; sitemap-slugs test 0 failures; eslint clean on touched files, type ratchet 30/30, type-check:scripts clean, check-schema clean, check-list-columns 22/22; discover-map + discover-map-time smoke 15/15 in Chrome; story open for types regeneration and 8 remaining builders |
+| 2026-12-06 | WEB-PERF-031 | this commit | Favorites attraction link (was by id, a Not Found) and playground link, pSEO attraction listings, best-of leaderboard/category results and deal venue links use the stored slug; 3 selects add slug; storedSlugLinks + listingHrefs 22/22, 7 fail on the old sources; bestOfCategorySeo 9/9; eslint 0 errors, type ratchet passes (1 improved), check-schema and check-list-columns 22/22 clean; vitest 4102/4103 (dealFreshness fails on base too); deals, best-of-voting, best-of-pass2, account-home smoke 35/35 in Chrome; story open for types regeneration and 4 builders |
+| 2026-12-06 | WEB-PERF-031 | this commit | Business workspace (owner dashboard + listing search), admin outreach list and claim page link attractions by the stored slug; migration 20261206000010 makes both claim RPCs return slug (same signatures, not yet applied, name fallback until then); claimOutreach + storedSlugLinks + business tests 59/59, 5 fail on the old sources; eslint clean, type ratchet 28/28, migrations-parse/migration-order/check-schema/check-list-columns clean; story open for types regeneration and 2 builders |
+| 2026-12-06 | WEB-PERF-031 | this commit | Advanced search links attractions and playgrounds by the stored slug (mappers carry slug; resultLink moved to src/lib/searchResultLink.ts) and the admin SEOTools sitemap uses contentSlug; searchResultLink 6/6 and storedSlugLinks 22/22, 2 scan cases fail on the old sources; eslint 0 errors, type ratchet 28/28, check-schema and check-list-columns clean; vitest src/hooks+components+lib 3522/3522; story open only for types regeneration and applying 20261206000010 (need production credentials) |
+| 2026-12-06 | WEB-PERF-084 | this commit | useWeather calls the weather function as a bodiless GET so its public max-age=900 applies; useWeather.request.test 2/2 (both fail on the old source with POST), useWeather + tonightPairings 58/58; stub-backed build: 1 GET over load, reload and /events/today vs 3 POSTs before; weather-aware-events, home-rails-cls, add-to-calendar-card 13/13; eslint 0 errors, type ratchet 28/28; story open for production AC1 (gateway/CDN) and AC3 (24h invocation count) |

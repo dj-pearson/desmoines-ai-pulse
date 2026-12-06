@@ -52,9 +52,15 @@ on:
       # CLAUDE.md is asserted by ingest-coordinates.test.ts (WEB-BE-050).
       - 'CLAUDE.md'
       - '.github/workflows/subscription-sync-tests.yml'
+  # WEB-CI-044: develop takes direct commits with no PR, so the lane also runs
+  # on every push to it. No paths filter here on purpose: a push to develop is
+  # now the only gate a change meets before a release, and a filter can only
+  # make it miss (WEB-QA-051 went stale behind one). The PR filter above stays.
+  push:
+    branches: [develop]
 
 concurrency:
-  group: subscription-sync-${{ github.head_ref }}
+  group: subscription-sync-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -129,6 +135,10 @@ jobs:
       # fan-out is considered only AFTER that check - otherwise anyone with a
       # token could write a row to every admin's notification list.
       - run: deno test --allow-read supabase/functions/_tests/campaign-notification-authorization.test.ts
+      # WEB-ADS-053. create-campaign-checkout never returns a Stripe URL whose
+      # session id the campaign row does not hold (a failed write expires it
+      # and answers 503), and builds redirects from getSiteUrl() only.
+      - run: deno test --allow-read supabase/functions/_tests/checkout-claim.test.ts
       - run: deno test --allow-read supabase/functions/_tests/client-contract.test.ts
       - run: deno test --allow-read supabase/functions/_tests/account-deletion-contract.test.ts
       # Erasure has to reach uploaded files, not just table rows. Every upload
@@ -276,6 +286,18 @@ jobs:
       # anon read agent_tasks payloads through agent_tasks_overdue. Reads each
       # view as anon, a non-admin and an admin, before and after the fix.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/view-security-invoker.test.ts
+      # WEB-SEC-095. purge_old_events and twelve other SECURITY DEFINER jobs kept
+      # the default PUBLIC EXECUTE grant: anon could delete every event. Replays
+      # the revoke in PGlite and fails when a later migration grants one back.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/definer-ops-rpcs-service-role-only.test.ts
+      # WEB-SEC-096. enqueue_pseo_generation was anon-callable and the pSEO
+      # worker published whatever names the queue held. Pins the taxonomy gate
+      # in generate-pseo-page and the worker, and the revoke, in PGlite.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/pseo-taxonomy-gate.test.ts
+      # WEB-SEC-097. award_user_xp and nine other SECURITY DEFINER RPCs trusted a
+      # caller-supplied user id: anon could award any account a million XP.
+      # Calls them in PGlite as anon, a signed-in user and the service role.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/definer-rpcs-caller-user-id.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-rankings.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-changes.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-opening-progress.test.ts
@@ -560,6 +582,9 @@ jobs:
       # on any caller's code under unsigned state, then dropped the tokens. No
       # caller exists; it answers 410 and must not regain the exchange.
       - run: deno test --allow-read supabase/functions/_tests/oauth-callback-inert.test.ts
+      # WEB-SEC-086 slice 2. The outbound PQ-TLS probe: an unmeasured target is
+      # never a pass, and the function is gated and fetches only fixed URLs.
+      - run: deno test --allow-read supabase/functions/_tests/pq-tls-outbound-probe.test.ts
       # IOS-DD-MONETIZATION-02. One Apple subscription unlocked every account
       # that validated it. Pins the appAccountToken / explicit-Restore rules.
       - run: deno test supabase/functions/_shared/appleOwnership.test.ts
@@ -569,6 +594,22 @@ jobs:
       # WEB-SEC-051. Sandbox (TestFlight) purchases wrote the same premium row
       # as paid ones. Pins the allowlist + IOS_SANDBOX_ENFORCE rules.
       - run: deno test supabase/functions/_shared/appleSandboxPolicy.test.ts
+      # XPLAT-022. No iOS writer set trial_start, so an App Store free trial
+      # did not stop a second 7-day web trial. Pins the offerType 1 rule and
+      # that both iOS writers build their write with the shared builders.
+      - run: deno test --allow-read supabase/functions/_shared/appleSubscriptionRow.test.ts
+      # XPLAT-017. Both iOS writers wrote status 'expired', which the table's
+      # CHECK refuses, so every App Store expiry failed whole. Writes each
+      # status they can produce against the real CHECK in PGlite.
+      - run: deno test --allow-read supabase/functions/_tests/apple-subscription-status-check.test.ts
+      # XPLAT-017, Android half. validate-android-receipt and play-rtdn-webhook
+      # wrote 'expired' too, and the webhook logged the refused update as
+      # 'applied' and answered 200. Pins the mapping, that both writers build
+      # their write with the shared builders and that a failed update answers
+      # 500; the PGlite suite writes every state against the real CHECK.
+      # --allow-read: wiring checks and the migration.
+      - run: deno test --allow-read supabase/functions/_shared/googleSubscriptionRow.test.ts
+      - run: deno test --allow-read supabase/functions/_tests/play-subscription-status-check.test.ts
       # The App Store notifications webhook checked only that the LAST x5c
       # cert was Apple's root and verified the JWS with the FIRST, so a
       # self-made leaf with Apple's public root appended passed and could
@@ -579,6 +620,10 @@ jobs:
       # point at past events and closed restaurants, with invented social proof.
       - run: deno test supabase/functions/_shared/sponsoredPickFilters.test.ts
       - run: deno test --allow-read supabase/functions/_shared/restaurantPromotion.test.ts
+      # WEB-ADS-041. The personal weekly digest showed paid listings, unlabelled,
+      # only to the members sold ad-free browsing. Pins the tier rule, the label
+      # and sponsored_until, and the upgrade email's benefit list.
+      - run: deno test --allow-read supabase/functions/_tests/digest-sponsored.test.ts
       # WEB-FEAT-013. The double-charge guards used .single() on a query that
       # matches one row PER PLATFORM, so they nulled out for exactly the users
       # already paying twice, and a cross-tier upgrade opened a SECOND Stripe

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 
 /**
  * WEB-FEAT-104: an open-ended deal (no end_date) not confirmed for 90 days is
@@ -103,9 +103,17 @@ function postgrestOr(filter: string, row: Deal): boolean {
 }
 
 beforeEach(() => {
+  // fetchDeals and fetchRestaurantDeals read the real clock. Without this the
+  // 89-day-old FRESH deal went stale two days after NOW and 'the reads' failed
+  // on 2026-11-23 with no code change (WEB-QA-066).
+  vi.setSystemTime(NOW);
   calls.length = 0;
   dealResults.length = 0;
   restaurantResult = { data: [], error: null };
+});
+
+afterAll(() => {
+  vi.useRealTimers();
 });
 
 describe('isStaleOpenEndedDeal', () => {

@@ -5,7 +5,7 @@
  * The first case is the literal that broke the required smoke lane: an
  * opening_date a few weeks ahead in a spec that never pins the clock.
  */
-import { findDateBombs, stripComments } from '../check-fixture-dates.mjs';
+import { findDateBombs, stripComments, SCAN_ROOTS } from '../check-fixture-dates.mjs';
 
 const TODAY = '2026-10-15';
 
@@ -25,6 +25,12 @@ const cases = [
   ],
   ['a URL is not a line comment', `const u = 'https://example.com/2026-11-01';`, 1],
   ['a version string is not a date', `const v = '12026-11-01';`, 0],
+  // WEB-QA-066: vitest and Deno unit tests.
+  ['a vitest file that leaves the clock alone is flagged', `it('x', () => { expect(f('2026-12-31')).toBe(1); });`, 1],
+  ['a vitest file that calls vi.setSystemTime is skipped', `beforeEach(() => vi.setSystemTime(NOW));\nconst end = '2026-12-31';`, 0],
+  ['useFakeTimers with a now pins the clock', `vi.useFakeTimers({ toFake: ['Date'], now: NOW });\nconst end = '2026-12-31';`, 0],
+  ['a bare useFakeTimers starts from the real clock and is flagged', `vi.useFakeTimers();\nconst end = '2026-12-31';`, 1],
+  ['a Deno test using FakeTime is skipped', `using time = new FakeTime(NOW);\nconst end = '2026-12-31';`, 0],
 ];
 
 let failed = 0;
@@ -41,6 +47,26 @@ const lineOk = findDateBombs(multi, TODAY)[0]?.line === 5 && stripComments(multi
 console.log(`${lineOk ? 'PASS' : 'FAIL'}  reports the source line after stripping a block comment`);
 if (!lineOk) failed++;
 
-const total = cases.length + 1;
+// The unit test trees are scanned, not only tests/.
+const rootFor = (path) =>
+  SCAN_ROOTS.find(({ dir, keep }) => path.startsWith(`${dir}/`) && keep.test(path.split('/').pop()));
+const scanned = [
+  ['src/lib/__tests__/dealFreshness.test.ts', true],
+  ['supabase/functions/_shared/eventWindow.test.ts', true],
+  ['scripts/__tests__/check-fixture-dates.test.mjs', true],
+  ['tests/home-dashboard.spec.ts', true],
+  ['src/lib/dealFreshness.ts', false],
+];
+let rootsOk = true;
+for (const [path, want] of scanned) {
+  if (Boolean(rootFor(path)) !== want) {
+    rootsOk = false;
+    console.log(`      ${path}: want ${want ? 'scanned' : 'not scanned'}`);
+  }
+}
+console.log(`${rootsOk ? 'PASS' : 'FAIL'}  scans vitest, Deno and scripts tests as well as Playwright, and skips app source`);
+if (!rootsOk) failed++;
+
+const total = cases.length + 2;
 console.log(`\n${total - failed}/${total} passed.`);
 process.exit(failed ? 1 : 0);

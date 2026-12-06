@@ -21,26 +21,21 @@ import { getAIConfig, getClaudeHeaders, getAnthropicApiKey, defaultModel, shapeC
 import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { countPlaces, coverageScope, coverageVerdict } from "../_shared/pseoCoverage.ts";
+import { checkPseoRequest, type PseoDimValue } from "../_shared/pseoTaxonomy.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-interface DimensionRef {
-  dimension: string;
-  slug: string;
-  name: string;
-  tier: number;
-}
+// A dimension as the taxonomy defines it, never the object the request sent:
+// that object's name went into the prompt, the title and the slug (WEB-SEC-096).
+type DimensionRef = PseoDimValue;
 
 interface GenerateRequest {
-  pageTypeId: string;
-  dimensions: DimensionRef[];
+  pageTypeId?: unknown;
+  dimensions?: unknown;
   forceRegenerate?: boolean;
-  batchMode?: boolean;
-  batchSize?: number;
-  tier1Only?: boolean;
 }
 
 serve(async (req) => {
@@ -69,11 +64,18 @@ serve(async (req) => {
 
   try {
     const body: GenerateRequest = await req.json();
-    const { pageTypeId, dimensions, forceRegenerate = false } = body;
+    const forceRegenerate = body.forceRegenerate === true;
 
-    if (!pageTypeId || !dimensions?.length) {
-      return jsonResponse({ error: 'pageTypeId and dimensions are required' }, 400);
+    // WEB-SEC-096. Only a page type and { dimension, slug } pairs from the
+    // taxonomy get past here, and from here on every name is the taxonomy's.
+    // The check used to be "non-empty", while the queue that feeds this
+    // function was writable through an anon-callable RPC. Refused before the
+    // Anthropic key is read or any model request is made.
+    const checked = checkPseoRequest(body.pageTypeId, body.dimensions);
+    if (!checked.ok) {
+      return jsonResponse({ error: checked.error }, 400);
     }
+    const { pageTypeId, dimensions } = checked;
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -124,8 +126,9 @@ serve(async (req) => {
     // src/pseo/timeRelative.ts (scripts/write-pseo-time-relative-pages.ts),
     // because generated copy describes the one instance of the window it was
     // written in - /festivals/today said "March 17th" into October. Reported
-    // as skipped, the shape the existing-page branch already uses.
-    if (dimensions.some((d) => d.dimension === 'temporal' || d.dimension === 'occasion')) {
+    // as skipped, the shape the existing-page branch already uses. (An
+    // 'occasion' dimension is not in the taxonomy, so the gate above refuses it.)
+    if (dimensions.some((d) => d.dimension === 'temporal')) {
       return jsonResponse({
         success: true,
         skipped: true,

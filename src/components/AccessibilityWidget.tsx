@@ -95,6 +95,13 @@ export function AccessibilityWidget() {
           // and this one is on top (z-[9998] over z-[60]). Step aside while
           // the banner is up; CookieConsentBanner sets data-consent-open.
           'max-sm:[html[data-consent-open]_&]:hidden',
+          // On a detail page it covered the sticky Reserve/Tickets bar's first
+          // button (WEB-UX-081). Lifted above the bar; see index.css.
+          'above-sticky-cta',
+          // At z-[9998] it drew undimmed over every Radix dialog and sheet
+          // (z-50), the mobile menu included. Radix's scroll lock marks
+          // <body> while one is open; the panel below is not a Radix modal.
+          '[body[data-scroll-locked]_&]:hidden',
           'h-12 w-12 rounded-full shadow-lg',
           'bg-primary text-primary-foreground',
           'flex items-center justify-center',

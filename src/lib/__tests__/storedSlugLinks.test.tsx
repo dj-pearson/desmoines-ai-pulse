@@ -66,6 +66,12 @@ describe("stored-slug links on the attraction and playground pages", () => {
     "src/components/attractions/AttractionsFactsIntro.tsx",
     "src/hooks/useOutdoorsNearby.ts",
     "src/pages/DiscoverMap.tsx",
+    "src/pseo/listingHrefs.ts",
+    "src/hooks/useVoting.ts",
+    "src/hooks/useDeals.ts",
+    "src/components/FavoritesView.tsx",
+    "src/hooks/useMyBusinessClaims.ts",
+    "src/lib/claimOutreach.ts",
   ])("%s builds no attraction/playground link from the name", (file) => {
     const src = read(file);
     expect(src).not.toMatch(nameBuilt);
@@ -80,6 +86,47 @@ describe("stored-slug links on the attraction and playground pages", () => {
     const map = read("src/pages/DiscoverMap.tsx");
     expect(map).toContain(".select('id, name, slug, latitude, longitude, description, type,");
     expect(map).toContain(".select('id, name, slug, latitude, longitude, description, age_range')");
+  });
+
+  it("favorites link attractions by slug, never by id (the id is a Not Found)", () => {
+    expect(read("src/components/FavoritesView.tsx")).not.toMatch(/\/attractions\/\$\{attraction\.id\}/);
+  });
+
+  it("the pSEO, best-of and deals queries behind those links select slug", () => {
+    expect(read("src/pseo/components/sections/PseoLiveListings.tsx")).toContain(
+      ".select('id, name, slug, description, location, type, image_url')",
+    );
+    const voting = read("src/hooks/useVoting.ts");
+    expect(voting).toContain("from('attractions').select('id, name, slug').in('id', ids)");
+    expect(voting).toContain("from('attractions').select('id, name, image_url, slug').in('id', attractionIds)");
+    expect(read("src/hooks/useDeals.ts")).toContain("from('attractions').select('id, name, slug').in('id', attractionIds)");
+  });
+
+  it("the business workspace and claim RPCs carry the attraction slug", () => {
+    const claims = read("src/hooks/useMyBusinessClaims.ts");
+    expect(claims).toContain('.select("id, name, slug, description, website, image_url")');
+    expect(claims).toContain('from("attractions").select("id, name, slug").ilike');
+    const claimPage = read("src/pages/ClaimListing.tsx");
+    expect(claimPage).not.toMatch(/listingPath\(type, id, data\.name\)/);
+    const sql = read("supabase/migrations/20261206000010_claim_rpcs_return_slug.sql");
+    expect(sql).toContain("'slug', v_slug,");
+    expect(sql).toContain("SELECT a.id, a.name, a.slug, a.website");
+  });
+
+  it("advanced search carries the attraction and playground slug to its links", () => {
+    const search = read("src/hooks/useAdvancedSearch.ts");
+    expect(search).toContain("slug: attraction.slug,");
+    expect(search).toContain("slug: playground.slug,");
+    const page = read("src/components/AdvancedSearchPage.tsx");
+    expect(page).not.toMatch(/createSlug\(result\.title/);
+    expect(page).toContain('from "@/lib/searchResultLink"');
+  });
+
+  it("the admin SEO tools sitemap uses the stored attraction and playground slug", () => {
+    const seo = read("src/components/SEOTools.tsx");
+    expect(seo).not.toMatch(/createSlug\((attraction|playground)\.name\)/);
+    expect(seo).toContain("contentSlug(attraction)");
+    expect(seo).toContain("contentSlug(playground)");
   });
 
   it("the sitemap submits the stored slug for attractions and playgrounds", () => {

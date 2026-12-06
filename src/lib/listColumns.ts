@@ -178,6 +178,16 @@ export const PLAYGROUND_LIST_COLUMNS =
   "accessibility_notes, age_range, amenities, created_at, description, has_restrooms, has_shade, id, image_url, is_featured, latitude, location, longitude, name, rating, slug, source, surface_type, updated_at";
 
 /**
+ * Saved guides on the favorites screen (XPLAT-013 AC8). A guide saved on iOS
+ * or on the article page is a content_favorites row with content_type
+ * 'article'; this is what the Guides tab reads for it. No `content`: the body
+ * is the heavy column and the card shows the excerpt. Links use the stored
+ * slug, which is NOT NULL on articles.
+ */
+export const ARTICLE_LIST_COLUMNS =
+  "id, title, slug, excerpt, category, published_at";
+
+/**
  * The Tonight rail and everything that reads its cache (home pass-2 WP2 item
  * 3): RestaurantsTonightStrip, SocialProof's per-area counts, the home rails'
  * shown-id exclusion. Every name is in scripts/db-snapshot.json (2026-08-24).

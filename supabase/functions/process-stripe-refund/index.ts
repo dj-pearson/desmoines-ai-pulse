@@ -139,9 +139,18 @@ serve(async (req) => {
       });
     }
 
+    // WEB-ADS-052: a campaign comped with a 100 percent promotion code is paid
+    // with no payment intent, because Stripe moved no money. That is a normal
+    // state, answered as "nothing to refund", never a Stripe call or a 500.
     if (!campaign.stripe_payment_intent_id) {
+      const comped = campaign.amount_paid_cents === 0;
       return new Response(
-        JSON.stringify({ error: "No payment found for this campaign" }),
+        JSON.stringify({
+          error: comped
+            ? "Nothing to refund: this campaign was not charged (it was fully discounted)."
+            : "No payment found for this campaign",
+          code: "NOTHING_TO_REFUND",
+        }),
         {
           status: 400,
           headers: { ...corsHeaders, "Content-Type": "application/json" },

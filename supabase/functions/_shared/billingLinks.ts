@@ -70,15 +70,19 @@ export function buildDunningEmail(siteUrl: string): NurtureEmail {
   };
 }
 
-/** The upgrade prompt for engaged free members. */
+/**
+ * The upgrade prompt for engaged free members. Every benefit it names must be
+ * one src/lib/planBenefits.ts sells (WEB-ADS-041: it promised "premium picks",
+ * which no plan lists); digest-sponsored.test.ts holds it to that.
+ */
 export function buildUpgradePromptEmail(siteUrl: string): NurtureEmail {
   const url = pricingUrl(siteUrl, "insider");
   return {
     subject: "Unlock more of Des Moines with Insider",
     html:
       `<h1>Get more from Des Moines Insider</h1>` +
-      `<p>You're clearly enjoying the city. Insider unlocks premium picks and the AI Trip Planner to make every outing easier.</p>` +
+      `<p>You're clearly enjoying the city. Insider adds ad-free browsing and the AI Trip Planner to make every outing easier.</p>` +
       `<p><a href="${url}">See Insider</a></p>`,
-    text: `Insider unlocks premium picks and the AI Trip Planner. See Insider: ${url}`,
+    text: `Insider adds ad-free browsing and the AI Trip Planner. See Insider: ${url}`,
   };
 }

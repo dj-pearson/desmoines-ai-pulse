@@ -30,6 +30,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
+import { PAGE_TYPES } from "../_shared/pseoTaxonomy.ts";
+import { allQueueRows, buildQueueRows, screenQueueItem } from "./queue.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -37,163 +39,8 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type, x-worker-secret",
 };
 
-// ---------------------------------------------------------------------------
-// Taxonomy — embedded so the worker has no external TypeScript imports
-// ---------------------------------------------------------------------------
-
-interface DimValue {
-  slug: string;
-  name: string;
-  dimension: string;
-  tier: 1 | 2 | 3;
-}
-
-const CONTENT_TYPES: DimValue[] = [
-  { slug: "things-to-do", name: "Things to Do", dimension: "content_type", tier: 1 },
-  { slug: "events", name: "Events", dimension: "content_type", tier: 1 },
-  { slug: "restaurants", name: "Restaurants", dimension: "content_type", tier: 1 },
-  { slug: "attractions", name: "Attractions", dimension: "content_type", tier: 1 },
-  { slug: "nightlife", name: "Nightlife", dimension: "content_type", tier: 2 },
-  { slug: "outdoors", name: "Outdoor Activities", dimension: "content_type", tier: 2 },
-];
-
-const LOCATIONS: DimValue[] = [
-  { slug: "downtown", name: "Downtown Des Moines", dimension: "location", tier: 1 },
-  { slug: "east-village", name: "East Village", dimension: "location", tier: 1 },
-  { slug: "valley-junction", name: "Valley Junction", dimension: "location", tier: 1 },
-  { slug: "west-des-moines", name: "West Des Moines", dimension: "location", tier: 1 },
-  { slug: "ankeny", name: "Ankeny", dimension: "location", tier: 1 },
-  { slug: "drake", name: "Drake", dimension: "location", tier: 2 },
-  { slug: "beaverdale", name: "Beaverdale", dimension: "location", tier: 2 },
-  { slug: "ingersoll", name: "Ingersoll", dimension: "location", tier: 2 },
-  { slug: "urbandale", name: "Urbandale", dimension: "location", tier: 2 },
-  { slug: "waukee", name: "Waukee", dimension: "location", tier: 2 },
-  { slug: "altoona", name: "Altoona", dimension: "location", tier: 2 },
-  { slug: "johnston", name: "Johnston", dimension: "location", tier: 2 },
-  { slug: "sherman-hill", name: "Sherman Hill", dimension: "location", tier: 2 },
-  { slug: "clive", name: "Clive", dimension: "location", tier: 3 },
-  { slug: "pleasant-hill", name: "Pleasant Hill", dimension: "location", tier: 3 },
-  { slug: "windsor-heights", name: "Windsor Heights", dimension: "location", tier: 3 },
-];
-
-const AUDIENCES: DimValue[] = [
-  { slug: "families", name: "For Families", dimension: "audience", tier: 1 },
-  { slug: "date-night", name: "Date Night", dimension: "audience", tier: 1 },
-  { slug: "foodies", name: "For Foodies", dimension: "audience", tier: 1 },
-  { slug: "budget", name: "Budget-Friendly", dimension: "audience", tier: 1 },
-  { slug: "tourists", name: "For Visitors", dimension: "audience", tier: 1 },
-  { slug: "couples", name: "For Couples", dimension: "audience", tier: 2 },
-  { slug: "groups", name: "For Groups", dimension: "audience", tier: 2 },
-  { slug: "pet-friendly", name: "Pet-Friendly", dimension: "audience", tier: 2 },
-  { slug: "seniors", name: "For Seniors", dimension: "audience", tier: 3 },
-];
-
-const TEMPORALS: DimValue[] = [
-  { slug: "today", name: "Today", dimension: "temporal", tier: 1 },
-  { slug: "this-weekend", name: "This Weekend", dimension: "temporal", tier: 1 },
-  { slug: "summer", name: "Summer", dimension: "temporal", tier: 1 },
-  { slug: "fall", name: "Fall", dimension: "temporal", tier: 1 },
-  { slug: "winter", name: "Winter", dimension: "temporal", tier: 1 },
-  { slug: "spring", name: "Spring", dimension: "temporal", tier: 1 },
-  { slug: "august", name: "August", dimension: "temporal", tier: 1 },
-  { slug: "december", name: "December", dimension: "temporal", tier: 1 },
-  { slug: "this-week", name: "This Week", dimension: "temporal", tier: 2 },
-  { slug: "january", name: "January", dimension: "temporal", tier: 2 },
-  { slug: "february", name: "February", dimension: "temporal", tier: 2 },
-  { slug: "march", name: "March", dimension: "temporal", tier: 2 },
-  { slug: "april", name: "April", dimension: "temporal", tier: 2 },
-  { slug: "may", name: "May", dimension: "temporal", tier: 2 },
-  { slug: "june", name: "June", dimension: "temporal", tier: 2 },
-  { slug: "july", name: "July", dimension: "temporal", tier: 2 },
-  { slug: "september", name: "September", dimension: "temporal", tier: 2 },
-  { slug: "october", name: "October", dimension: "temporal", tier: 2 },
-  { slug: "november", name: "November", dimension: "temporal", tier: 2 },
-];
-
-const CATEGORIES: DimValue[] = [
-  { slug: "live-music", name: "Live Music", dimension: "category", tier: 1 },
-  { slug: "festivals", name: "Festivals", dimension: "category", tier: 1 },
-  { slug: "italian", name: "Italian", dimension: "category", tier: 1 },
-  { slug: "mexican", name: "Mexican", dimension: "category", tier: 1 },
-  { slug: "asian", name: "Asian", dimension: "category", tier: 1 },
-  { slug: "bbq", name: "BBQ & Smokehouse", dimension: "category", tier: 1 },
-  { slug: "brunch", name: "Brunch", dimension: "category", tier: 1 },
-  { slug: "arts-culture", name: "Arts & Culture", dimension: "category", tier: 2 },
-  { slug: "sports", name: "Sports", dimension: "category", tier: 2 },
-  { slug: "farmers-markets", name: "Farmers Markets", dimension: "category", tier: 2 },
-  { slug: "museums", name: "Museums", dimension: "category", tier: 2 },
-  { slug: "parks", name: "Parks & Nature", dimension: "category", tier: 2 },
-  { slug: "coffee", name: "Coffee & Cafes", dimension: "category", tier: 2 },
-  { slug: "steakhouse", name: "Steakhouses", dimension: "category", tier: 2 },
-];
-
-// ---------------------------------------------------------------------------
-// Page type definitions
-//
-// tier  = number of dimensions (1, 2, or 3) — ensures simple pages first
-// priority = base × 10 + (max_dim_tier - 1)
-//   so same tier pages sort by page type importance first, dim quality second
-// ---------------------------------------------------------------------------
-
-interface PageTypeSpec {
-  id: string;
-  basePriority: number; // 10 = most important, 100 = least
-  dims: Array<{ values: DimValue[]; maxTier?: 1 | 2 | 3 }>;
-}
-
-const PAGE_TYPES: PageTypeSpec[] = [
-  { id: "location-guide",            basePriority: 10,  dims: [{ values: LOCATIONS }] },
-  { id: "content-location",          basePriority: 20,  dims: [{ values: CONTENT_TYPES, maxTier: 1 }, { values: LOCATIONS, maxTier: 1 }] },
-  { id: "content-category",          basePriority: 30,  dims: [{ values: CONTENT_TYPES, maxTier: 1 }, { values: CATEGORIES, maxTier: 1 }] },
-  { id: "content-audience",          basePriority: 40,  dims: [{ values: CONTENT_TYPES, maxTier: 1 }, { values: AUDIENCES, maxTier: 1 }] },
-  { id: "content-temporal",          basePriority: 50,  dims: [{ values: CONTENT_TYPES, maxTier: 1 }, { values: TEMPORALS, maxTier: 1 }] },
-  { id: "category-location",         basePriority: 60,  dims: [{ values: CATEGORIES, maxTier: 1 }, { values: LOCATIONS, maxTier: 1 }] },
-  { id: "audience-temporal",         basePriority: 70,  dims: [{ values: AUDIENCES, maxTier: 1 }, { values: TEMPORALS, maxTier: 1 }] },
-  { id: "category-temporal",         basePriority: 80,  dims: [{ values: CATEGORIES, maxTier: 1 }, { values: TEMPORALS, maxTier: 1 }] },
-  { id: "content-location-audience", basePriority: 90,  dims: [{ values: CONTENT_TYPES, maxTier: 1 }, { values: LOCATIONS, maxTier: 1 }, { values: AUDIENCES, maxTier: 1 }] },
-  { id: "content-location-temporal", basePriority: 100, dims: [{ values: CONTENT_TYPES, maxTier: 1 }, { values: LOCATIONS, maxTier: 1 }, { values: TEMPORALS, maxTier: 1 }] },
-];
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function buildQueueId(pageTypeId: string, dims: DimValue[]): string {
-  const sorted = [...dims].map((d) => d.slug).sort().join("_");
-  return `${pageTypeId}__${sorted}`;
-}
-
-function crossProduct<T>(arrays: T[][]): T[][] {
-  return arrays.reduce<T[][]>(
-    (acc, arr) => acc.flatMap((combo) => arr.map((item) => [...combo, item])),
-    [[]]
-  );
-}
-
-function buildQueueRows(spec: PageTypeSpec) {
-  const filteredDims = spec.dims.map(({ values, maxTier }) =>
-    maxTier ? values.filter((v) => v.tier <= maxTier) : values
-  );
-
-  const combos = crossProduct(filteredDims);
-
-  return combos.map((dims) => {
-    const maxDimTier = Math.max(...dims.map((d) => d.tier));
-    // tier = number of dimensions so 1-dim < 2-dim < 3-dim in the queue ordering
-    const tier = dims.length as 1 | 2 | 3;
-    // priority encodes page type importance + dimension quality as a tiebreaker
-    const priority = spec.basePriority * 10 + (maxDimTier - 1);
-
-    return {
-      id: buildQueueId(spec.id, dims),
-      page_type_id: spec.id,
-      dimensions: dims,
-      tier,
-      priority,
-      status: "pending",
-    };
-  });
-}
+// The taxonomy and page types are ../_shared/pseoTaxonomy.ts, shared with
+// generate-pseo-page so the worker seeds exactly what that function accepts.
 
 function jsonResponse(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -304,7 +151,7 @@ serve(async (req) => {
   let seedResult: { inserted: number; skipped: number } | null = null;
 
   if (queueIsEmpty || forceSeed) {
-    const allRows = PAGE_TYPES.flatMap(buildQueueRows);
+    const allRows = allQueueRows();
 
     if (dryRun) {
       return jsonResponse({
@@ -397,6 +244,27 @@ serve(async (req) => {
 
   const generateOne = async (item: typeof pendingItems[0]) => {
     const startTime = Date.now();
+
+    // WEB-SEC-096: a row outside the taxonomy is failed for good, unsent.
+    const verdict = screenQueueItem(item);
+    if (!verdict.ok) {
+      console.error(`pseo-batch-worker: rejected ${item.id}: ${verdict.error}`);
+      const { error: rejectError } = await supabase
+        .from("pseo_generation_queue")
+        .update(verdict.update)
+        .eq("id", item.id);
+      if (rejectError) {
+        console.error(`pseo-batch-worker: could not mark ${item.id} failed: ${rejectError.message}`);
+      }
+      return {
+        queueId: item.id,
+        pageTypeId: item.page_type_id,
+        status: "failed" as const,
+        error: verdict.error,
+        generationTimeMs: 0,
+      };
+    }
+
     try {
       const response = await fetch(functionUrl, {
         method: "POST",
@@ -406,8 +274,7 @@ serve(async (req) => {
           apikey: supabaseKey,
         },
         body: JSON.stringify({
-          pageTypeId: item.page_type_id,
-          dimensions: item.dimensions,
+          ...verdict.body,
           forceRegenerate,
         }),
       });

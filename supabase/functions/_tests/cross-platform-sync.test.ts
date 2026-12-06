@@ -22,6 +22,8 @@
  */
 
 import { assert, assertEquals, assertExists } from 'jsr:@std/assert@1';
+import { buildReceiptSubscriptionRow } from '../_shared/appleSubscriptionRow.ts';
+import { buildGoogleReceiptRow } from '../_shared/googleSubscriptionRow.ts';
 
 // -----------------------------------------------------------------------------
 // 1. validate-ios-receipt scopes its UPDATE to platform='ios'
@@ -48,11 +50,21 @@ Deno.test('validate-ios-receipt update is scoped to platform=ios', async () => {
     source.includes(".eq('platform', 'ios')"),
     'validate-ios-receipt must scope user_subscriptions lookup to platform=ios',
   );
-  // And the upsert payload must set platform: 'ios'
+  // And the upsert payload must set platform: 'ios'. The payload is built by
+  // buildReceiptSubscriptionRow since XPLAT-022, so run it rather than grep.
   assert(
-    source.includes("platform: 'ios'"),
-    'validate-ios-receipt must set platform=ios on insert/update payloads',
+    source.includes('= buildReceiptSubscriptionRow({'),
+    'validate-ios-receipt must build its insert/update payload with buildReceiptSubscriptionRow',
   );
+  const row = buildReceiptSubscriptionRow({
+    userId: 'u1',
+    status: 'active',
+    transactionId: 't1',
+    appleOriginalId: 'o1',
+    tx: { productId: 'prod_U4oa7Cpn0bRnuo' },
+    now: new Date(0),
+  });
+  assertEquals(row.platform, 'ios', 'validate-ios-receipt must set platform=ios on insert/update payloads');
 });
 
 // -----------------------------------------------------------------------------
@@ -67,10 +79,20 @@ Deno.test('validate-android-receipt update is scoped to platform=android', async
     source.includes(".eq('platform', 'android')"),
     'validate-android-receipt must scope user_subscriptions lookup to platform=android',
   );
+  // The payload is built by buildGoogleReceiptRow since XPLAT-017, so run it
+  // rather than grep.
   assert(
-    source.includes("platform: 'android'"),
-    'validate-android-receipt must set platform=android on insert/update payloads',
+    source.includes('= buildGoogleReceiptRow({'),
+    'validate-android-receipt must build its insert/update payload with buildGoogleReceiptRow',
   );
+  const row = buildGoogleReceiptRow({
+    userId: 'u1',
+    purchaseToken: 'tok',
+    productId: 'insider_monthly',
+    purchase: {},
+    now: new Date(0),
+  });
+  assertEquals(row.platform, 'android', 'validate-android-receipt must set platform=android on insert/update payloads');
 });
 
 // -----------------------------------------------------------------------------

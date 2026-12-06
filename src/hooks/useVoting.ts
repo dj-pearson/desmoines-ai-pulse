@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { createLogger } from '@/lib/logger';
-import { createSlug } from '@/lib/slug';
+import { attractionHref } from '@/lib/slugHref';
 import { formatInTimeZone } from 'date-fns-tz';
 import { voteWriteError } from '@/lib/votingStatus';
 
@@ -48,12 +48,12 @@ export interface VoteResult {
    * A leaderboard whose entries are not clickable is a dead end, and it is also
    * why /best-of/:category carried no ItemList - the schema needs a url per
    * item and the page had none. Restaurants use the `slug` COLUMN with the id
-   * as the fallback, exactly as RestaurantCard does; attractions use
-   * createSlug(name), exactly as the attractions grid does, and deliberately
-   * NOT attractions.slug - that column arrives with migration 20260919000008
-   * and naming it in this SELECT before it is applied would 42703 the whole
-   * query and empty the leaderboard. Custom write-ins have no page, so they
-   * get no link and no ItemList entry.
+   * as the fallback, exactly as RestaurantCard does; attractions use the
+   * stored attractions.slug through attractionHref, exactly as the attractions
+   * grid does (WEB-PERF-031: migration 20260919000008 is live, and a duplicate
+   * name like the second "Union Park" is union-park-2, so a name-built link
+   * opened the other one). Custom write-ins have no page, so they get no link
+   * and no ItemList entry.
    */
   url?: string;
 }
@@ -235,7 +235,7 @@ export function useVotingLeaders() {
 
       const [restaurantsRes, attractionsRes] = await Promise.all([
         supabase.from('restaurants').select('id, name, slug').in('id', ids),
-        supabase.from('attractions').select('id, name').in('id', ids),
+        supabase.from('attractions').select('id, name, slug').in('id', ids),
       ]);
       // A name lookup that fails leaves the leader unnamed; the page shows the
       // count without a name rather than dropping the category.
@@ -251,7 +251,7 @@ export function useVotingLeaders() {
         named.set(r.id, { name: r.name, url: `/restaurants/${r.slug || r.id}` });
       }
       for (const a of attractionsRes.data ?? []) {
-        named.set(a.id, { name: a.name, url: `/attractions/${createSlug(a.name)}` });
+        named.set(a.id, { name: a.name, url: attractionHref(a) });
       }
       for (const leader of Object.values(leaders)) {
         const hit = named.get(leader.entity_id);
@@ -330,7 +330,7 @@ export function useCategoryResults(categorySlug: string) {
           ? supabase.from('restaurants').select('id, name, image_url, slug').in('id', restaurantIds)
           : Promise.resolve(null),
         attractionIds.length > 0
-          ? supabase.from('attractions').select('id, name, image_url').in('id', attractionIds)
+          ? supabase.from('attractions').select('id, name, image_url, slug').in('id', attractionIds)
           : Promise.resolve(null),
       ]);
 
@@ -362,7 +362,7 @@ export function useCategoryResults(categorySlug: string) {
           if (attr) {
             result.name = attr.name;
             result.image_url = attr.image_url;
-            result.url = `/attractions/${createSlug(attr.name)}`;
+            result.url = attractionHref(attr);
           }
         }
       }

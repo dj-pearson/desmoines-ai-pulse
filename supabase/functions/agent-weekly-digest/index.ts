@@ -22,6 +22,7 @@ import { sendNurtureEmail } from "../_shared/sendNurtureEmail.ts";
 import { hasMarketingConsent } from "../_shared/marketingConsent.ts";
 import { weeklyDigestOptedOut } from "../_shared/weeklyDigestOptOut.ts";
 import { mailedOtherWeeklyDigest } from "../_shared/weeklyDigestOverlap.ts";
+import { digestIsAdFree, pickDigestPlaces, renderDigestPlaces, type DigestPlaceRow } from "../_shared/digestSponsored.ts";
 
 const AGENT_KEY = "weekly-digest-personal";
 const BATCH = 300;
@@ -33,7 +34,6 @@ const SITE = (Deno.env.get("VITE_SITE_URL") || Deno.env.get("SITE_URL") || "http
 type Client = any;
 
 interface EventItem { id: string; title: string | null; category: string | null; date: string; city: string | null; image_url: string | null; }
-interface PlaceItem { id: string; name: string | null; is_sponsored: boolean | null; }
 
 function esc(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] ?? c));
@@ -66,12 +66,12 @@ Deno.serve(async (req) => {
     // Shared content, fetched once.
     const [{ data: evs }, { data: rests }, { data: attrs }] = await Promise.all([
       supabase.from("events").select("id, title, category, date, city, image_url").gte("date", todayIso).lte("date", in14).is("archived_at", null).neq("is_hidden", true).order("date", { ascending: true }).limit(60),
-      supabase.from("restaurants").select("id, name, is_sponsored").gte("created_at", since14).order("created_at", { ascending: false }).limit(20),
-      supabase.from("attractions").select("id, name, is_sponsored").gte("created_at", since14).order("created_at", { ascending: false }).limit(20),
+      supabase.from("restaurants").select("id, name, is_sponsored, sponsored_until").gte("created_at", since14).order("created_at", { ascending: false }).limit(20),
+      supabase.from("attractions").select("id, name, is_sponsored, sponsored_until").gte("created_at", since14).order("created_at", { ascending: false }).limit(20),
     ]);
     const events = (evs ?? []) as EventItem[];
-    const restaurants = (rests ?? []) as PlaceItem[];
-    const attractions = (attrs ?? []) as PlaceItem[];
+    const restaurants = (rests ?? []) as DigestPlaceRow[];
+    const attractions = (attrs ?? []) as DigestPlaceRow[];
 
     const { data: profiles, error: profilesError } = await supabase
       .from("profiles")
@@ -111,18 +111,16 @@ Deno.serve(async (req) => {
       }
       if (recent?.[0] && now - new Date(recent[0].created_at).getTime() < GAP_DAYS * DAY) { skippedCap++; continue; }
 
-      // Tier (premium picks gated).
+      // Tier: Insider and VIP are sold ad-free browsing (WEB-ADS-041).
       const { data: sub, error: subError } = await supabase.from("user_subscriptions").select("plan:subscription_plans(tier)").eq("user_id", p.user_id).in("status", ["active", "trialing"]).maybeSingle();
-      // Entitlement read, and DELIBERATELY NOT fail-closed. On a failure `tier`
-      // falls back to "free", so a paying subscriber gets the free digest instead
-      // of the premium one. Failing closed here would mean sending them nothing,
-      // which is the worse harm for a digest they asked for - unlike the upgrade
-      // prompt in subscription-nurture, where not knowing is a reason to say
-      // nothing. Logged so the degradation is visible instead of silent.
-      if (subError) console.warn(`[weekly-digest] tier read failed for ${p.user_id}; sending the free digest: ${subError.message}`);
+      // Entitlement read, and DELIBERATELY NOT fail-closed: failing closed would
+      // send a digest the reader asked for to nobody. On a failure the digest
+      // still goes, treated as ad-free (no sponsored rows), so a paying member
+      // is never shown the ads they paid to avoid. Logged, not silent.
+      if (subError) console.warn(`[weekly-digest] tier read failed for ${p.user_id}; sending the digest without sponsored listings: ${subError.message}`);
       const planObj = Array.isArray(sub?.plan) ? sub?.plan[0] : sub?.plan;
       const tier = (planObj?.tier as string | undefined) ?? "free";
-      const isPremium = tier === "insider" || tier === "vip";
+      const adFree = digestIsAdFree(tier, Boolean(subError));
 
       // Interest-matched events (fallback to soonest).
       const interests = (Array.isArray(p.interests) ? p.interests : []).map((x) => String(x).toLowerCase());
@@ -131,9 +129,10 @@ Deno.serve(async (req) => {
         : [];
       const pickedEvents = (matched.length ? matched : events).slice(0, 5);
 
-      // New places — free users get non-sponsored; premium users also see sponsored picks.
-      const pickedRest = (isPremium ? restaurants : restaurants.filter((r) => !r.is_sponsored)).slice(0, 3);
-      const pickedAttr = (isPremium ? attractions : attractions.filter((a) => !a.is_sponsored)).slice(0, 2);
+      // New places. Sponsored rows go to readers who see ads, labelled and
+      // capped; ad-free readers get none (WEB-ADS-041).
+      const pickedRest = pickDigestPlaces(restaurants, { adFree, limit: 3 });
+      const pickedAttr = pickDigestPlaces(attractions, { adFree, limit: 2 });
 
       // Saved-search matches (light): count upcoming events matching a saved search's category filter.
       const { data: searches, error: searchesError } = await supabase.from("saved_searches").select("name, filters").eq("user_id", p.user_id).eq("alerts_enabled", true).limit(5);
@@ -156,12 +155,11 @@ Deno.serve(async (req) => {
         parts.push(`<h2>Upcoming events</h2><ul>${pickedEvents.map((e) => `<li><a href="${SITE}/events/${e.id}">${esc(e.title ?? "Event")}</a>${e.city ? ` — ${esc(e.city)}` : ""} (${new Date(e.date).toLocaleDateString()})</li>`).join("")}</ul>`);
         textParts.push("Events: " + pickedEvents.map((e) => e.title).join(", "));
       }
-      if (pickedRest.length) {
-        parts.push(`<h2>New restaurants</h2><ul>${pickedRest.map((r) => `<li><a href="${SITE}/restaurants/${r.id}">${esc(r.name ?? "Restaurant")}</a></li>`).join("")}</ul>`);
-        textParts.push("New restaurants: " + pickedRest.map((r) => r.name).join(", "));
-      }
-      if (pickedAttr.length) {
-        parts.push(`<h2>New attractions</h2><ul>${pickedAttr.map((a) => `<li><a href="${SITE}/attractions/${a.id}">${esc(a.name ?? "Attraction")}</a></li>`).join("")}</ul>`);
+      for (const section of [
+        renderDigestPlaces(pickedRest, { heading: "New restaurants", path: "restaurants", fallbackName: "Restaurant", site: SITE }),
+        renderDigestPlaces(pickedAttr, { heading: "New attractions", path: "attractions", fallbackName: "Attraction", site: SITE }),
+      ]) {
+        if (section.html) { parts.push(section.html); textParts.push(section.text); }
       }
       if (savedMatches.length) {
         parts.push(`<h2>Matches for your saved searches</h2><ul>${savedMatches.map((m) => `<li>${m.count} new for “${esc(m.name)}”</li>`).join("")}</ul>`);

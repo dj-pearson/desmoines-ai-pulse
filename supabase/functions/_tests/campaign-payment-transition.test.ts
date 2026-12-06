@@ -27,12 +27,13 @@ import {
 const REPO = new URL('../../../', import.meta.url);
 const read = (rel: string) => Deno.readTextFile(new URL(rel, REPO));
 
-Deno.test('only a paid session advances a campaign', () => {
+Deno.test('a paid session advances a campaign; unpaid and unproven ones do not', () => {
   assertEquals(campaignPaymentDecision({ payment_status: 'paid' }, 'c1'), { advance: true });
   assertEquals(campaignPaymentDecision({ payment_status: 'unpaid' }, 'c1'), {
     advance: false,
     reason: 'not_paid',
   });
+  // No total and no status: nothing says the checkout was free and finished.
   assertEquals(campaignPaymentDecision({ payment_status: 'no_payment_required' }, 'c1'), {
     advance: false,
     reason: 'not_paid',
@@ -45,6 +46,70 @@ Deno.test('only a paid session advances a campaign', () => {
     advance: false,
     reason: 'no_campaign',
   });
+});
+
+// --- WEB-ADS-052: a campaign comped with a 100 percent promotion code ---
+
+Deno.test('a complete zero-total checkout (no_payment_required) advances', () => {
+  assertEquals(
+    campaignPaymentDecision({ payment_status: 'no_payment_required', amount_total: 0, status: 'complete' }, 'c1'),
+    { advance: true },
+  );
+});
+
+Deno.test('no_payment_required with money due, or on an unfinished session, does not advance', () => {
+  for (const session of [
+    { payment_status: 'no_payment_required', amount_total: 7000, status: 'complete' },
+    { payment_status: 'no_payment_required', amount_total: null, status: 'complete' },
+    { payment_status: 'no_payment_required', amount_total: 0, status: 'open' },
+    { payment_status: 'no_payment_required', amount_total: 0, status: 'expired' },
+    { payment_status: 'no_payment_required', amount_total: 0 },
+    { payment_status: 'unpaid', amount_total: 0, status: 'complete' },
+  ]) {
+    assertEquals(
+      campaignPaymentDecision(session, 'c1'),
+      { advance: false, reason: 'not_paid' },
+      JSON.stringify(session),
+    );
+  }
+  assertEquals(
+    campaignPaymentDecision({ payment_status: 'no_payment_required', amount_total: 0, status: 'complete' }, null),
+    { advance: false, reason: 'no_campaign' },
+  );
+});
+
+Deno.test('a comped checkout records 0 paid, the discount and the code', () => {
+  const rec = paymentRecordFromSession({
+    id: 'cs_comp',
+    status: 'complete',
+    payment_status: 'no_payment_required',
+    amount_total: 0,
+    total_details: {
+      amount_discount: 7000,
+      breakdown: { discounts: [{ amount: 7000, discount: { promotion_code: { id: 'promo_c', code: 'COMP100' } } }] },
+    },
+  });
+  assertEquals(rec, { amount_paid_cents: 0, amount_discount_cents: 7000, promotion_code: 'COMP100' });
+});
+
+Deno.test('verify-campaign-payment uses the shared decision, not its own comparison', async () => {
+  const src = await read('supabase/functions/verify-campaign-payment/index.ts');
+  assertFalse(/payment_status === "paid"/.test(src), 'the private paid-only check is gone');
+  const decide = src.indexOf('campaignPaymentDecision(session as unknown as CheckoutSessionLike, campaignId)');
+  const branch = src.indexOf('if (decision.advance) {');
+  const write = src.indexOf('status: "pending_creative"');
+  assert(decide > 0 && branch > decide && write > branch, 'the decision gates the pending_creative write');
+});
+
+Deno.test('process-stripe-refund answers nothing to refund for a campaign with no payment intent', async () => {
+  const src = await read('supabase/functions/process-stripe-refund/index.ts');
+  const guard = src.indexOf('if (!campaign.stripe_payment_intent_id) {');
+  const stripeCall = src.indexOf('stripe.paymentIntents.retrieve(');
+  assert(guard > 0 && stripeCall > guard, 'the guard runs before any Stripe call');
+  const block = src.slice(guard, src.indexOf('}\n', src.indexOf('status: 400', guard)));
+  assert(/NOTHING_TO_REFUND/.test(block));
+  assert(/Nothing to refund/.test(block));
+  assert(/status: 400/.test(block), 'a client error, never a 500');
 });
 
 Deno.test('only draft and pending_payment are payable, and payment leads to pending_creative', () => {

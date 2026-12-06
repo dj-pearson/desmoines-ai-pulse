@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { installFixtureBackend } from './support/fixtureBackend';
+import { expectStickyBarUncovered, skipCookieBanner } from './support/floatingControls';
 
 /**
  * Event detail (docs/page-plans/events.md WP8, docs/page-plans/events-pass2.md
@@ -345,6 +346,17 @@ test.describe('event detail', () => {
       timeout: 30_000,
     });
     await expect(page.getByText('Get tickets')).toHaveCount(0);
+  });
+
+  test('on a phone no floating button covers the sticky listing bar (WEB-UX-081)', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await skipCookieBanner(page);
+    await openAt(page, '/events/gallery-walk-2026-10-02');
+    await expect(
+      page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('link', { name: /^Event listing on catchdesmoines\.com/ }),
+    ).toBeVisible({ timeout: 30_000 });
+    // Event detail does not mount BackToTop (WEB-UX-102 notes it).
+    await expectStickyBarUncovered(page, { expectBackToTop: false });
   });
 
   test('a javascript: source gets no outbound button', async ({ page }) => {

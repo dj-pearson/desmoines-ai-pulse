@@ -13,6 +13,14 @@ export interface CrmLead {
   created_at: string;
 }
 
+/** A campaign that sponsors a won deal's listing (AOS-PROSPECT-007). */
+export interface CrmCampaignSuggestion {
+  campaign_id: string;
+  name: string;
+  status: string;
+  created_at: string;
+}
+
 export interface CrmOpportunity {
   id: string;
   name: string;
@@ -26,6 +34,8 @@ export interface CrmOpportunity {
   campaign_id: string | null;
   closed_at: string | null;
   updated_at: string;
+  /** Matched server-side from the account's listing. Absent from an older crm-console. */
+  campaign_suggestions?: CrmCampaignSuggestion[];
 }
 
 export interface CrmAccount {
@@ -51,6 +61,8 @@ interface Board {
   opportunities: CrmOpportunity[];
   accounts: CrmAccount[];
   proposals: CrmProposal[];
+  /** Set when the campaign match could not be read, so "no campaign yet" is not claimed. */
+  campaign_match_error?: string | null;
 }
 
 async function invoke<T>(body: Record<string, unknown>): Promise<T> {

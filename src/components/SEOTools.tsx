@@ -20,6 +20,7 @@ import { useRestaurants } from "@/hooks/useRestaurants";
 import { useAttractions } from "@/hooks/useAttractions";
 import { createEventSlugWithCentralTime } from "@/lib/timezone";
 import { usePlaygrounds } from "@/hooks/usePlaygrounds";
+import { contentSlug } from "@/lib/slugHref";
 import { supabase } from "@/integrations/supabase/client";
 import { createLogger } from '@/lib/logger';
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
@@ -179,8 +180,8 @@ export default function SEOTools() {
 
     // Add attraction pages
     attractions.forEach((attraction) => {
-      // Attractions don't have slug field yet, use generated slug
-      const slug = createSlug(attraction.name);
+      // The stored slug, not createSlug(name): duplicate names were suffixed (WEB-PERF-031)
+      const slug = contentSlug(attraction);
       const lastmod = attraction.updated_at
         ? new Date(attraction.updated_at).toISOString().split("T")[0]
         : currentDate;
@@ -197,8 +198,8 @@ export default function SEOTools() {
 
     // Add playground pages
     playgrounds.forEach((playground) => {
-      // Playgrounds don't have slug field yet, use generated slug
-      const slug = createSlug(playground.name);
+      // The stored slug, not createSlug(name): duplicate names were suffixed (WEB-PERF-031)
+      const slug = contentSlug(playground);
       const lastmod = playground.updated_at
         ? new Date(playground.updated_at).toISOString().split("T")[0]
         : currentDate;

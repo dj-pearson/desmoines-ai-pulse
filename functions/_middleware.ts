@@ -21,8 +21,11 @@ import {
 import { safeHttpUrl } from "../src/lib/safeUrl";
 import { restaurantReviewCount } from "../src/lib/googleFacts";
 import { isRestaurantPseoSlug } from "../src/pseo/restaurantAreaSlugs";
+import { isKnownPseoPath } from "../src/pseo/pseoPath";
+import { matchesAppRoute } from "../src/lib/appRoutes";
 import { markdownToPlainText } from "../src/lib/aiText";
-import { seriesForEvent, seriesPath } from "../src/lib/eventSeries";
+import { getEventSeries, seriesForEvent, seriesPath } from "../src/lib/eventSeries";
+import { findNeighborhood } from "../src/lib/neighborhoods";
 import { brandedTitle, staticPageMeta, type StaticPageMeta } from "../src/lib/staticPageMeta";
 import { hasSpecificTime } from "../src/lib/timezone";
 import { eventCentralDate, eventCentralEndDate } from "../src/lib/eventTime";
@@ -1092,6 +1095,215 @@ async function publishedRestaurantAreaPage(
 }
 
 /**
+ * WEB-SEO-076: whether a published pseo_pages row has this exact path as its
+ * slug. true/false, or "error" when the read failed.
+ */
+export async function publishedPseoPageExists(
+  base: string,
+  anon: string,
+  pathname: string,
+): Promise<boolean | "error"> {
+  const rows = await sbGet(
+    base,
+    anon,
+    `pseo_pages?slug=eq.${encodeURIComponent(pathname)}&is_published=eq.true&select=slug&limit=1`,
+  );
+  if (!rows) return "error";
+  return rows.length > 0;
+}
+
+export type UnknownPathPlan =
+  | { action: "pass" }
+  | { action: "unavailable"; status: 200; cacheControl: "no-store" }
+  | { action: "missing"; status: 404; cacheControl: string };
+
+/**
+ * WEB-SEO-076: what to answer when the homepage shell is about to be served at
+ * a path that is not an entity detail, a prerendered page or a static page.
+ *
+ * It used to be 200 with a self-canonical for every such path, so a typo, a
+ * dead inbound link or /festivals/anything became an indexable copy of the
+ * homepage for every crawler that runs no JavaScript. The client answers the
+ * same paths with NotFound, so the edge now agrees with it:
+ *
+ *   - an explicit App.tsx route is a real page: unchanged ("pass");
+ *   - a path PseoRoutePage would reject before any read is a 404;
+ *   - a taxonomy-valid pSEO path is a page only when a published row has it.
+ *     A failed read, or no credentials to read with, is not a miss: nothing is
+ *     known, so it keeps the 200 (uncached when the read failed).
+ */
+export async function unknownPathPlan(
+  pathname: string,
+  lookup: ((pathname: string) => Promise<boolean | "error">) | null,
+): Promise<UnknownPathPlan> {
+  if (matchesAppRoute(pathname)) return { action: "pass" };
+  const missing = { action: "missing", status: 404, cacheControl: "public, max-age=300" } as const;
+  if (!isKnownPseoPath(pathname)) return missing;
+  if (!lookup) return { action: "pass" };
+  const published = await lookup(pathname);
+  if (published === "error") return { action: "unavailable", status: 200, cacheControl: "no-store" };
+  return published ? { action: "pass" } : missing;
+}
+
+/**
+ * WEB-SEO-076, slice 2: the parameterised App.tsx routes whose page reads one
+ * row by slug and renders "not found" when there is none. matchesAppRoute
+ * passes any slug under them, so a dead /guides/<x> or /outdoors/<x> answered
+ * 200 with a self-canonical, an indexable homepage copy, while the page said
+ * not found.
+ *
+ * Each entry is the read the page's hook makes (src/hooks/useSeasonalGuides,
+ * useVenues, useTeams, useTrails, useItineraries, useVoting): table, slug
+ * column, and the is_published / is_active filter where the hook has one. A
+ * row the hook would not return must not be a 200 here either.
+ *
+ * /stay/near/:slug reads the same venue row as /music/venues/:slug (useVenue),
+ * and /best-of/:category reads voting_categories by slug, active only
+ * (useCategoryResults). /events/series/:slug and /neighborhoods/:neighborhood
+ * read no row: their pages look the slug up in a checked-in list, so the edge
+ * asks the same list (STATIC_PARAM_ROUTES) and spends no read.
+ */
+export interface ParamRouteLookup {
+  table: string;
+  slug: string;
+  filter: string;
+}
+
+export const PARAM_ROUTES: ReadonlyArray<{ prefix: readonly string[]; table: string; filter: string }> = [
+  { prefix: ["guides"], table: "seasonal_guides", filter: "is_published=eq.true" },
+  { prefix: ["music", "venues"], table: "venues", filter: "" },
+  { prefix: ["outdoors"], table: "trails", filter: "" },
+  { prefix: ["sports"], table: "teams", filter: "" },
+  { prefix: ["itineraries"], table: "curated_itineraries", filter: "is_published=eq.true" },
+  { prefix: ["stay", "near"], table: "venues", filter: "" },
+  { prefix: ["best-of"], table: "voting_categories", filter: "is_active=eq.true" },
+];
+
+/**
+ * Parameterised routes whose page resolves the slug against a list in src/lib
+ * (getEventSeries, findNeighborhood) and renders its not-found branch on a
+ * miss. A neighborhood with a guidePath is found: the page redirects it.
+ */
+export const STATIC_PARAM_ROUTES: ReadonlyArray<{ prefix: readonly string[]; known: (slug: string) => boolean }> = [
+  { prefix: ["events", "series"], known: (slug) => getEventSeries(slug) !== null },
+  { prefix: ["neighborhoods"], known: (slug) => findNeighborhood(slug) !== undefined },
+];
+
+/** The decoded last segment when pathname is prefix + one segment, else null. */
+function paramSlugUnder(segs: readonly string[], prefix: readonly string[]): string | null {
+  if (segs.length !== prefix.length + 1) return null;
+  // React Router matches static segments case-insensitively; so does this.
+  if (!prefix.every((p, i) => p === segs[i].toLowerCase())) return null;
+  try {
+    // useParams hands the page the decoded segment, and the hook sends that.
+    return decodeURIComponent(segs[segs.length - 1]);
+  } catch {
+    // A malformed escape: the page cannot find anything for it either.
+    return "";
+  }
+}
+
+/** true/false when a list-backed route owns the path, null when none does. */
+export function staticParamRouteKnown(pathname: string): boolean | null {
+  const segs = pathname.split("/").filter(Boolean);
+  for (const route of STATIC_PARAM_ROUTES) {
+    const slug = paramSlugUnder(segs, route.prefix);
+    if (slug !== null) return slug !== "" && route.known(slug);
+  }
+  return null;
+}
+
+/** The row lookup a path needs, or null when no slug-read route owns it. */
+export function paramRouteLookup(pathname: string): ParamRouteLookup | null {
+  const segs = pathname.split("/").filter(Boolean);
+  for (const route of PARAM_ROUTES) {
+    const slug = paramSlugUnder(segs, route.prefix);
+    if (slug !== null) return { table: route.table, slug, filter: route.filter };
+  }
+  return null;
+}
+
+/** true/false for whether the page's row exists, or "error" when the read failed. */
+export async function paramRouteRowExists(
+  base: string,
+  anon: string,
+  lookup: ParamRouteLookup,
+): Promise<boolean | "error"> {
+  if (!lookup.slug) return false;
+  const filter = lookup.filter ? `&${lookup.filter}` : "";
+  const rows = await sbGet(
+    base,
+    anon,
+    `${lookup.table}?slug=eq.${encodeURIComponent(lookup.slug)}${filter}&select=slug&limit=1`,
+  );
+  if (!rows) return "error";
+  return rows.length > 0;
+}
+
+/**
+ * The five-minute cache resolveEntityCached keeps: a crawler working through
+ * dead slugs is the traffic worth absorbing. A failed read is not cached, and
+ * a cache fault falls through to the live read.
+ */
+export async function paramRouteRowExistsCached(
+  context: Pick<EventContext, "waitUntil">,
+  base: string,
+  anon: string,
+  lookup: ParamRouteLookup,
+): Promise<boolean | "error"> {
+  const key = new Request(
+    `https://slug-resolve.internal/param-v1/${encodeURIComponent(lookup.table)}/${encodeURIComponent(lookup.slug)}`,
+  );
+  const cache = (
+    globalThis as unknown as {
+      caches?: {
+        default?: {
+          match(k: Request): Promise<Response | undefined>;
+          put(k: Request, r: Response): Promise<void>;
+        };
+      };
+    }
+  ).caches?.default;
+  try {
+    const hit = await cache?.match(key);
+    if (hit) return ((await hit.json()) as { exists?: unknown } | null)?.exists === true;
+  } catch {
+    /* fall through to a live lookup */
+  }
+  const exists = await paramRouteRowExists(base, anon, lookup);
+  if (exists === "error") return exists;
+  try {
+    const payload = new Response(JSON.stringify({ exists }), {
+      headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" },
+    });
+    context.waitUntil?.(cache?.put(key, payload));
+  } catch {
+    /* best effort */
+  }
+  return exists;
+}
+
+/**
+ * What to answer for the homepage shell at a slug-read route: a list-backed
+ * route (STATIC_PARAM_ROUTES) answers from its list with no read; otherwise
+ * "pass" when the row exists, the path is not one of these routes, or there are no credentials
+ * to look with; 404 on a miss; 200 uncached when the read failed.
+ */
+export async function paramRoutePlan(
+  pathname: string,
+  exists: ((lookup: ParamRouteLookup) => Promise<boolean | "error">) | null,
+): Promise<UnknownPathPlan> {
+  const missing = { action: "missing", status: 404, cacheControl: "public, max-age=300" } as const;
+  const listed = staticParamRouteKnown(pathname);
+  if (listed !== null) return listed ? { action: "pass" } : missing;
+  const lookup = paramRouteLookup(pathname);
+  if (!lookup || !exists) return { action: "pass" };
+  const found = await exists(lookup);
+  if (found === "error") return { action: "unavailable", status: 200, cacheControl: "no-store" };
+  return found ? { action: "pass" } : missing;
+}
+
+/**
  * SEO-065: the shell for /restaurants/<area> when it missed the prerender. It
  * was answered as a missing restaurant (404, noindex) because the detail
  * route's lookup found no restaurant called "ankeny". It now carries the pSEO
@@ -1257,6 +1469,25 @@ export function selfCanonicalRewrites(pageUrl: string): SelfCanonicalRewrite[] {
     { selector: 'meta[property="og:url"]', set: "content", to: pageUrl },
     { selector: 'script[type="application/ld+json"]', remove: true },
   ];
+}
+
+/**
+ * The shell for a page that does not exist: 404 or 410, noindex in the meta
+ * and the header, canonical at the requested URL (WEB-SEO-030, WEB-SEO-076).
+ */
+function missingShell(shell: Response, pageUrl: string, status: number, cacheControl: string): Response {
+  const rewritten = new HTMLRewriter()
+    .on('link[rel="canonical"]', new AttrSetter("href", pageUrl))
+    .on('meta[name="robots"]', new AttrSetter("content", "noindex, follow"))
+    .transform(shell);
+  return new Response(rewritten.body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "X-Robots-Tag": "noindex",
+      "Cache-Control": cacheControl,
+    },
+  });
 }
 
 function withSelfCanonical(shell: Response, pageUrl: string): Response {
@@ -1468,20 +1699,7 @@ export async function onRequest(context: EventContext) {
           // 410. Both used to answer 200 with a self-canonical, which under
           // include ["/*"] made every one of them an indexable duplicate of the
           // homepage.
-          if (plan.action === "missing") {
-            const rewritten = new HTMLRewriter()
-              .on('link[rel="canonical"]', new AttrSetter("href", pageUrl))
-              .on('meta[name="robots"]', new AttrSetter("content", "noindex, follow"))
-              .transform(passthrough());
-            return new Response(rewritten.body, {
-              status: plan.status,
-              headers: {
-                "Content-Type": "text/html; charset=utf-8",
-                "X-Robots-Tag": "noindex",
-                "Cache-Control": plan.cacheControl,
-              },
-            });
-          }
+          if (plan.action === "missing") return missingShell(passthrough(), pageUrl, plan.status, plan.cacheControl);
 
           // Resolved, but it missed the prerender budget. Keep the 200 and give
           // it its own identity instead of the homepage's (WEB-SEO-030 AC3).
@@ -1497,7 +1715,31 @@ export async function onRequest(context: EventContext) {
         return new Response(rewritten.body, { status: response.status, headers: response.headers });
       }
 
-      // Any other shell-at-a-non-root-path: unchanged behaviour.
+      // Any other shell-at-a-non-root-path: a 404 unless App.tsx has a route
+      // for it or it is a published pSEO page (WEB-SEO-076).
+      const env = context.env as Record<string, string | undefined>;
+      const sbBase = env.VITE_SUPABASE_URL || env.SUPABASE_URL;
+      const sbAnon = env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY;
+      // A slug-read route (/guides/:slug and the like) is a 404 when the
+      // page's row does not exist; any other path asks unknownPathPlan.
+      const param = await paramRoutePlan(
+        pathname,
+        sbBase && sbAnon ? (l) => paramRouteRowExistsCached(context, sbBase, sbAnon, l) : null,
+      );
+      const unknown =
+        param.action !== "pass"
+          ? param
+          : await unknownPathPlan(
+              pathname,
+              sbBase && sbAnon ? (p) => publishedPseoPageExists(sbBase, sbAnon, p) : null,
+            );
+      if (unknown.action === "missing") return missingShell(passthrough(), pageUrl, unknown.status, unknown.cacheControl);
+      if (unknown.action === "unavailable") {
+        const rewritten = withSelfCanonical(passthrough(), pageUrl);
+        const headers = new Headers(rewritten.headers);
+        headers.set("Cache-Control", unknown.cacheControl);
+        return new Response(rewritten.body, { status: unknown.status, headers });
+      }
       return withSelfCanonical(passthrough(), pageUrl);
     } catch {
       // Never fail the page for a meta rewrite. Worst case is the previous

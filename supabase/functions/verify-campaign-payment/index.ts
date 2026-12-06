@@ -16,7 +16,11 @@ import Stripe from "https://esm.sh/stripe@14.21.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts";
 import { checkRateLimit, addRateLimitHeaders } from "../_shared/rateLimit.ts";
-import { paymentRecordFromSession, type CheckoutSessionLike } from "../_shared/campaignPayment.ts";
+import {
+  campaignPaymentDecision,
+  paymentRecordFromSession,
+  type CheckoutSessionLike,
+} from "../_shared/campaignPayment.ts";
 
 serve(async (req) => {
   // Handle CORS preflight
@@ -139,7 +143,12 @@ serve(async (req) => {
     // page can show it instead of the list price. Stripe amounts are cents.
     const amountPaid = typeof session.amount_total === "number" ? session.amount_total / 100 : null;
 
-    if (session.payment_status === "paid") {
+    // WEB-ADS-052: the webhook's rule, not a second copy of it, so a checkout
+    // comped with a 100 percent promotion code (payment_status
+    // 'no_payment_required', amount_total 0) is paid here too.
+    const decision = campaignPaymentDecision(session as unknown as CheckoutSessionLike, campaignId);
+
+    if (decision.advance) {
       // Update campaign status if not already updated (webhook might have done it).
       // Scoped to pending_payment in the write itself, so a webhook that got
       // there first is not overwritten.
@@ -152,7 +161,10 @@ serve(async (req) => {
           .from("campaigns")
           .update({
             status: "pending_creative",
-            stripe_payment_intent_id: session.payment_intent as string,
+            // Null for a zero-total checkout: no money moved, so Stripe made
+            // no payment intent, and process-stripe-refund reads that as
+            // "nothing to refund".
+            stripe_payment_intent_id: (session.payment_intent as string | null) ?? null,
           })
           .eq("id", campaignId)
           .eq("status", "pending_payment")

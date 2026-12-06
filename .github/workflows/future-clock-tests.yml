@@ -1,0 +1,82 @@
+# Unit tests with the clock moved ahead (WEB-QA-066 AC4).
+#
+# dealFreshness.test.ts compared a hardcoded NOW to code that read the real
+# clock. It passed the day it was written and turned pr-checks red two days
+# later, on a PR that had nothing to do with deals. No literal scan catches that
+# shape (check-fixture-dates looks for future dates; this NOW was in the past),
+# so once a week the whole unit suite runs FUTURE_CLOCK_DAYS ahead
+# (vitest.future.config.ts) and every test that fails there, and still passes on
+# today's clock, goes into one open agent-work issue. That gives a test about
+# three months' notice instead of none.
+#
+# Read-only on the code; the only write is the issue.
+
+name: Future Clock Tests
+
+on:
+  schedule:
+    - cron: '17 9 * * 1' # Mondays 09:17 UTC (03:17 Central)
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Days to move the clock ahead'
+        required: false
+        default: '90'
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: future-clock-tests
+  cancel-in-progress: false
+
+jobs:
+  future-clock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DAYS: ${{ github.event.inputs.days || '90' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: 'npm'
+
+      - name: Install deps
+        run: npm ci
+
+      # Exit 1 means it found tests that fail only in the future: that is the
+      # report, not a broken step, so it is recorded and the issue step runs.
+      # Exit 2 (vitest produced no JSON) fails the job.
+      - name: Run the unit suite with the clock moved ahead
+        id: report
+        run: |
+          set +e
+          npm run test:unit:future -- --days "$DAYS" --out future-clock-report.md
+          code=$?
+          set -e
+          if [ "$code" -eq 2 ]; then exit 1; fi
+          echo "found=$([ "$code" -eq 1 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          cat future-clock-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or update the agent-work issue
+        if: steps.report.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          title="Unit tests that fail with the clock ${DAYS} days ahead (WEB-QA-066)"
+          existing=$(gh api "repos/$REPO/issues?state=open&labels=agent-work&per_page=100" \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+          if [ -n "$existing" ]; then
+            gh api "repos/$REPO/issues/$existing/comments" -F body=@future-clock-report.md > /dev/null
+            echo "Commented on #$existing"
+          else
+            gh api "repos/$REPO/issues" -f title="$title" -F body=@future-clock-report.md \
+              -f 'labels[]=agent-work' -f 'labels[]=project:desmoinespulse' > /dev/null
+            echo "Opened a new issue"
+          fi

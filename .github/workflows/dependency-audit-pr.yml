@@ -7,9 +7,12 @@ name: Dependency Audit (PR)
 on:
   pull_request:
     branches: [main, develop, "release/**"]
+  # WEB-CI-044: develop takes direct commits with no PR.
+  push:
+    branches: [develop]
 
 concurrency:
-  group: dep-audit-${{ github.head_ref }}
+  group: dep-audit-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:

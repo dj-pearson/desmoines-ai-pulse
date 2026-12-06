@@ -35,7 +35,7 @@ export function RemovedRestaurantNotice({ name, adminView = false }: RemovedRest
                 An admin hid this listing. Unhide it from Admin, Content, Restaurants.
               </p>
             )}
-            <Button asChild className="min-h-11 bg-[#2D1B69] hover:bg-[#2D1B69]/90">
+            <Button asChild className="min-h-11 bg-[#2D1B69] hover:bg-[#2D1B69]/90 text-white">
               <Link to="/restaurants">
                 <ArrowLeft className="h-4 w-4 mr-2" aria-hidden="true" />
                 Browse restaurants

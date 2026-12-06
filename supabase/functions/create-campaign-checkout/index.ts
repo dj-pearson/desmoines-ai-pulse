@@ -26,6 +26,8 @@ import {
   type SecurityContext,
 } from "../_shared/securityLayers.ts";
 import { campaignStartProblem, centralDateOf } from "../_shared/campaignDates.ts";
+import { settleCheckoutClaim } from "../_shared/checkoutClaim.ts";
+import { getSiteUrl } from "../_shared/siteUrl.ts";
 
 serve(async (req) => {
   // Handle CORS preflight
@@ -415,8 +417,12 @@ serve(async (req) => {
     // stripe_session_id after the session is created, below.
     const attempt = crypto.randomUUID();
 
-    // Build success and cancel URLs
-    const siteUrl = Deno.env.get("VITE_SITE_URL") || req.headers.get("origin") || "";
+    // Build success and cancel URLs. Configured, never taken from the request
+    // (WEB-ADS-053): this used to fall back to the caller's Origin header when
+    // VITE_SITE_URL was missing from the function's secrets, which let the
+    // caller pick where Stripe sends a paying advertiser.
+    // scripts/check-stripe-redirect-origin.mjs keeps it that way.
+    const siteUrl = getSiteUrl();
     const successUrl = `${siteUrl}/advertise/success?campaign_id=${campaignId}`;
     const cancelUrl = `${siteUrl}/advertise/cancel?campaign_id=${campaignId}`;
 
@@ -507,18 +513,29 @@ serve(async (req) => {
       : claim.is("stripe_session_id", null);
     const { data: claimed, error: updateError } = await claim.select("id");
 
-    if (updateError) {
-      console.error("Failed to update campaign:", updateError);
-      // Continue anyway - the checkout session was created
-    } else if (!claimed || claimed.length === 0) {
-      // Another request recorded its session first. Withdraw this one so
-      // only one URL can be paid, and let the caller retry, which will hand
-      // back the winner's open session.
-      try {
-        await stripe.checkout.sessions.expire(session.id);
-      } catch (expireError) {
-        console.error("[create-campaign-checkout] could not expire a duplicate session:", session.id, expireError);
-      }
+    // WEB-ADS-053 AC1: a session whose id the row does not hold is withdrawn
+    // before answering, whether the write errored or another request won.
+    // The webhook and verify-campaign-payment both match on stripe_session_id,
+    // so handing out an unrecorded URL took money neither could credit.
+    const claimOutcome = await settleCheckoutClaim({
+      claimError: updateError,
+      claimedRows: claimed,
+      sessionId: session.id,
+      expireSession: (id) => stripe.checkout.sessions.expire(id),
+    });
+
+    if (claimOutcome === "failed") {
+      return new Response(
+        JSON.stringify({
+          error: "We could not start checkout. Please try again.",
+          code: "CHECKOUT_NOT_RECORDED",
+        }),
+        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    if (claimOutcome === "lost") {
+      // Another request recorded its session first. The caller's retry will
+      // hand back the winner's open session.
       return new Response(
         JSON.stringify({
           error: "A checkout for this campaign was just started. Please try again.",

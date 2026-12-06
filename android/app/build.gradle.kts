@@ -327,6 +327,12 @@ tasks.withType<Test> {
     )
         .withPropertyName("sourceParityInputs")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // AND-AUDIT-047 AC3: RestaurantHoursFixtureTest reads the hours_json cases
+    // the web vitest also reads, from outside the module.
+    inputs.file(layout.projectDirectory.file("../../tests/fixtures/restaurant-hours-cases.json"))
+        .withPropertyName("restaurantHoursFixture")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // AND-AUDIT-014: make a suite that ran nothing fail.

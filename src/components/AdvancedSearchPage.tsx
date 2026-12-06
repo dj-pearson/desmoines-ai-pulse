@@ -13,8 +13,7 @@ import { SavedSearches } from "./SavedSearches";
 import SEOHead from "./SEOHead";
 import { useAdvancedSearch, type SavedSearch, type SearchResult } from "@/hooks/useAdvancedSearch";
 import { useAuth } from "@/hooks/useAuth";
-import { createEventSlugWithCentralTime } from "@/lib/timezone";
-import { createSlug } from "@/lib/slug";
+import { searchResultLink as resultLink } from "@/lib/searchResultLink";
 
 /** 1x, 2x and 3x of the 96px list-view thumbnail (w-24). */
 const LIST_THUMB_WIDTHS = [96, 192, 288];
@@ -29,31 +28,6 @@ function contentTypeIcon(type: SearchResult['type']) {
       return <SpriteIcon name="map-pin" className="h-4 w-4" />;
     case 'playground':
       return <Navigation2 className="h-4 w-4" aria-hidden="true" />;
-  }
-}
-
-/**
- * Each type links the way its own detail route resolves. Attractions and
- * playgrounds resolve by slug or createSlug(name), never by id
- * (src/lib/resolveBySlug.ts), so an id link opened Not Found.
- */
-function resultLink(result: SearchResult): string {
-  switch (result.type) {
-    case 'event':
-      // A row with no date falls back to the id, which useEventBySlug resolves.
-      return result.event_start_utc || result.date
-        ? `/events/${createEventSlugWithCentralTime(result.title, result)}`
-        : `/events/${encodeURIComponent(result.id)}`;
-    case 'restaurant':
-      return `/restaurants/${result.slug || result.id}`;
-    case 'attraction': {
-      const slug = createSlug(result.title ?? '');
-      return slug ? `/attractions/${slug}` : '/attractions';
-    }
-    case 'playground': {
-      const slug = createSlug(result.title ?? '');
-      return slug ? `/playgrounds/${slug}` : '/playgrounds';
-    }
   }
 }
 
