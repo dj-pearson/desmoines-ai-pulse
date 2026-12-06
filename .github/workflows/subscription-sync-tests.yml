@@ -284,6 +284,10 @@ jobs:
       # worker published whatever names the queue held. Pins the taxonomy gate
       # in generate-pseo-page and the worker, and the revoke, in PGlite.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/pseo-taxonomy-gate.test.ts
+      # WEB-SEC-097. award_user_xp and nine other SECURITY DEFINER RPCs trusted a
+      # caller-supplied user id: anon could award any account a million XP.
+      # Calls them in PGlite as anon, a signed-in user and the service role.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/definer-rpcs-caller-user-id.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-rankings.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-changes.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-opening-progress.test.ts

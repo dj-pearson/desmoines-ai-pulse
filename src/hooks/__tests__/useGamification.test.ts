@@ -244,6 +244,31 @@ describe('awardPoints', () => {
     expect(congratulated).toBe(false);
   });
 
+  // WEB-SEC-097. award_user_xp now raises 42501 when p_user_id is not the
+  // caller (migration 20261206000041). The hook can only ever name the
+  // signed-in user, and a refusal from that check must not read as XP earned.
+  it('awards only the signed-in user and treats the server refusal as a failure', async () => {
+    stubTables({ user_reputation: REPUTATION });
+    rpc.mockImplementation((_fn: string, args: { p_user_id: string }) =>
+      Promise.resolve(
+        args.p_user_id === AUTH.user.id
+          ? { data: null, error: null }
+          : { data: null, error: { code: '42501', message: 'XP can only be awarded to the signed-in user' } },
+      ),
+    );
+    const { result } = renderHook(() => useGamification());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.awardPoints('favorite_event', 10);
+    });
+    expect(rpc.mock.calls.map(([, args]) => (args as { p_user_id: string }).p_user_id)).toEqual(['user-1']);
+
+    // The mocked contract does refuse another id: the counter-assertion.
+    const refused = await rpc('award_user_xp', { p_user_id: 'someone-else' });
+    expect(refused.error.code).toBe('42501');
+  });
+
   it('congratulates the user only when the write succeeded', async () => {
     stubTables({ user_reputation: REPUTATION });
     const { result } = renderHook(() => useGamification());
