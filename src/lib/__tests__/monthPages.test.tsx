@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import {
@@ -113,6 +113,16 @@ describe("seasonal copy is derived, not invented", () => {
 });
 
 describe("MonthSeasonalBlock", () => {
+  // The block reads the clock (a past month says so instead of "listed yet"),
+  // so it renders at NOW. Unpinned, the January 2027 case failed once that
+  // month went by; the weekly future-clock run found it (WEB-QA-066).
+  beforeEach(() => {
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const renderBlock = (slug: string, events: Array<{ id: string; title: string; category: string; date: string }>) =>
     render(
       <MemoryRouter>
