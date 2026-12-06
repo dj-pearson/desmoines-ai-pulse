@@ -112,6 +112,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Trails", href: "/admin/trails", icon: Mountain, description: "The trails at /outdoors" },
       { label: "Teams", href: "/admin/teams", icon: Trophy, description: "The teams at /sports" },
       { label: "Itineraries", href: "/admin/itineraries", icon: RouteIcon, description: "The plans at /itineraries" },
+      { label: "Meeting venues", href: "/admin/meeting-venues", icon: Building2, description: "The venues at /group-travel" },
       { label: "Email", href: "/admin/email", icon: Mail },
       { label: "Social", href: "/admin/social", icon: Share2 },
       { label: "Partnerships", href: "/admin/partnerships", icon: HandCoins },
