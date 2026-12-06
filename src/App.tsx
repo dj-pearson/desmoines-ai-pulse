@@ -255,6 +255,7 @@ const AdminDeals = lazyWithRetry(() => import("./pages/AdminDeals"));
 const AdminGuides = lazyWithRetry(() => import("./pages/AdminGuides"));
 const AdminVenuePages = lazyWithRetry(() => import("./pages/AdminVenuePages"));
 const AdminTrails = lazyWithRetry(() => import("./pages/AdminTrails"));
+const AdminTeams = lazyWithRetry(() => import("./pages/AdminTeams"));
 const AdminPartnerships = lazyWithRetry(() => import("./pages/AdminPartnerships"));
 const AdminFeedback = lazyWithRetry(() => import("./pages/AdminFeedback"));
 const AdminTrending = lazyWithRetry(() => import("./pages/AdminTrending"));
@@ -477,6 +478,7 @@ const App = () => (
               <Route path="/admin/guides" element={<ProtectedRoute requireAdmin><AdminGuides /></ProtectedRoute>} />
               <Route path="/admin/venue-pages" element={<ProtectedRoute requireAdmin><AdminVenuePages /></ProtectedRoute>} />
               <Route path="/admin/trails" element={<ProtectedRoute requireAdmin><AdminTrails /></ProtectedRoute>} />
+              <Route path="/admin/teams" element={<ProtectedRoute requireAdmin><AdminTeams /></ProtectedRoute>} />
               <Route path="/admin/partnerships" element={<ProtectedRoute requireAdmin><AdminPartnerships /></ProtectedRoute>} />
               <Route path="/admin/feedback" element={<ProtectedRoute requireAdmin><AdminFeedback /></ProtectedRoute>} />
               <Route path="/admin/trending" element={<ProtectedRoute requireAdmin><AdminTrending /></ProtectedRoute>} />

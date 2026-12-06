@@ -23,6 +23,7 @@ import { ExploreSectionLinks } from '@/components/explore/ExploreSectionLinks';
 import { useNow } from '@/hooks/useNow';
 import { safeHttpUrl } from '@/lib/safeUrl';
 import { currentVenueName } from '@/lib/venuePages';
+import { TEAM_SPORT_ICONS } from '@/lib/teamForm';
 import {
   HUB_EVENT_LIMIT,
   SPORTS_HUB_DAYS,
@@ -96,15 +97,6 @@ function SeeAll({ to, children }: { to: string; children: ReactNode }) {
     </Link>
   );
 }
-
-const SPORT_ICONS: Record<string, string> = {
-  Baseball: '\u26be',
-  Hockey: '\ud83c\udfd2',
-  Basketball: '\ud83c\udfc0',
-  'Arena Football': '\ud83c\udfc8',
-  Soccer: '\u26bd',
-  'Multi-Sport': '\ud83c\udfc5',
-};
 
 export default function SportsHub() {
   const { data: teams, isPending: teamsPending, error: teamsError, refetch: refetchTeams } = useTeams();
@@ -365,7 +357,7 @@ export default function SportsHub() {
                               sizes="40px"
                             />
                           ) : (
-                            <span className="text-3xl" aria-hidden="true">{SPORT_ICONS[team.sport] || '🏆'}</span>
+                            <span className="text-3xl" aria-hidden="true">{TEAM_SPORT_ICONS[team.sport] || '🏆'}</span>
                           )}
                           <div>
                             <h3 className="text-lg font-semibold">{team.name}</h3>

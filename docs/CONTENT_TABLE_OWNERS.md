@@ -12,7 +12,7 @@ release cycle (CLAUDE.md, URL params and route shapes).
 | `venues` | `/music/venues/:slug`, `/music`, event-page hotel callout, `/stay/near/:slug` (useVenues) | Keep. SEO-018 wants venue pages fed with verified facts | `/admin/venue-pages` (done; create and edit, no delete) |
 | `curated_itineraries` | `/itineraries`, `/itineraries/:slug` (useItineraries) | Keep | Not built yet. Its "Admins can manage itineraries" policy already allows full CRUD |
 | `trails` | `/outdoors`, `/outdoors/:slug` (useTrails) | Keep | `/admin/trails` (done; create and edit, no delete) |
-| `teams` | `/sports`, `/sports/:slug` (useTeams) | Keep | Not built yet. RLS allows admin insert and update, no delete |
+| `teams` | `/sports`, `/sports/:slug` (useTeams) | Keep | `/admin/teams` (done; create and edit, no delete; venue_id is left as the row has it) |
 | `meeting_venues` | `/group-travel` (useMeetingVenues) | Keep | Not built yet. RLS allows admin insert only; editing needs an additive UPDATE policy first |
 
 ## Two tables called venues
