@@ -21,7 +21,7 @@ export const APP_ROUTE_PATTERNS: readonly string[] = [
   "/admin/agent-audit", "/admin/support-kb", "/admin/support-tickets", "/admin/support",
   "/admin/lifecycle", "/admin/crm", "/admin/media", "/admin/menus", "/admin/hotels",
   "/admin/attractions", "/admin/playgrounds", "/admin/social", "/admin/email", "/admin/deals",
-  "/admin/guides", "/admin/itineraries", "/admin/venue-pages", "/admin/trails", "/admin/teams", "/admin/partnerships",
+  "/admin/guides", "/admin/itineraries", "/admin/meeting-venues", "/admin/venue-pages", "/admin/trails", "/admin/teams", "/admin/partnerships",
   "/admin/feedback", "/admin/trending", "/admin/event-submissions", "/admin/business-claims",
   "/admin/closure-reviews", "/admin/articles/new", "/admin/articles/edit/:id", "/admin/cms",
   "/admin/campaigns", "/admin/campaigns/:campaignId", "/admin/refunds",

@@ -24,7 +24,8 @@ import { isRestaurantPseoSlug } from "../src/pseo/restaurantAreaSlugs";
 import { isKnownPseoPath } from "../src/pseo/pseoPath";
 import { matchesAppRoute } from "../src/lib/appRoutes";
 import { markdownToPlainText } from "../src/lib/aiText";
-import { seriesForEvent, seriesPath } from "../src/lib/eventSeries";
+import { getEventSeries, seriesForEvent, seriesPath } from "../src/lib/eventSeries";
+import { findNeighborhood } from "../src/lib/neighborhoods";
 import { brandedTitle, staticPageMeta, type StaticPageMeta } from "../src/lib/staticPageMeta";
 import { hasSpecificTime } from "../src/lib/timezone";
 import { eventCentralDate, eventCentralEndDate } from "../src/lib/eventTime";
@@ -1152,9 +1153,15 @@ export async function unknownPathPlan(
  * not found.
  *
  * Each entry is the read the page's hook makes (src/hooks/useSeasonalGuides,
- * useVenues, useTeams, useTrails, useItineraries): table, slug column, and the
- * is_published filter where the hook has one. A row the hook would not return
- * must not be a 200 here either.
+ * useVenues, useTeams, useTrails, useItineraries, useVoting): table, slug
+ * column, and the is_published / is_active filter where the hook has one. A
+ * row the hook would not return must not be a 200 here either.
+ *
+ * /stay/near/:slug reads the same venue row as /music/venues/:slug (useVenue),
+ * and /best-of/:category reads voting_categories by slug, active only
+ * (useCategoryResults). /events/series/:slug and /neighborhoods/:neighborhood
+ * read no row: their pages look the slug up in a checked-in list, so the edge
+ * asks the same list (STATIC_PARAM_ROUTES) and spends no read.
  */
 export interface ParamRouteLookup {
   table: string;
@@ -1168,24 +1175,50 @@ export const PARAM_ROUTES: ReadonlyArray<{ prefix: readonly string[]; table: str
   { prefix: ["outdoors"], table: "trails", filter: "" },
   { prefix: ["sports"], table: "teams", filter: "" },
   { prefix: ["itineraries"], table: "curated_itineraries", filter: "is_published=eq.true" },
+  { prefix: ["stay", "near"], table: "venues", filter: "" },
+  { prefix: ["best-of"], table: "voting_categories", filter: "is_active=eq.true" },
 ];
+
+/**
+ * Parameterised routes whose page resolves the slug against a list in src/lib
+ * (getEventSeries, findNeighborhood) and renders its not-found branch on a
+ * miss. A neighborhood with a guidePath is found: the page redirects it.
+ */
+export const STATIC_PARAM_ROUTES: ReadonlyArray<{ prefix: readonly string[]; known: (slug: string) => boolean }> = [
+  { prefix: ["events", "series"], known: (slug) => getEventSeries(slug) !== null },
+  { prefix: ["neighborhoods"], known: (slug) => findNeighborhood(slug) !== undefined },
+];
+
+/** The decoded last segment when pathname is prefix + one segment, else null. */
+function paramSlugUnder(segs: readonly string[], prefix: readonly string[]): string | null {
+  if (segs.length !== prefix.length + 1) return null;
+  // React Router matches static segments case-insensitively; so does this.
+  if (!prefix.every((p, i) => p === segs[i].toLowerCase())) return null;
+  try {
+    // useParams hands the page the decoded segment, and the hook sends that.
+    return decodeURIComponent(segs[segs.length - 1]);
+  } catch {
+    // A malformed escape: the page cannot find anything for it either.
+    return "";
+  }
+}
+
+/** true/false when a list-backed route owns the path, null when none does. */
+export function staticParamRouteKnown(pathname: string): boolean | null {
+  const segs = pathname.split("/").filter(Boolean);
+  for (const route of STATIC_PARAM_ROUTES) {
+    const slug = paramSlugUnder(segs, route.prefix);
+    if (slug !== null) return slug !== "" && route.known(slug);
+  }
+  return null;
+}
 
 /** The row lookup a path needs, or null when no slug-read route owns it. */
 export function paramRouteLookup(pathname: string): ParamRouteLookup | null {
   const segs = pathname.split("/").filter(Boolean);
   for (const route of PARAM_ROUTES) {
-    if (segs.length !== route.prefix.length + 1) continue;
-    // React Router matches static segments case-insensitively; so does this.
-    if (!route.prefix.every((p, i) => p === segs[i].toLowerCase())) continue;
-    let slug: string;
-    try {
-      // useParams hands the page the decoded segment, and the hook sends that.
-      slug = decodeURIComponent(segs[segs.length - 1]);
-    } catch {
-      // A malformed escape: the page cannot read a row for it either.
-      slug = "";
-    }
-    return { table: route.table, slug, filter: route.filter };
+    const slug = paramSlugUnder(segs, route.prefix);
+    if (slug !== null) return { table: route.table, slug, filter: route.filter };
   }
   return null;
 }
@@ -1251,19 +1284,23 @@ export async function paramRouteRowExistsCached(
 }
 
 /**
- * What to answer for the homepage shell at a slug-read route: "pass" when the
- * row exists, the path is not one of these routes, or there are no credentials
+ * What to answer for the homepage shell at a slug-read route: a list-backed
+ * route (STATIC_PARAM_ROUTES) answers from its list with no read; otherwise
+ * "pass" when the row exists, the path is not one of these routes, or there are no credentials
  * to look with; 404 on a miss; 200 uncached when the read failed.
  */
 export async function paramRoutePlan(
   pathname: string,
   exists: ((lookup: ParamRouteLookup) => Promise<boolean | "error">) | null,
 ): Promise<UnknownPathPlan> {
+  const missing = { action: "missing", status: 404, cacheControl: "public, max-age=300" } as const;
+  const listed = staticParamRouteKnown(pathname);
+  if (listed !== null) return listed ? { action: "pass" } : missing;
   const lookup = paramRouteLookup(pathname);
   if (!lookup || !exists) return { action: "pass" };
   const found = await exists(lookup);
   if (found === "error") return { action: "unavailable", status: 200, cacheControl: "no-store" };
-  return found ? { action: "pass" } : { action: "missing", status: 404, cacheControl: "public, max-age=300" };
+  return found ? { action: "pass" } : missing;
 }
 
 /**
