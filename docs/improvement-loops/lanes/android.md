@@ -21,9 +21,15 @@ migration. Keys a migration adds but the 2026-08-24 snapshot lacks (hours_json, 
 attractions.slug, the four reservation columns) print as "unverified", not pass and not fail; a snapshot
 refresh turns them into plain columns. events.description is baselined on both platforms
 (.github/mobile-schema-baseline.json modelKeys). What remains:
-  - AC3: move the hours_json cases into one fixture file (e.g. a JSON under scripts/ or tests/fixtures) that
-    RestaurantHoursTest.kt and iOS RestaurantHoursTests.swift both read, so the two cannot drift. The iOS half
-    touches ios/ tests, so coordinate with the ios lane or take only the Android reader.
+  - AC3, iOS half only. tests/fixtures/restaurant-hours-cases.json (22 rows: hours_json, an ISO instant
+    with offset, business_status, lifecycle, expected {status, closesAt, nextOpensAt, line} in the web's
+    names) is now read by android RestaurantHoursFixtureTest.kt (all 22, parameterized) and by
+    src/lib/__tests__/restaurantHoursFixture.test.ts (the 18 with no override, through web
+    resolveOpenStatus), so the expectations are the web's answers. RestaurantHoursTest.kt kept only the
+    non-row cases. Left: an XCTest that reads the same file (bundle it as a test resource, or read it by
+    #filePath relative to ios/DesMoinesInsiderTests) and maps OpenStatus to the same four names; the
+    row cases in RestaurantHoursTests.swift can then go. That is ios/ code, so it belongs to the ios lane;
+    Android's part of AC3 is done.
   - AC5 device check: with the Dining tab never opened, adb am start https://desmoinesinsider.com/restaurants/open-now
     and confirm the list is non-empty during Central business hours and rows show Open/Closed badges. The
     trap: if every row is unknown, logcat a row's JSON; a select() that names columns would drop hours_json
@@ -272,3 +278,4 @@ ParallaxHeroHeader.swift, BrandedRefreshView.swift); they are iOS-lane files and
 | 2026-11-16 | AND-AUDIT-017 | this commit | Slice 2: the search-suggestion and onboarding "wire-up candidates" were duplicates of UI SearchScreen and OnboardingScreen already render inline, so SearchSuggestions.kt and three OnboardingPage.kt composables are deleted (355 lines net) and PermissionPrimingCard moves to its own file. Static check over android/app/src: 0 references to any removed name; 1305 project imports, the only unresolved being generated R/BuildConfig (11, same as before), and a planted import of a removed name fails it; orphan scan 35 -> 27, the rest being revenue surfaces, entranceAnimation, tokens and scan false positives. Not compiled (no Android SDK); no device check needed (nothing reachable changed) |
 | 2026-12-06 | AND-AUDIT-047 | this commit | Slice 1 of 2: Restaurant decodes hours_json + business_status (was business_hours, a business_profiles column, so every row was unknown and Open now emptied the list); new RestaurantHours.kt ports iOS RestaurantHours. 16 JVM tests (11 RestaurantHoursTest mirroring the iOS cases, 5 RestaurantOpenNowTest decoding the tests/business-hub.spec.ts row) pass on a stub harness (kotlinc 2.2.10, kotlinx-serialization 1.7.3 plugin and runtime, JUnit 5.10); decoding business_hours again fails 2, a UTC clock fails 6. check-mobile-schema OK. App module not compiled (no Android SDK); no device check |
 | 2026-12-06 | AND-AUDIT-047 | this commit | Slice 2 (AC4): check-mobile-schema-usage.mjs reads @SerialName/parameter keys of 10 Android and CodingKeys of 10 iOS table-backed models (new scripts/lib/mobileModelKeys.mjs) and fails on a key that is not a snapshot column, not allowlisted, and added by no migration; post-snapshot migration columns print as unverified. 350 keys checked, events.description baselined on both platforms. Check exits 0; reverting Restaurant.kt or Restaurant.swift to business_hours exits 1 naming it. 7 offline reader tests pass (mobile-model-keys.test.mjs); the old regex comment-stripper fails one. eslint, type-check:scripts, check-check-wiring clean. No app code changed; AC3 and AC5 remain |
+| 2026-12-06 | AND-AUDIT-047 | this commit | AC3 Android half: tests/fixtures/restaurant-hours-cases.json (22 rows) read by new RestaurantHoursFixtureTest.kt and by a web vitest through resolveOpenStatus (18 override-free rows), so Android is held to the web's answers; row cases moved out of RestaurantHoursTest.kt; fixture declared a Gradle test input. 31 JVM tests pass on the stub harness (kotlinc 2.2.10, JUnit 5.10); vitest 19/19. Mutations: a wrong fixture label fails both readers, CLOSING_SOON_MINUTES 30 fails 4. App module not compiled (no Android SDK). iOS reader (ios lane) and AC5 device check remain |
