@@ -700,6 +700,13 @@ jobs:
       - name: UI anti-patterns do not increase
         run: npm run check-ui-craft
 
+      # WEB-UX-082: dark mode is the OS default (defaultTheme="system"), and a
+      # hardcoded text-gray-900 left restaurant detail's headings at 1.07:1.
+      # Ratchet on public className strings with text-gray-700/800/900 or
+      # bg-white and no dark: pair. Offline.
+      - name: Light-only color classes do not increase
+        run: npm run check-dark-pairs
+
       # WEB-FEAT-029: annual landing pages hold their dates in code, and code
       # does not notice a year passing. IowaStateFairPage shipped a fair two
       # years gone once, and on 2026-09-08 was advertising one that ended on
