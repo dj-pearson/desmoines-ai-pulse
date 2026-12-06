@@ -152,6 +152,23 @@ function dedupeUrls(urls: SitemapUrl[], label: string): SitemapUrl[] {
 }
 
 /**
+ * What one generator did this run (WEB-SEO-075).
+ *
+ *   number     wrote a fresh file with that many URLs
+ *   'fallback' its query failed and it wrote a fresh hub-only file instead
+ *              (guides, pSEO), so the file on disk is this run's
+ *   'kept'     it deliberately left the committed file alone for a reason it
+ *              logged (pSEO partial measurement, no event series rows)
+ *   null       its query failed and it wrote nothing
+ *
+ * null is fatal. Thirteen generators returned null on a PostgREST error and
+ * main() filtered the nulls out, so the build passed and shipped whatever the
+ * last commit held: sitemap-events.xml was a month old on 2026-11-16, with 369
+ * URLs the middleware answers 410, and prerender.mjs rendered those too.
+ */
+type GeneratorOutcome = number | null | 'kept' | 'fallback';
+
+/**
  * Writes a sitemap and returns how many URLs actually landed in it.
  *
  * The count matters: every generator used to log `urls.length`, which is the
@@ -177,7 +194,7 @@ ${unique.map(url => `  <url>
 </urlset>`;
 }
 
-async function generateEventsSitemap(): Promise<number | null> {
+async function generateEventsSitemap(): Promise<GeneratorOutcome> {
   console.log('📅 Generating events sitemap...');
 
   // Only submit events a searcher can still act on.
@@ -363,7 +380,7 @@ async function generateEventsSitemap(): Promise<number | null> {
   return written;
 }
 
-async function generateRestaurantsSitemap(): Promise<number | null> {
+async function generateRestaurantsSitemap(): Promise<GeneratorOutcome> {
   console.log('🍽️ Generating restaurants sitemap...');
 
   const { data: restaurants, error } = await supabase
@@ -415,7 +432,7 @@ async function generateRestaurantsSitemap(): Promise<number | null> {
   return written;
 }
 
-async function generateAttractionsSitemap(): Promise<number | null> {
+async function generateAttractionsSitemap(): Promise<GeneratorOutcome> {
   console.log('📍 Generating attractions sitemap...');
 
   // is_active, because the HUB filters it and this did not (WEB-SEO-037 AC2).
@@ -454,7 +471,7 @@ async function generateAttractionsSitemap(): Promise<number | null> {
   return written;
 }
 
-async function generatePlaygroundsSitemap(): Promise<number | null> {
+async function generatePlaygroundsSitemap(): Promise<GeneratorOutcome> {
   console.log('🎮 Generating playgrounds sitemap...');
 
   // WEB-SEO-037 AC3. 21 of the 69 rows are in Oregon, Washington, Colorado and
@@ -514,7 +531,7 @@ async function generatePlaygroundsSitemap(): Promise<number | null> {
  * would submit URLs the app answers with Hotel Not Found -- which is worse than
  * submitting nothing.
  */
-async function generateHotelsSitemap(): Promise<number | null> {
+async function generateHotelsSitemap(): Promise<GeneratorOutcome> {
   console.log('🏨 Generating hotels sitemap...');
 
   const { data: hotels, error } = await supabase
@@ -603,7 +620,7 @@ async function generateHotelsSitemap(): Promise<number | null> {
  * twice. The hub is used only as the empty-set fallback, matching the articles
  * generator, because an empty urlset is a Search Console warning.
  */
-async function generateVenuesSitemap(): Promise<number | null> {
+async function generateVenuesSitemap(): Promise<GeneratorOutcome> {
   console.log('🎵 Generating music venues sitemap...');
 
   const { data: venues, error } = await supabase
@@ -641,7 +658,7 @@ async function generateVenuesSitemap(): Promise<number | null> {
  * carries - so lastmod is the creation date rather than a stale guess at a
  * modification date.
  */
-async function generateTrailsSitemap(): Promise<number | null> {
+async function generateTrailsSitemap(): Promise<GeneratorOutcome> {
   console.log('🥾 Generating trails sitemap...');
 
   const { data: trails, error } = await supabase
@@ -675,7 +692,7 @@ async function generateTrailsSitemap(): Promise<number | null> {
 }
 
 /** Teams. Same shape as trails: no updated_at on the table. */
-async function generateTeamsSitemap(): Promise<number | null> {
+async function generateTeamsSitemap(): Promise<GeneratorOutcome> {
   console.log('🏟️ Generating teams sitemap...');
 
   const { data: teams, error } = await supabase
@@ -713,7 +730,7 @@ async function generateTeamsSitemap(): Promise<number | null> {
  * it - an unpublished itinerary resolves to nothing, so submitting its URL
  * would submit a not-found page.
  */
-async function generateItinerariesSitemap(): Promise<number | null> {
+async function generateItinerariesSitemap(): Promise<GeneratorOutcome> {
   console.log('🗺️ Generating itineraries sitemap...');
 
   const { data: itineraries, error } = await supabase
@@ -762,7 +779,7 @@ async function generateItinerariesSitemap(): Promise<number | null> {
  * sitemapped, which is the opposite problem.
  */
 
-async function generateArticlesSitemap(): Promise<number | null> {
+async function generateArticlesSitemap(): Promise<GeneratorOutcome> {
   console.log('📰 Generating articles sitemap...');
 
   const { data: articles, error } = await supabase
@@ -858,7 +875,7 @@ function writePseoCanonicalElsewhere(routes: Record<string, string>): void {
  * fetchPseoPage in src/pseo/hooks/usePseoPage.ts), which is why it is
  * concatenated directly rather than prefixed with a route.
  */
-async function generatePseoSitemap(): Promise<number | null> {
+async function generatePseoSitemap(): Promise<GeneratorOutcome> {
   console.log('🧩 Generating pSEO sitemap...');
 
   const target = join(process.cwd(), 'public', 'sitemap-pseo.xml');
@@ -906,7 +923,7 @@ async function generatePseoSitemap(): Promise<number | null> {
       'pseo',
     );
     console.warn('⚠️ pSEO sitemap fell back to the hub URL only.');
-    return null;
+    return 'fallback';
   }
 
   // A PAGE WHOSE QUERY FAILED READS AS rendered 0, which is indistinguishable
@@ -919,7 +936,7 @@ async function generatePseoSitemap(): Promise<number | null> {
       `⚠️ ${shippable.errors} pSEO listing quer${shippable.errors === 1 ? 'y' : 'ies'} failed, so the shippable set is understated. ` +
         'Keeping the existing sitemap-pseo.xml rather than publishing a shrunken one.'
     );
-    return null;
+    return 'kept';
   }
 
   const published = shippable.results.length;
@@ -982,7 +999,7 @@ async function generatePseoSitemap(): Promise<number | null> {
       `⚠️ pSEO coverage rule could not be measured (${(error as Error).message}). Keeping the existing ` +
         'sitemap-pseo.xml rather than submitting pages the rule may hold out.'
     );
-    return null;
+    return 'kept';
   }
   // Only data-built pages are added on the rule's say-so; see `submittable`.
   const coverageAdded = coverage.submittable.filter(
@@ -1051,7 +1068,7 @@ async function generatePseoSitemap(): Promise<number | null> {
  * voting_categories has no updated_at, so lastmod is created_at - the same
  * decision the trails generator documents.
  */
-async function generateVotingCategoriesSitemap(): Promise<number | null> {
+async function generateVotingCategoriesSitemap(): Promise<GeneratorOutcome> {
   console.log('\ud83c\udfc6 Generating Best-Of categories sitemap...');
 
   const { data: categories, error } = await supabase
@@ -1098,7 +1115,7 @@ async function generateVotingCategoriesSitemap(): Promise<number | null> {
  * Every URL here is prerendered in prerender.mjs's unbudgeted pass, so a
  * series page that does not render as itself fails the build.
  */
-async function generateEventSeriesSitemap(): Promise<number | null> {
+async function generateEventSeriesSitemap(): Promise<GeneratorOutcome> {
   console.log('Generating event series sitemap...');
 
   const { data: rows, error } = await supabase
@@ -1142,7 +1159,7 @@ async function generateEventSeriesSitemap(): Promise<number | null> {
   // in two sitemaps fails check-sitemap-duplicates). Keep the committed file.
   if (urls.length === 0) {
     console.error('No event series has a row; keeping the existing sitemap-event-series.xml.');
-    return null;
+    return 'kept';
   }
 
   const written = writeSitemap('sitemap-event-series.xml', urls, 'event series');
@@ -1150,7 +1167,7 @@ async function generateEventSeriesSitemap(): Promise<number | null> {
   return written;
 }
 
-async function generateGuidesSitemap(): Promise<number | null> {
+async function generateGuidesSitemap(): Promise<GeneratorOutcome> {
   console.log('📖 Generating guides sitemap...');
 
   // WEB-SEO-003: this queried `public.guides`, which does not exist (42P01).
@@ -1180,7 +1197,7 @@ async function generateGuidesSitemap(): Promise<number | null> {
       'guides',
     );
     console.warn('⚠️ Guides sitemap fell back to the hub URL only — stale entries have been cleared.');
-    return null;
+    return 'fallback';
   }
 
   // The /guides hub goes in FIRST, always. It was only being added on the
@@ -1213,24 +1230,49 @@ async function main(): Promise<void> {
   console.log(`🌐 Base URL: ${baseUrl}\n`);
 
   try {
-    const results = await Promise.all([
-      generateEventsSitemap(),
-      generateRestaurantsSitemap(),
-      generateAttractionsSitemap(),
-      generatePlaygroundsSitemap(),
-      generateArticlesSitemap(),
-      generateHotelsSitemap(),
-      generateVenuesSitemap(),
-      generateTrailsSitemap(),
-      generateTeamsSitemap(),
-      generateItinerariesSitemap(),
-      generateVotingCategoriesSitemap(),
-      generateGuidesSitemap(),
-      generateEventSeriesSitemap(),
-      generatePseoSitemap()
-    ]);
+    const generators: Array<[string, () => Promise<GeneratorOutcome>]> = [
+      ['events', generateEventsSitemap],
+      ['restaurants', generateRestaurantsSitemap],
+      ['attractions', generateAttractionsSitemap],
+      ['playgrounds', generatePlaygroundsSitemap],
+      ['articles', generateArticlesSitemap],
+      ['hotels', generateHotelsSitemap],
+      ['venues', generateVenuesSitemap],
+      ['trails', generateTrailsSitemap],
+      ['teams', generateTeamsSitemap],
+      ['itineraries', generateItinerariesSitemap],
+      ['best-of', generateVotingCategoriesSitemap],
+      ['guides', generateGuidesSitemap],
+      ['event-series', generateEventSeriesSitemap],
+      ['pseo', generatePseoSitemap],
+    ];
+    const results = await Promise.all(generators.map(([, run]) => run()));
 
-    const totalUrls = results.filter((r): r is number => r !== null).reduce((sum, count) => sum + count, 0);
+    // WEB-SEO-075: A GENERATOR THAT WROTE NOTHING FAILS THE BUILD. Its file on
+    // disk is the committed one, and a passing build would put that stale file
+    // in dist/, submit it, and prerender every URL in it. Cloudflare Pages keeps
+    // serving the previous deployment when the build fails, and that deployment
+    // was built from data that was current when it ran, so failing beats
+    // shipping. The index is not written either: it describes files this run
+    // produced.
+    const failed = generators.filter((_, i) => results[i] === null).map(([name]) => name);
+    if (failed.length > 0) {
+      console.error(
+        `\n❌ ${failed.length} sitemap generator(s) failed and wrote nothing: ${failed.join(', ')}. ` +
+          'Refusing to build with the committed copies of those files (WEB-SEO-075).'
+      );
+      process.exit(1);
+    }
+    const fallback = generators.filter((_, i) => results[i] === 'fallback').map(([name]) => name);
+    if (fallback.length > 0) {
+      console.warn(`⚠️ Query failed, hub-only sitemap written instead: ${fallback.join(', ')}`);
+    }
+    const kept = generators.filter((_, i) => results[i] === 'kept').map(([name]) => name);
+    if (kept.length > 0) {
+      console.warn(`⚠️ Existing file deliberately kept (reason logged above): ${kept.join(', ')}`);
+    }
+
+    const totalUrls = results.filter((r): r is number => typeof r === 'number').reduce((sum, count) => sum + count, 0);
 
     // THE INDEX'S lastmod IS EACH CHILD'S OWN, NOT TODAY'S (WEB-SEO-038 AC3).
     //
@@ -1244,10 +1286,14 @@ async function main(): Promise<void> {
     // Read back off the files just written rather than threaded through
     // thirteen generator return types: the index is describing those files, so
     // deriving its stamps from them is both the smallest change and the one
-    // that cannot disagree with what shipped. A child that does not exist yet
-    // (a generator that failed, or one whose table is empty on a fresh
-    // project) falls back to today, which is the old behaviour for that one
-    // file only.
+    // that cannot disagree with what shipped.
+    //
+    // A CHILD WHOSE FILE IS ABSENT IS LEFT OUT (WEB-SEO-075 AC2). It used to be
+    // listed with today's date, and an absent .xml falls through the asset
+    // bypass in functions/_middleware.ts to the SPA fallback, so the index
+    // pointed crawlers at an HTML page. Six children (hotels, venues, trails,
+    // teams, best-of, itineraries) are not committed, so a checkout where one
+    // of them was not written has no file for it.
     const CHILD_SITEMAPS = [
       'sitemap-static.xml',
       'sitemap-events.xml',
@@ -1265,11 +1311,16 @@ async function main(): Promise<void> {
       'sitemap-event-series.xml',
       'sitemap-pseo.xml',
     ];
+    const presentChildren = CHILD_SITEMAPS.filter((file) => existsSync(join(process.cwd(), 'public', file)));
+    const absent = CHILD_SITEMAPS.filter((file) => !presentChildren.includes(file));
+    if (absent.length > 0) {
+      console.warn(`⚠️ Left out of sitemap.xml because the file does not exist: ${absent.join(', ')}`);
+    }
 
     const sitemapIndexPath = join(process.cwd(), 'public', 'sitemap.xml');
     const sitemapIndex = `<?xml version="1.0" encoding="UTF-8"?>
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${CHILD_SITEMAPS.map((file) => `  <sitemap>
+${presentChildren.map((file) => `  <sitemap>
     <loc>${baseUrl}/${file}</loc>
     <lastmod>${childLastmod(join(process.cwd(), 'public', file), currentDate)}</lastmod>
   </sitemap>`).join('\n')}
