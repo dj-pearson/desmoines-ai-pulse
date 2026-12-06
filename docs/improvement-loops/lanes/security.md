@@ -58,6 +58,8 @@ WEB-SEC-054, one step left, and it needs production credentials. Done: check-ide
 
 (2026-11-15, fifth loop: still no credentials, and migration 20261108000096 is not known to be in production; both left as is, and WEB-SEC-077 found and done instead.)
 
+(2026-12-06, round 3, drain: the WEB-SEC-095, -086 and -054 steps above still need the owner, a deploy or production credentials; left as is, and WEB-SEC-096 done instead. Its one post-deploy check, if anyone wants it: `SELECT has_function_privilege('anon','public.enqueue_pseo_generation(text,text,jsonb,integer,integer)','EXECUTE')` should read false. Trap: the edge taxonomy in supabase/functions/_shared/pseoTaxonomy.ts must equal src/pseo/taxonomy.ts and pageTypes.ts; pseo-taxonomy-gate.test.ts fails on any difference, so a new dimension value goes in both or generation of it 400s.)
+
 (2026-11-15, sixth loop: still no credentials, and migration 20261108000096 is not known to be in production; both left as is, and WEB-SEC-078 done instead.)
 
 (2026-11-15, seventh loop: still no credentials, and migration 20261108000096 is not known to be in production; both left as is, and WEB-SEC-079 done instead.)
@@ -116,3 +118,4 @@ WEB-SEC-070, slice 3 left. Done: slice 1, migration 20261108000096 adds lookup_s
 | 2026-12-03 | WEB-SEC-092 | this commit | Done. iOS 26.2 offers X25519MLKEM768; iOS 17.5 and 18.5 and Android 14 and 16 offer X25519 only (runs 47192212153, 47195335375, 47197207133, 47188360538). Android 8 (minSdk) Unavailable: managed devices drop logcat below API 29; moved to WEB-SEC-094. New mobile-tls-probe.yml runs monthly. |
 | 2026-12-06 | WEB-SEC-086 | this commit | Slice 2 code done, stays open. New admin/API-key-gated pq-tls-outbound-probe reads kex= from fixed Cloudflare trace pages to tell whether the Edge Runtime's TLS client offers X25519MLKEM768; Deno 11/11, two negative controls red. Measurement waits on deploy; TLS-OUTBOUND now reads Unavailable until then. |
 | 2026-12-06 | WEB-SEC-095 | this commit | Code done, stays open for the owner check. Migration 20261206000011 revokes PUBLIC/anon/authenticated EXECUTE on 13 SECURITY DEFINER jobs (purge_old_events(-1200) deleted every event) and guards retention < 1. Deno 8/8; four negative controls red. on-dj issue and production has_function_privilege check left. |
+| 2026-12-06 | WEB-SEC-096 | this commit | Done. Migration 20261206000012 revokes PUBLIC/anon/authenticated EXECUTE on enqueue_pseo_generation and log_pseo_generation; generate-pseo-page 400s any page type or {dimension, slug} outside the shared taxonomy and takes every name from it; the worker fails such queue rows unsent. Deno 14/14, three negative controls red. |

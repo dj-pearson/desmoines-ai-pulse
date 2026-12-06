@@ -280,6 +280,10 @@ jobs:
       # the default PUBLIC EXECUTE grant: anon could delete every event. Replays
       # the revoke in PGlite and fails when a later migration grants one back.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/definer-ops-rpcs-service-role-only.test.ts
+      # WEB-SEC-096. enqueue_pseo_generation was anon-callable and the pSEO
+      # worker published whatever names the queue held. Pins the taxonomy gate
+      # in generate-pseo-page and the worker, and the revoke, in PGlite.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/pseo-taxonomy-gate.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-rankings.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-changes.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-opening-progress.test.ts
