@@ -35,6 +35,7 @@ import { checkRateLimit, addRateLimitHeaders } from '../_shared/rateLimit.ts';
 import { decideAppleOwnership } from '../_shared/appleOwnership.ts';
 import { decideSandboxGrant, SANDBOX_NOT_ENTITLED } from '../_shared/appleSandboxPolicy.ts';
 import { buildReceiptSubscriptionRow } from '../_shared/appleSubscriptionRow.ts';
+import { appleReceiptState } from '../_shared/appleSubscriptionRow.ts';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -557,11 +558,11 @@ serve(async (req) => {
       ? new Date(txInfo.expiresDate).toISOString()
       : null;
 
-    // Determine subscription status
-    let status = 'active';
-    if (txInfo.expiresDate && txInfo.expiresDate < Date.now()) {
-      status = 'expired';
-    }
+    // Determine subscription status. An expired receipt reports 'expired',
+    // which buildReceiptSubscriptionRow stores as 'canceled' + canceled_at:
+    // the table's CHECK has no 'expired', and writing it failed the whole
+    // update and answered the app 500 on Restore (XPLAT-017).
+    const status = appleReceiptState(txInfo.expiresDate, Date.now());
 
     console.log(
       `Apple verification OK: user=${user.id}, tier=${tier}, product=${txInfo.productId}, ` +

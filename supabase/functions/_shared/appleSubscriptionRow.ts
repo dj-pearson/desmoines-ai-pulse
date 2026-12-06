@@ -23,7 +23,16 @@
  *
  * The builders exist so a test runs the exact object each function writes
  * instead of reading its source text.
+ *
+ * XPLAT-017: status goes through storedStatusColumns(), so an expiry is
+ * written as 'canceled' + canceled_at instead of 'expired', which the table's
+ * CHECK refuses (and with it the rest of the write).
  */
+
+import {
+  type ProviderSubscriptionState,
+  storedStatusColumns,
+} from './subscriptionStatus.ts';
 
 export interface AppleTrialSource {
   offerType?: number | null;
@@ -71,9 +80,20 @@ export interface AppleReceiptTransaction extends AppleTrialSource {
   productId: string;
 }
 
+/**
+ * The state a verified receipt reports: expired once its expiresDate has
+ * passed, otherwise active.
+ */
+export function appleReceiptState(
+  expiresDate: number | null | undefined,
+  nowMs: number,
+): ProviderSubscriptionState {
+  return isFiniteMs(expiresDate) && expiresDate < nowMs ? 'expired' : 'active';
+}
+
 export interface ReceiptRowInput {
   userId: string;
-  status: string;
+  status: ProviderSubscriptionState;
   /** The transaction id the client sent and Apple confirmed. */
   transactionId: string;
   /** Apple's originalTransactionId, never the client's. */
@@ -88,7 +108,7 @@ export function buildReceiptSubscriptionRow(input: ReceiptRowInput): Record<stri
   const { tx } = input;
   return {
     user_id: input.userId,
-    status: input.status,
+    ...storedStatusColumns(input.status, input.now),
     apple_transaction_id: input.transactionId,
     apple_original_transaction_id: input.appleOriginalId,
     apple_product_id: tx.productId,
@@ -110,11 +130,65 @@ export interface NotificationTransaction extends AppleTrialSource {
   transactionId?: string;
 }
 
+export interface AppleNotificationTransition {
+  /** null leaves status as it is. */
+  nextStatus: ProviderSubscriptionState | null;
+  /** null leaves cancel_at_period_end as it is. */
+  cancelAtPeriodEnd: boolean | null;
+}
+
+/**
+ * What an App Store Server Notification V2 does to the row. A type not listed
+ * changes nothing (the function logs and acknowledges it).
+ */
+export function appleNotificationTransition(
+  notificationType: string,
+  subtype: string | null | undefined,
+  renewalInfo: { autoRenewStatus?: number } | null,
+): AppleNotificationTransition {
+  switch (notificationType) {
+    case 'SUBSCRIBED':
+    case 'DID_RENEW':
+      return { nextStatus: 'active', cancelAtPeriodEnd: false };
+    case 'DID_CHANGE_RENEWAL_STATUS':
+      // Status stays the same: the subscription runs until current_period_end.
+      if (subtype === 'AUTO_RENEW_DISABLED') return { nextStatus: null, cancelAtPeriodEnd: true };
+      if (subtype === 'AUTO_RENEW_ENABLED') return { nextStatus: null, cancelAtPeriodEnd: false };
+      if (renewalInfo) {
+        return { nextStatus: null, cancelAtPeriodEnd: renewalInfo.autoRenewStatus === 0 };
+      }
+      return { nextStatus: null, cancelAtPeriodEnd: null };
+    case 'DID_FAIL_TO_RENEW':
+      // Apple is retrying. In the grace period the member keeps access.
+      return { nextStatus: subtype === 'GRACE_PERIOD' ? 'active' : 'past_due', cancelAtPeriodEnd: null };
+    case 'GRACE_PERIOD_EXPIRED':
+    case 'EXPIRED':
+      return { nextStatus: 'expired', cancelAtPeriodEnd: null };
+    case 'REVOKE':
+    case 'REFUND':
+      return { nextStatus: 'canceled', cancelAtPeriodEnd: true };
+    default:
+      return { nextStatus: null, cancelAtPeriodEnd: null };
+  }
+}
+
+/** Notification types appleNotificationTransition acts on. */
+export const APPLE_HANDLED_NOTIFICATION_TYPES = [
+  'SUBSCRIBED',
+  'DID_RENEW',
+  'DID_CHANGE_RENEWAL_STATUS',
+  'DID_FAIL_TO_RENEW',
+  'GRACE_PERIOD_EXPIRED',
+  'EXPIRED',
+  'REVOKE',
+  'REFUND',
+] as const;
+
 export interface NotificationPatchInput {
   tx: NotificationTransaction | null;
   productId: string | null;
   /** null leaves status as it is. */
-  nextStatus: string | null;
+  nextStatus: ProviderSubscriptionState | null;
   /** null leaves cancel_at_period_end as it is. */
   cancelAtPeriodEnd: boolean | null;
   planId?: string | null;
@@ -125,7 +199,7 @@ export interface NotificationPatchInput {
 export function buildNotificationPatch(input: NotificationPatchInput): Record<string, unknown> {
   const { tx } = input;
   const update: Record<string, unknown> = { updated_at: input.now.toISOString() };
-  if (input.nextStatus !== null) update.status = input.nextStatus;
+  if (input.nextStatus !== null) Object.assign(update, storedStatusColumns(input.nextStatus, input.now));
   if (input.cancelAtPeriodEnd !== null) update.cancel_at_period_end = input.cancelAtPeriodEnd;
   if (isFiniteMs(tx?.expiresDate) && tx?.expiresDate) {
     update.current_period_end = new Date(tx.expiresDate).toISOString();

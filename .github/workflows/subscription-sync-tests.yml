@@ -584,6 +584,10 @@ jobs:
       # did not stop a second 7-day web trial. Pins the offerType 1 rule and
       # that both iOS writers build their write with the shared builders.
       - run: deno test --allow-read supabase/functions/_shared/appleSubscriptionRow.test.ts
+      # XPLAT-017. Both iOS writers wrote status 'expired', which the table's
+      # CHECK refuses, so every App Store expiry failed whole. Writes each
+      # status they can produce against the real CHECK in PGlite.
+      - run: deno test --allow-read supabase/functions/_tests/apple-subscription-status-check.test.ts
       # The App Store notifications webhook checked only that the LAST x5c
       # cert was Apple's root and verified the JWS with the FIRST, so a
       # self-made leaf with Apple's public root appended passed and could

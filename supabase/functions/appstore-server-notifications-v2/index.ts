@@ -35,6 +35,10 @@ import { serve } from 'https://deno.land/std@0.190.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import { verifyAppleJWS } from '../_shared/appleJws.ts';
 import { buildNotificationPatch } from '../_shared/appleSubscriptionRow.ts';
+import {
+  APPLE_HANDLED_NOTIFICATION_TYPES,
+  appleNotificationTransition,
+} from '../_shared/appleSubscriptionRow.ts';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -187,7 +191,7 @@ serve(async (req) => {
   // ---------------------------------------------------------------------
   const { data: existingLog, error: logLookupError } = await supabase
     .from('apple_notification_log')
-    .select('id, processed_at')
+    .select('id, processed_at, status')
     .eq('notification_uuid', notificationUUID)
     .maybeSingle();
 
@@ -195,7 +199,9 @@ serve(async (req) => {
     console.error('apple_notification_log lookup error:', logLookupError.message);
   }
 
-  if (existingLog) {
+  // An 'error' row is a delivery whose update failed; Apple's retry is the
+  // second attempt, not a duplicate.
+  if (existingLog && existingLog.status !== 'error') {
     console.log(
       `Duplicate Apple notification uuid=${notificationUUID} ` +
         `(already processed at ${existingLog.processed_at})`,
@@ -262,52 +268,19 @@ serve(async (req) => {
     ? new Date(txInfo.expiresDate).toISOString()
     : null;
 
-  let nextStatus: string | null = null;
-  let cancelAtPeriodEnd: boolean | null = null;
-
-  switch (notificationType) {
-    case 'SUBSCRIBED':
-    case 'DID_RENEW':
-      nextStatus = 'active';
-      cancelAtPeriodEnd = false;
-      break;
-
-    case 'DID_CHANGE_RENEWAL_STATUS':
-      // subtype AUTO_RENEW_DISABLED → cancel-at-period-end true
-      // subtype AUTO_RENEW_ENABLED  → cancel-at-period-end false
-      if (subtype === 'AUTO_RENEW_DISABLED') {
-        cancelAtPeriodEnd = true;
-      } else if (subtype === 'AUTO_RENEW_ENABLED') {
-        cancelAtPeriodEnd = false;
-      } else if (renewalInfo) {
-        cancelAtPeriodEnd = renewalInfo.autoRenewStatus === 0;
-      }
-      // status stays the same — sub is still active until current_period_end
-      break;
-
-    case 'DID_FAIL_TO_RENEW':
-      // Apple is retrying. If subtype === GRACE_PERIOD we leave status active.
-      nextStatus = subtype === 'GRACE_PERIOD' ? 'active' : 'past_due';
-      break;
-
-    case 'GRACE_PERIOD_EXPIRED':
-    case 'EXPIRED':
-      nextStatus = 'expired';
-      break;
-
-    case 'REVOKE':
-    case 'REFUND':
-      nextStatus = 'canceled';
-      cancelAtPeriodEnd = true;
-      break;
-
-    default:
-      // Unknown / unhandled — log and ack
-      console.log(
-        `Unhandled Apple notification type=${notificationType}, ` +
-          `subtype=${subtype ?? 'none'}, uuid=${notificationUUID}`,
-      );
-      break;
+  // EXPIRED and GRACE_PERIOD_EXPIRED report 'expired', which the patch stores
+  // as 'canceled' + canceled_at; the table's CHECK has no 'expired' (XPLAT-017).
+  const { nextStatus, cancelAtPeriodEnd } = appleNotificationTransition(
+    notificationType,
+    subtype,
+    renewalInfo,
+  );
+  if (!(APPLE_HANDLED_NOTIFICATION_TYPES as readonly string[]).includes(notificationType)) {
+    // Unknown / unhandled - log and ack
+    console.log(
+      `Unhandled Apple notification type=${notificationType}, ` +
+        `subtype=${subtype ?? 'none'}, uuid=${notificationUUID}`,
+    );
   }
 
   // ---------------------------------------------------------------------
@@ -324,14 +297,16 @@ serve(async (req) => {
     .eq('platform', 'ios')
     .eq('apple_original_transaction_id', originalTransactionId);
 
+  // A failed lookup is not "no row": answering 200 on it would drop the
+  // notification for good, so it is handled as a failed update.
+  let updateError: string | null = null;
   if (subLookupError) {
     console.error('user_subscriptions lookup error:', subLookupError.message);
+    updateError = `lookup: ${subLookupError.message}`;
   }
 
   const matchedRows: Array<{ id: string; user_id: string }> = subRows ?? [];
   const subRow = matchedRows[0] ?? null;
-
-  let updateError: string | null = null;
 
   if (subRow) {
     // Optionally re-resolve plan_id if the product/tier changed
@@ -387,16 +362,33 @@ serve(async (req) => {
   // ---------------------------------------------------------------------
   // Persist the notification log for idempotency + audit
   // ---------------------------------------------------------------------
-  await supabase.from('apple_notification_log').insert({
-    notification_uuid: notificationUUID,
-    notification_type: notificationType,
-    subtype: subtype ?? null,
-    original_transaction_id: originalTransactionId,
-    user_subscription_id: subRow?.id ?? null,
-    processed_at: new Date().toISOString(),
-    status: updateError ? 'error' : subRow ? 'applied' : 'no_match',
-    error_message: updateError,
-  });
+  // A failed update is logged as 'error' and answered 500, so Apple retries it
+  // (XPLAT-017: an answer of 200 here meant a refused expiry was never
+  // retried). The retry finds the 'error' row, is not treated as a duplicate,
+  // and replaces it on notification_uuid.
+  const { error: logWriteError } = await supabase.from('apple_notification_log').upsert(
+    {
+      notification_uuid: notificationUUID,
+      notification_type: notificationType,
+      subtype: subtype ?? null,
+      original_transaction_id: originalTransactionId,
+      user_subscription_id: subRow?.id ?? null,
+      processed_at: new Date().toISOString(),
+      status: updateError ? 'error' : subRow ? 'applied' : 'no_match',
+      error_message: updateError,
+    },
+    { onConflict: 'notification_uuid' },
+  );
+  if (logWriteError) {
+    console.error(`apple_notification_log write failed for uuid=${notificationUUID}:`, logWriteError.message);
+  }
+
+  if (updateError) {
+    return new Response(JSON.stringify({ error: 'Subscription update failed' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
 
   return new Response(JSON.stringify({ ok: true }), {
     status: 200,

@@ -6,12 +6,15 @@
  */
 import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
 import {
+  appleNotificationTransition,
+  appleReceiptState,
   appleTrialColumns,
   buildNotificationPatch,
   buildReceiptSubscriptionRow,
   isAppleFreeTrial,
 } from "./appleSubscriptionRow.ts";
 
+const REPO = new URL("../../../", import.meta.url);
 const PURCHASED = Date.UTC(2025, 11, 1, 15, 0, 0);
 const EXPIRES = Date.UTC(2025, 11, 8, 15, 0, 0);
 const NOW = new Date(Date.UTC(2025, 11, 1, 15, 0, 5));
@@ -68,7 +71,7 @@ Deno.test("a trial with no purchaseDate writes nothing rather than a guessed sta
 
 const receiptInput = {
   userId: "6f1c2d3e-4a5b-4c6d-8e7f-0123456789ab",
-  status: "active",
+  status: "active" as const,
   transactionId: "2000000111",
   appleOriginalId: "2000000100",
   planId: "plan-insider",
@@ -146,9 +149,72 @@ Deno.test("notifications: null status and cancel flag are left unchanged, as bef
   );
 });
 
-// --- contract: both iOS writers build their write with these builders ------
+// --- XPLAT-017: an expiry is stored as canceled, never 'expired' -----------
 
-const REPO = new URL("../../../", import.meta.url);
+Deno.test("receipt state: expired once expiresDate has passed, active before", () => {
+  assertEquals(appleReceiptState(NOW.getTime() - 1, NOW.getTime()), "expired");
+  assertEquals(appleReceiptState(NOW.getTime() + 1, NOW.getTime()), "active");
+  assertEquals(appleReceiptState(undefined, NOW.getTime()), "active");
+});
+
+Deno.test("validate-ios-receipt: an expired receipt writes canceled with canceled_at", () => {
+  const row = buildReceiptSubscriptionRow({ ...receiptInput, status: "expired", tx: paidTx });
+  assertEquals(row.status, "canceled");
+  assertEquals(row.canceled_at, NOW.toISOString());
+});
+
+Deno.test("validate-ios-receipt: an active receipt leaves canceled_at alone", () => {
+  assertFalse("canceled_at" in buildReceiptSubscriptionRow({ ...receiptInput, tx: paidTx }));
+});
+
+Deno.test("notifications: the transition table is what the webhook applied before, expiry aside", () => {
+  const cases: Array<[string, string | undefined, { autoRenewStatus: number } | null, unknown]> = [
+    ["SUBSCRIBED", undefined, null, { nextStatus: "active", cancelAtPeriodEnd: false }],
+    ["DID_RENEW", undefined, null, { nextStatus: "active", cancelAtPeriodEnd: false }],
+    ["DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", null, { nextStatus: null, cancelAtPeriodEnd: true }],
+    ["DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_ENABLED", null, { nextStatus: null, cancelAtPeriodEnd: false }],
+    ["DID_CHANGE_RENEWAL_STATUS", undefined, { autoRenewStatus: 0 }, { nextStatus: null, cancelAtPeriodEnd: true }],
+    ["DID_CHANGE_RENEWAL_STATUS", undefined, null, { nextStatus: null, cancelAtPeriodEnd: null }],
+    ["DID_FAIL_TO_RENEW", "GRACE_PERIOD", null, { nextStatus: "active", cancelAtPeriodEnd: null }],
+    ["DID_FAIL_TO_RENEW", undefined, null, { nextStatus: "past_due", cancelAtPeriodEnd: null }],
+    ["EXPIRED", "VOLUNTARY", null, { nextStatus: "expired", cancelAtPeriodEnd: null }],
+    ["GRACE_PERIOD_EXPIRED", undefined, null, { nextStatus: "expired", cancelAtPeriodEnd: null }],
+    ["REFUND", undefined, null, { nextStatus: "canceled", cancelAtPeriodEnd: true }],
+    ["REVOKE", undefined, null, { nextStatus: "canceled", cancelAtPeriodEnd: true }],
+    ["PRICE_INCREASE", undefined, null, { nextStatus: null, cancelAtPeriodEnd: null }],
+  ];
+  for (const [type, subtype, renewal, expected] of cases) {
+    assertEquals(appleNotificationTransition(type, subtype, renewal), expected, `${type}/${subtype}`);
+  }
+});
+
+Deno.test("notifications: EXPIRED patches canceled + canceled_at, never 'expired'", () => {
+  const patch = buildNotificationPatch({
+    tx: paidTx,
+    productId: paidTx.productId,
+    nextStatus: "expired",
+    cancelAtPeriodEnd: null,
+    now: NOW,
+  });
+  assertEquals(patch.status, "canceled");
+  assertEquals(patch.canceled_at, NOW.toISOString());
+});
+
+Deno.test("appstore-server-notifications-v2 answers 500 on a failed update, so Apple retries", async () => {
+  const src = await Deno.readTextFile(
+    new URL("supabase/functions/appstore-server-notifications-v2/index.ts", REPO),
+  );
+  assert(/if \(updateError\) \{\s*return new Response\([^)]*\), \{\s*status: 500/.test(src));
+  // The retry must not be swallowed as a duplicate of the 'error' log row.
+  assert(src.includes("existingLog && existingLog.status !== 'error'"));
+  assert(src.includes("onConflict: 'notification_uuid'"));
+  // And no writer spells the refused status itself.
+  assertFalse(/=\s*'expired'/.test(src));
+  const receipt = await Deno.readTextFile(new URL("supabase/functions/validate-ios-receipt/index.ts", REPO));
+  assertFalse(/=\s*'expired'/.test(receipt));
+});
+
+// --- contract: both iOS writers build their write with these builders ------
 
 for (const [fn, builder] of [
   ["validate-ios-receipt", "buildReceiptSubscriptionRow"],
