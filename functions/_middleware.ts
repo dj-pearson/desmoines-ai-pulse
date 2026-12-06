@@ -21,6 +21,8 @@ import {
 import { safeHttpUrl } from "../src/lib/safeUrl";
 import { restaurantReviewCount } from "../src/lib/googleFacts";
 import { isRestaurantPseoSlug } from "../src/pseo/restaurantAreaSlugs";
+import { isKnownPseoPath } from "../src/pseo/pseoPath";
+import { matchesAppRoute } from "../src/lib/appRoutes";
 import { markdownToPlainText } from "../src/lib/aiText";
 import { seriesForEvent, seriesPath } from "../src/lib/eventSeries";
 import { brandedTitle, staticPageMeta, type StaticPageMeta } from "../src/lib/staticPageMeta";
@@ -1092,6 +1094,57 @@ async function publishedRestaurantAreaPage(
 }
 
 /**
+ * WEB-SEO-076: whether a published pseo_pages row has this exact path as its
+ * slug. true/false, or "error" when the read failed.
+ */
+export async function publishedPseoPageExists(
+  base: string,
+  anon: string,
+  pathname: string,
+): Promise<boolean | "error"> {
+  const rows = await sbGet(
+    base,
+    anon,
+    `pseo_pages?slug=eq.${encodeURIComponent(pathname)}&is_published=eq.true&select=slug&limit=1`,
+  );
+  if (!rows) return "error";
+  return rows.length > 0;
+}
+
+export type UnknownPathPlan =
+  | { action: "pass" }
+  | { action: "unavailable"; status: 200; cacheControl: "no-store" }
+  | { action: "missing"; status: 404; cacheControl: string };
+
+/**
+ * WEB-SEO-076: what to answer when the homepage shell is about to be served at
+ * a path that is not an entity detail, a prerendered page or a static page.
+ *
+ * It used to be 200 with a self-canonical for every such path, so a typo, a
+ * dead inbound link or /festivals/anything became an indexable copy of the
+ * homepage for every crawler that runs no JavaScript. The client answers the
+ * same paths with NotFound, so the edge now agrees with it:
+ *
+ *   - an explicit App.tsx route is a real page: unchanged ("pass");
+ *   - a path PseoRoutePage would reject before any read is a 404;
+ *   - a taxonomy-valid pSEO path is a page only when a published row has it.
+ *     A failed read, or no credentials to read with, is not a miss: nothing is
+ *     known, so it keeps the 200 (uncached when the read failed).
+ */
+export async function unknownPathPlan(
+  pathname: string,
+  lookup: ((pathname: string) => Promise<boolean | "error">) | null,
+): Promise<UnknownPathPlan> {
+  if (matchesAppRoute(pathname)) return { action: "pass" };
+  const missing = { action: "missing", status: 404, cacheControl: "public, max-age=300" } as const;
+  if (!isKnownPseoPath(pathname)) return missing;
+  if (!lookup) return { action: "pass" };
+  const published = await lookup(pathname);
+  if (published === "error") return { action: "unavailable", status: 200, cacheControl: "no-store" };
+  return published ? { action: "pass" } : missing;
+}
+
+/**
  * SEO-065: the shell for /restaurants/<area> when it missed the prerender. It
  * was answered as a missing restaurant (404, noindex) because the detail
  * route's lookup found no restaurant called "ankeny". It now carries the pSEO
@@ -1257,6 +1310,25 @@ export function selfCanonicalRewrites(pageUrl: string): SelfCanonicalRewrite[] {
     { selector: 'meta[property="og:url"]', set: "content", to: pageUrl },
     { selector: 'script[type="application/ld+json"]', remove: true },
   ];
+}
+
+/**
+ * The shell for a page that does not exist: 404 or 410, noindex in the meta
+ * and the header, canonical at the requested URL (WEB-SEO-030, WEB-SEO-076).
+ */
+function missingShell(shell: Response, pageUrl: string, status: number, cacheControl: string): Response {
+  const rewritten = new HTMLRewriter()
+    .on('link[rel="canonical"]', new AttrSetter("href", pageUrl))
+    .on('meta[name="robots"]', new AttrSetter("content", "noindex, follow"))
+    .transform(shell);
+  return new Response(rewritten.body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "X-Robots-Tag": "noindex",
+      "Cache-Control": cacheControl,
+    },
+  });
 }
 
 function withSelfCanonical(shell: Response, pageUrl: string): Response {
@@ -1468,20 +1540,7 @@ export async function onRequest(context: EventContext) {
           // 410. Both used to answer 200 with a self-canonical, which under
           // include ["/*"] made every one of them an indexable duplicate of the
           // homepage.
-          if (plan.action === "missing") {
-            const rewritten = new HTMLRewriter()
-              .on('link[rel="canonical"]', new AttrSetter("href", pageUrl))
-              .on('meta[name="robots"]', new AttrSetter("content", "noindex, follow"))
-              .transform(passthrough());
-            return new Response(rewritten.body, {
-              status: plan.status,
-              headers: {
-                "Content-Type": "text/html; charset=utf-8",
-                "X-Robots-Tag": "noindex",
-                "Cache-Control": plan.cacheControl,
-              },
-            });
-          }
+          if (plan.action === "missing") return missingShell(passthrough(), pageUrl, plan.status, plan.cacheControl);
 
           // Resolved, but it missed the prerender budget. Keep the 200 and give
           // it its own identity instead of the homepage's (WEB-SEO-030 AC3).
@@ -1497,7 +1556,22 @@ export async function onRequest(context: EventContext) {
         return new Response(rewritten.body, { status: response.status, headers: response.headers });
       }
 
-      // Any other shell-at-a-non-root-path: unchanged behaviour.
+      // Any other shell-at-a-non-root-path: a 404 unless App.tsx has a route
+      // for it or it is a published pSEO page (WEB-SEO-076).
+      const env = context.env as Record<string, string | undefined>;
+      const sbBase = env.VITE_SUPABASE_URL || env.SUPABASE_URL;
+      const sbAnon = env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY;
+      const unknown = await unknownPathPlan(
+        pathname,
+        sbBase && sbAnon ? (p) => publishedPseoPageExists(sbBase, sbAnon, p) : null,
+      );
+      if (unknown.action === "missing") return missingShell(passthrough(), pageUrl, unknown.status, unknown.cacheControl);
+      if (unknown.action === "unavailable") {
+        const rewritten = withSelfCanonical(passthrough(), pageUrl);
+        const headers = new Headers(rewritten.headers);
+        headers.set("Cache-Control", unknown.cacheControl);
+        return new Response(rewritten.body, { status: unknown.status, headers });
+      }
       return withSelfCanonical(passthrough(), pageUrl);
     } catch {
       // Never fail the page for a meta rewrite. Worst case is the previous
