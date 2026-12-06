@@ -27,6 +27,8 @@ export const PAID_CAMPAIGN_STATUS = "pending_creative";
 /** The part of a Stripe Checkout Session these functions read. */
 export interface CheckoutSessionLike {
   id: string;
+  /** 'open', 'complete' or 'expired'. */
+  status?: string | null;
   payment_status?: string | null;
   amount_total?: number | null;
   currency?: string | null;
@@ -58,14 +60,31 @@ export type CampaignPaymentDecision =
  * UPDATE's WHERE clause, not here, because only the database can make it
  * atomic. This is the half the database cannot see: whether Stripe says the
  * money arrived.
+ *
+ * WEB-ADS-052. A 100 percent promotion code is the only way to comp a
+ * campaign (there is no admin price override), and Stripe completes such a
+ * checkout with payment_status 'no_payment_required', not 'paid'. Requiring
+ * 'paid' left every comped campaign in pending_payment for good:
+ * create-campaign-checkout refuses a completed session as ALREADY_PAID, and
+ * the expiry handler never fires for it. That status advances only when
+ * Stripe also says the total was zero and the session is complete, so an open
+ * session, or a non-zero total reporting it, still does not. 'unpaid' (an
+ * async method that has not settled) never advances.
  */
 export function campaignPaymentDecision(
-  session: Pick<CheckoutSessionLike, "payment_status">,
+  session: Pick<CheckoutSessionLike, "payment_status" | "amount_total" | "status">,
   campaignId: string | null | undefined,
 ): CampaignPaymentDecision {
   if (!campaignId) return { advance: false, reason: "no_campaign" };
-  if (session.payment_status !== "paid") return { advance: false, reason: "not_paid" };
-  return { advance: true };
+  if (session.payment_status === "paid") return { advance: true };
+  if (
+    session.payment_status === "no_payment_required" &&
+    session.amount_total === 0 &&
+    session.status === "complete"
+  ) {
+    return { advance: true };
+  }
+  return { advance: false, reason: "not_paid" };
 }
 
 /**
