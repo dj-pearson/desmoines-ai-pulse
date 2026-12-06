@@ -80,7 +80,14 @@ function sources(dir) {
 // (publish-weekend-article.ts, publish-new-restaurants-article.ts) import their
 // builders from src/lib, and a builder whose only runtime caller is a publish
 // script is live code, not a dead twin. scripts/__tests__ still counts as a test.
-const files = [...sources(join(ROOT, 'src')), ...sources(join(ROOT, 'scripts'))];
+// functions/ is the Cloudflare Pages Functions tree: functions/_middleware.ts runs on
+// every request and imports src/lib/appRoutes.ts, which this check called dead
+// while it was the only thing deciding which paths answer 404.
+const files = [
+  ...sources(join(ROOT, 'src')),
+  ...sources(join(ROOT, 'scripts')),
+  ...sources(join(ROOT, 'functions')),
+];
 if (files.length === 0) {
   console.error('[dead-lib] no sources found - refusing to pass.');
   process.exit(1);
