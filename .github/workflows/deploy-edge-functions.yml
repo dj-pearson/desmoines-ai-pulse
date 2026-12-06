@@ -55,9 +55,16 @@ jobs:
           # Need the previous commit to diff against for push events.
           fetch-depth: 2
 
+      # Pinned, not `latest` (WEB-CI-041). CLI 3.0.0 shipped 2026-11-02 and made
+      # every hosted change ask for confirmation; with no terminal to ask, each
+      # deploy printed "Confirmation required ... Re-run with --yes" and failed,
+      # so every push to main from that day on deployed nothing. A floating
+      # version lets the next major change the deploy contract under us again.
+      # To move it: read the new version's `functions deploy --help`, then
+      # change this and the deploy flags below in one commit.
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
 
       # SUPABASE_ACCESS_TOKEN is a NEW secret this workflow introduces - the repo
       # had no edge-function deploy, so nothing needed it before. Without this
@@ -152,7 +159,10 @@ jobs:
             # invisible in an exit code.
             jwt=$(awk -v f="[functions.$fn]" '$0==f{found=1;next} /^\[/{found=0} found&&/verify_jwt/{print $3}' supabase/config.toml)
             echo "::group::$fn (verify_jwt=${jwt:-default})"
-            if supabase functions deploy "$fn" --project-ref "${{ steps.plan.outputs.ref }}"; then
+            # --yes is the only consent CLI 3 accepts from a run with no
+            # terminal (SUPABASE_YES in the shell is the other). --remote
+            # replaces --project-ref, which 3.x warns is removed in v4.
+            if supabase functions deploy "$fn" --remote="${{ steps.plan.outputs.ref }}" --yes; then
               echo "deployed $fn"
             else
               echo "::error title=Deploy failed::$fn"
