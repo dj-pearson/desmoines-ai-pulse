@@ -1,63 +1,72 @@
 package com.desmoines.aipulse.data.model
 
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Instant
-import java.time.LocalDateTime
 
 /**
- * AND-AUDIT-036: business_hours are Des Moines hours, so open/closed is read on
- * the Central wall clock whatever zone the phone is in.
+ * AND-AUDIT-047 on the model: a restaurants row decodes hours_json and
+ * business_status, and isOpenAt reads them on the Central clock (AND-AUDIT-036)
+ * whatever zone the phone is in.
+ *
+ * The row is the Fixture Corner Bistro restaurant from tests/business-hub.spec.ts
+ * (Monday 11 AM - 9 PM), with the shape supabase/functions/_shared/placeHours.ts
+ * writes, including keys the app does not read (source, fetchedAt).
  */
 class RestaurantOpenNowTest {
 
-    private fun restaurant(vararg hours: Pair<String, String>) = Restaurant(
-        id = "r1",
-        name = "Test Kitchen",
-        businessHours = buildJsonObject { hours.forEach { (day, value) -> put(day, JsonPrimitive(value)) } },
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun row(status: String = "open", businessStatus: String = "OPERATIONAL") = json.decodeFromString<Restaurant>(
+        """
+        {"id":"r1","name":"Fixture Corner Bistro","slug":"fixture-corner-bistro",
+         "status":"$status","business_status":"$businessStatus",
+         "hours_json":{"version":1,"timeZone":"America/Chicago","source":"google-places",
+           "fetchedAt":"2026-11-01T09:41:00Z",
+           "periods":[{"open":{"day":1,"hour":11,"minute":0},"close":{"day":1,"hour":21,"minute":0}}],
+           "weekdayDescriptions":["Monday: 11:00 AM - 9:00 PM"]},
+         "business_hours":{"monday":"00:00 - 23:59"}}
+        """.trimIndent(),
     )
 
     @Test
-    fun `02_00 UTC Saturday reads Friday evening hours in Des Moines`() {
-        // 2026-11-07 is a Saturday; 02:00 UTC is 8pm Friday 2026-11-06 in CST.
-        val r = restaurant("friday" to "17:00 - 22:00", "saturday" to "closed")
-        assertEquals(true, r.isOpenAt(Instant.parse("2026-11-07T02:00:00Z")))
+    fun `hours_json decides, not the old business_hours key`() {
+        // 2026-11-09 is a Monday. 02:00 UTC Tuesday is 8pm Monday in CST: open.
+        assertEquals(true, row().isOpenAt(Instant.parse("2026-11-10T02:00:00Z")))
+        // 04:00 UTC Tuesday is 10pm Monday Central: shut at 9pm. A business_hours
+        // reader would have said open all day.
+        assertEquals(false, row().isOpenAt(Instant.parse("2026-11-10T04:00:00Z")))
     }
 
     @Test
-    fun `02_00 UTC under daylight time is 9pm Central the previous weekday`() {
-        // 2026-07-08 is a Wednesday; 02:00 UTC is 9pm Tuesday 2026-07-07 in CDT.
-        val r = restaurant("tuesday" to "11:00 - 21:30", "wednesday" to "closed")
-        assertEquals(true, r.isOpenAt(Instant.parse("2026-07-08T02:00:00Z")))
+    fun `the Central weekday decides, not the UTC one`() {
+        // 2026-11-09T16:30Z is 10:30am Monday Central: not open yet, opens at 11.
+        val r = row()
+        assertEquals(OpenStatus.Closed("11 AM"), r.openStatus(Instant.parse("2026-11-09T16:30:00Z")))
+        // 2026-11-09T03:00Z is 9pm Sunday Central; the UTC Monday must not count.
+        assertEquals(false, r.isOpenAt(Instant.parse("2026-11-09T03:00:00Z")))
     }
 
     @Test
-    fun `the Central minute decides closing, not the UTC minute`() {
-        // 2026-11-07T04:30Z is 10:30pm Friday Central; the place shut at 22:00.
-        val r = restaurant("friday" to "17:00 - 22:00", "saturday" to "00:00 - 23:59")
-        assertEquals(false, r.isOpenAt(Instant.parse("2026-11-07T04:30:00Z")))
+    fun `a closed business_status or lifecycle overrides the hours`() {
+        val monday8pm = Instant.parse("2026-11-10T02:00:00Z")
+        assertEquals(false, row(businessStatus = "CLOSED_TEMPORARILY").isOpenAt(monday8pm))
+        assertEquals(false, row(status = "permanently_closed").isOpenAt(monday8pm))
     }
 
     @Test
-    fun `overnight hours still span midnight on the Central clock`() {
-        // 2026-11-07T07:00Z is 1am Saturday Central; by the iOS rule the day's own
-        // 18:00 - 02:00 entry covers it. Read as 7am UTC it would be closed.
-        val r = restaurant("saturday" to "6:00 PM - 2:00 AM")
-        assertEquals(true, r.isOpenAt(Instant.parse("2026-11-07T07:00:00Z")))
+    fun `a row with no hours is unknown`() {
+        val r = Restaurant(id = "r2", name = "No Hours")
+        assertNull(r.isOpenAt(Instant.parse("2026-11-10T02:00:00Z")))
+        assertEquals("Hours unknown", r.openStatusText)
     }
 
     @Test
-    fun `local evaluation keeps closed, missing and malformed hours apart`() {
-        val friday8pm = LocalDateTime.of(2026, 11, 6, 20, 0)
-        assertFalse(restaurant("friday" to "Closed").isOpenAtLocal(friday8pm)!!)
-        assertNull(restaurant("monday" to "11:00 - 21:00").isOpenAtLocal(friday8pm))
-        assertNull(restaurant("friday" to "all day").isOpenAtLocal(friday8pm))
-        assertNull(Restaurant(id = "r2", name = "No Hours").isOpenAt(Instant.parse("2026-11-07T02:00:00Z")))
-        assertTrue(restaurant("friday" to "11:00 AM - 9:00 PM").isOpenAtLocal(friday8pm)!!)
+    fun `a garbage hours_json still decodes the row`() {
+        val r = json.decodeFromString<Restaurant>("""{"id":"r3","name":"Place","hours_json":"garbage"}""")
+        assertEquals("Place", r.name)
+        assertNull(r.isOpenAt(Instant.parse("2026-11-10T02:00:00Z")))
     }
 }

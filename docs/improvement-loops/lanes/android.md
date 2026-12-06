@@ -8,6 +8,23 @@
 
 ## Handoff
 
+AND-AUDIT-047 (restaurant hours column) slice 1 of 2 landed 2026-12-06: Restaurant decodes hours_json and
+business_status (business_hours and dietary_options, neither a restaurants column, are gone) and
+data/model/RestaurantHours.kt ports iOS RestaurantHours (periods to weekly intervals, merge, Central week
+minute, closing-soon, next-opening label, CLOSED_* and unvisitable-lifecycle overrides). isOpenNow/isOpenAt
+keep their Boolean? shape, so the list badge and both Open now filters pick it up unchanged; openStatusText
+now reads the web/iOS line ("Open until 10 PM"). Slice 2 is what remains:
+  - AC3: move the hours_json cases into one fixture file (e.g. a JSON under scripts/ or tests/fixtures) that
+    RestaurantHoursTest.kt and iOS RestaurantHoursTests.swift both read, so the two cannot drift.
+  - AC4: extend scripts/check-mobile-schema-usage.mjs to read @SerialName in android data/model and CodingKeys
+    in ios Models against scripts/db-snapshot.json, with a per-model allowlist and a committed baseline.
+    The snapshot lacks restaurants.hours_json and business_status (types.ts has both), so they belong on the
+    allowlist or the snapshot needs a refresh first.
+  - AC5 device check: with the Dining tab never opened, adb am start https://desmoinesinsider.com/restaurants/open-now
+    and confirm the list is non-empty during Central business hours and rows show Open/Closed badges. The
+    trap: if every row is unknown, logcat a row's JSON; a select() that names columns would drop hours_json
+    (the direct read and get_rotated_restaurants both return the whole row today).
+
 XPLAT-012 (Android Apple Sign-In) is code-complete; two things close it, and neither is code:
 
 1. Owner step: the hosted Supabase project's redirect allowlist (Auth > URL Configuration) must accept
@@ -249,3 +266,4 @@ ParallaxHeroHeader.swift, BrandedRefreshView.swift); they are iOS-lane files and
 | 2026-11-16 | AND-AUDIT-046 | this commit | /events/date-night opens a native Search with the web's DATE_NIGHT_FILTER over 14 Central days, evenings only unless ?time=all, and a removable chip (was the in-app web view); matches iOS IOS-AUDIT-008. 8 new DateNightFilterTest and 2 new DeepLinkPendingFilterTest JVM tests pass, 86/86 across six util suites on a stub harness (kotlinc 2.2.10, JUnit 5.10); a mutation routing date-night back to the web and counting no-time rows as evenings fails exactly 2. New vitest androidDateNightParity 5/5, src/lib/__tests__ 2273/2273, check-mobile-schema OK. SearchViewModel, SearchScreen, EventsRemoteDataSource and app module not compiled (no Android SDK); instrumented DeepLinkHandlerTest updated, not run; no device check |
 | 2026-11-16 | AND-AUDIT-017 | this commit | Deleted the 14 cosmetic/superseded orphans from the AC2 triage (6 whole files, AppTypography.kt, GlassCard, BrandDestructiveButton; 968 lines). A static check over android/app/src finds 0 remaining references to any removed name and 0 unresolved com.desmoines.aipulse imports across 1305 (a planted reference fails it); the orphan scan drops 49 -> 35, the rest being revenue surfaces, wire-up candidates, tokens and scan false positives. Not compiled (no Android SDK); no device check needed (nothing reachable changed) |
 | 2026-11-16 | AND-AUDIT-017 | this commit | Slice 2: the search-suggestion and onboarding "wire-up candidates" were duplicates of UI SearchScreen and OnboardingScreen already render inline, so SearchSuggestions.kt and three OnboardingPage.kt composables are deleted (355 lines net) and PermissionPrimingCard moves to its own file. Static check over android/app/src: 0 references to any removed name; 1305 project imports, the only unresolved being generated R/BuildConfig (11, same as before), and a planted import of a removed name fails it; orphan scan 35 -> 27, the rest being revenue surfaces, entranceAnimation, tokens and scan false positives. Not compiled (no Android SDK); no device check needed (nothing reachable changed) |
+| 2026-12-06 | AND-AUDIT-047 | this commit | Slice 1 of 2: Restaurant decodes hours_json + business_status (was business_hours, a business_profiles column, so every row was unknown and Open now emptied the list); new RestaurantHours.kt ports iOS RestaurantHours. 16 JVM tests (11 RestaurantHoursTest mirroring the iOS cases, 5 RestaurantOpenNowTest decoding the tests/business-hub.spec.ts row) pass on a stub harness (kotlinc 2.2.10, kotlinx-serialization 1.7.3 plugin and runtime, JUnit 5.10); decoding business_hours again fails 2, a UTC clock fails 6. check-mobile-schema OK. App module not compiled (no Android SDK); no device check |
