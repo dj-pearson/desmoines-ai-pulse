@@ -34,6 +34,7 @@
 import { serve } from 'https://deno.land/std@0.190.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import { verifyAppleJWS } from '../_shared/appleJws.ts';
+import { buildNotificationPatch } from '../_shared/appleSubscriptionRow.ts';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -84,6 +85,12 @@ interface AppleTransactionInfo {
   revocationDate?: number;
   type: string;
   inAppOwnershipType: string;
+  /** milliseconds; anchors trial_start for an introductory free trial (XPLAT-022). */
+  purchaseDate?: number;
+  /** 1 introductory, 2 promotional, 3 offer code, 4 win-back. */
+  offerType?: number;
+  /** FREE_TRIAL, PAY_AS_YOU_GO or PAY_UP_FRONT (App Store Server API 1.10+). */
+  offerDiscountType?: string;
 }
 
 interface AppleRenewalInfo {
@@ -327,16 +334,8 @@ serve(async (req) => {
   let updateError: string | null = null;
 
   if (subRow) {
-    const update: Record<string, unknown> = {
-      updated_at: new Date().toISOString(),
-    };
-    if (nextStatus !== null) update.status = nextStatus;
-    if (cancelAtPeriodEnd !== null) update.cancel_at_period_end = cancelAtPeriodEnd;
-    if (expiresAt) update.current_period_end = expiresAt;
-    if (txInfo?.transactionId) update.apple_transaction_id = txInfo.transactionId;
-    if (productId) update.apple_product_id = productId;
-
     // Optionally re-resolve plan_id if the product/tier changed
+    let planId: string | null = null;
     if (tier) {
       const { data: plan } = await supabase
         .from('subscription_plans')
@@ -344,8 +343,19 @@ serve(async (req) => {
         .ilike('name', `%${tier}%`)
         .limit(1)
         .single();
-      if (plan?.id) update.plan_id = plan.id;
+      planId = plan?.id ?? null;
     }
+
+    // A SUBSCRIBED under an introductory free trial also writes
+    // trial_start/trial_end, which the web trial guard counts (XPLAT-022).
+    const update = buildNotificationPatch({
+      tx: txInfo,
+      productId,
+      nextStatus,
+      cancelAtPeriodEnd,
+      planId,
+      now: new Date(),
+    });
 
     const { error: updErr } = await supabase
       .from('user_subscriptions')

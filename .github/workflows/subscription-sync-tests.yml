@@ -576,6 +576,10 @@ jobs:
       # WEB-SEC-051. Sandbox (TestFlight) purchases wrote the same premium row
       # as paid ones. Pins the allowlist + IOS_SANDBOX_ENFORCE rules.
       - run: deno test supabase/functions/_shared/appleSandboxPolicy.test.ts
+      # XPLAT-022. No iOS writer set trial_start, so an App Store free trial
+      # did not stop a second 7-day web trial. Pins the offerType 1 rule and
+      # that both iOS writers build their write with the shared builders.
+      - run: deno test --allow-read supabase/functions/_shared/appleSubscriptionRow.test.ts
       # The App Store notifications webhook checked only that the LAST x5c
       # cert was Apple's root and verified the JWS with the FIRST, so a
       # self-made leaf with Apple's public root appended passed and could
