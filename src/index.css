@@ -549,6 +549,18 @@ All colors MUST be HSL. Touch targets minimum 44px.
     }
   }
 
+  /* StickyMobileCTA (lg:hidden) sits at bottom-16 with .safe-area-bottom
+     padding, a button row (2.25rem, or 44px on a touch screen via
+     coarse:min-h), .75rem top padding and a 1px border, so its top edge is at
+     most 7.5rem + 1px + max(1rem, inset) up from the viewport bottom.
+     Floating buttons with this class clear it while StickyMobileCTA has set
+     data-sticky-cta on <html> (WEB-UX-081). */
+  @media (max-width: 1023.98px) {
+    html[data-sticky-cta] .above-sticky-cta {
+      bottom: calc(8rem + max(1rem, env(safe-area-inset-bottom)));
+    }
+  }
+
   /* Content-visibility for below-the-fold sections */
   .cv-auto {
     content-visibility: auto;

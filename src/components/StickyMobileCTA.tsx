@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   ExternalLink,
   CalendarPlus,
@@ -41,18 +43,51 @@ const iconMap = {
   share: Share2,
 };
 
+/**
+ * Set on <html> while a bar is on screen. AccessibilityWidget and BackToTop
+ * carry the `float-above-sticky-cta` class, which index.css lifts above the
+ * bar below lg; without it both sat on the bar's buttons (WEB-UX-081).
+ */
+const STICKY_CTA_ATTRIBUTE = "data-sticky-cta";
+
+// Counted, not a boolean: during a route change the outgoing page's bar can
+// unmount after the incoming page's bar has mounted.
+let mountedBars = 0;
+
+function useStickyCtaFlag(shown: boolean) {
+  useEffect(() => {
+    if (!shown) return;
+    const root = document.documentElement;
+    mountedBars += 1;
+    root.setAttribute(STICKY_CTA_ATTRIBUTE, "");
+    return () => {
+      mountedBars = Math.max(0, mountedBars - 1);
+      if (mountedBars === 0) root.removeAttribute(STICKY_CTA_ATTRIBUTE);
+    };
+  }, [shown]);
+}
+
 export function StickyMobileCTA({
   primaryAction,
   secondaryAction,
 }: StickyMobileCTAProps) {
-  if (!primaryAction && !secondaryAction) return null;
+  const shown = Boolean(primaryAction || secondaryAction);
+  useStickyCtaFlag(shown);
+  if (!shown) return null;
 
   const renderButton = (action: CTAAction, isPrimary: boolean) => {
     const Icon = iconMap[action.icon];
+    // min-w-0 and a truncating label: Button is whitespace-nowrap, so a long
+    // label ("Event listing on catchdesmoines.com") pushed the second button
+    // past the right edge of a 375px screen. The full text stays the name.
+    const className = cn(
+      "flex-1 min-w-0",
+      isPrimary && "bg-[#2D1B69] hover:bg-[#2D1B69]/90 text-white"
+    );
     const buttonContent = (
       <>
         <Icon className="h-4 w-4 mr-2" />
-        {action.label}
+        <span className="truncate">{action.label}</span>
       </>
     );
 
@@ -60,11 +95,7 @@ export function StickyMobileCTA({
       return (
         <Button
           asChild
-          className={
-            isPrimary
-              ? "flex-1 bg-[#2D1B69] hover:bg-[#2D1B69]/90 text-white"
-              : "flex-1"
-          }
+          className={className}
           variant={isPrimary ? "default" : "outline"}
           size="sm"
         >
@@ -81,11 +112,7 @@ export function StickyMobileCTA({
 
     return (
       <Button
-        className={
-          isPrimary
-            ? "flex-1 bg-[#2D1B69] hover:bg-[#2D1B69]/90 text-white"
-            : "flex-1"
-        }
+        className={className}
         variant={isPrimary ? "default" : "outline"}
         size="sm"
         onClick={action.onClick}

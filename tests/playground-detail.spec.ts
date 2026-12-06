@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { installFixtureBackend } from './support/fixtureBackend';
 import { centralDay } from './support/fixtureClock';
+import { expectStickyBarUncovered, skipCookieBanner } from './support/floatingControls';
 
 /**
  * Explore pass 2 WP4: /playgrounds/:slug.
@@ -393,5 +394,15 @@ test.describe('/playgrounds/:slug (explore pass 2 WP4)', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Playground Not Found' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
     await expect(page.locator('meta[name="robots"][content*="noindex"]')).toHaveCount(1);
+  });
+
+  test('on a phone no floating button covers the sticky action bar (WEB-UX-081)', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await skipCookieBanner(page);
+    await installFixtureBackend(page);
+    await installPlayground(page, DOWNTOWN);
+    await page.goto('/playgrounds/fixture-downtown-playground');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expectStickyBarUncovered(page, { expectBackToTop: true });
   });
 });

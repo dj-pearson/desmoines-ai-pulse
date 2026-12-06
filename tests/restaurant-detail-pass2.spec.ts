@@ -13,10 +13,12 @@
  *   - a day the hours text doesn't mention reads "Not listed", not "Closed";
  *   - the title says "Menu" only when there is one;
  *   - "Jump to" on a long menu opens the section it jumps to;
- *   - signing in to claim comes back to this page.
+ *   - signing in to claim comes back to this page;
+ *   - on a phone no floating button covers the sticky Reserve bar (WEB-UX-081).
  */
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { installFixtureBackend } from './support/fixtureBackend';
+import { expectStickyBarUncovered, skipCookieBanner } from './support/floatingControls';
 
 const ID = '77777777-7777-4777-8777-777777777777';
 const NOW = new Date('2026-10-01T22:00:00Z'); // Thu 5:00 PM CDT
@@ -272,5 +274,28 @@ test.describe('restaurant detail, pass 2', () => {
       'href',
       `/auth?redirect=${encodeURIComponent(`/restaurants/${BASE.slug}`)}`,
     );
+  });
+
+  test('on a phone no floating button covers the sticky Reserve bar (WEB-UX-081)', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await skipCookieBanner(page);
+    await setup(page, BASE, { events: [TONIGHT_EVENT] });
+    await page.goto(`/restaurants/${BASE.slug}`);
+    await expect(page.getByRole('heading', { level: 1, name: BASE.name })).toBeVisible();
+    await expect(
+      page.getByRole('toolbar', { name: 'Quick actions' }).getByRole('link', { name: /Reserve/ }),
+    ).toBeVisible();
+    await expectStickyBarUncovered(page, { expectBackToTop: true });
+
+    // At z-[9998] the widget also drew over the open mobile menu. A CSS
+    // locator, since Radix aria-hides it while the sheet is open.
+    const widget = page.locator('button[aria-label="Open accessibility settings"]');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByRole('button', { name: /open navigation menu/i }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(widget).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(widget).toBeVisible();
   });
 });

@@ -63,6 +63,8 @@ export function BackToTop({ showAfter = 500, className }: BackToTopProps) {
         // paints over anything in its band. Sit above it on phones and tablets.
         'fixed right-6 z-50 h-12 w-12 rounded-full shadow-lg',
         'bottom-[calc(5.5rem+env(safe-area-inset-bottom))] lg:bottom-6',
+        // Lifted above a detail page's sticky action bar; see index.css.
+        'above-sticky-cta',
         'transition-transform duration-300 motion-safe:hover:scale-110',
         'bg-primary text-primary-foreground',
         'focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2',
