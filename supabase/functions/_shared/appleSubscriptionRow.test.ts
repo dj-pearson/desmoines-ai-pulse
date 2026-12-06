@@ -12,9 +12,9 @@ import {
   isAppleFreeTrial,
 } from "./appleSubscriptionRow.ts";
 
-const PURCHASED = Date.UTC(2026, 11, 1, 15, 0, 0);
-const EXPIRES = Date.UTC(2026, 11, 8, 15, 0, 0);
-const NOW = new Date(Date.UTC(2026, 11, 1, 15, 0, 5));
+const PURCHASED = Date.UTC(2025, 11, 1, 15, 0, 0);
+const EXPIRES = Date.UTC(2025, 11, 8, 15, 0, 0);
+const NOW = new Date(Date.UTC(2025, 11, 1, 15, 0, 5));
 
 const trialTx = {
   transactionId: "2000000111",
@@ -29,21 +29,21 @@ const paidTx = {
   transactionId: "2000000222",
   productId: "prod_U4oa7Cpn0bRnuo",
   purchaseDate: EXPIRES,
-  expiresDate: Date.UTC(2027, 0, 8, 15, 0, 0),
+  expiresDate: Date.UTC(2026, 0, 8, 15, 0, 0),
 };
 
 Deno.test("an introductory free trial is a trial", () => {
   assert(isAppleFreeTrial(trialTx));
   assertEquals(appleTrialColumns(trialTx), {
-    trial_start: "2026-12-01T15:00:00.000Z",
-    trial_end: "2026-12-08T15:00:00.000Z",
+    trial_start: "2025-12-01T15:00:00.000Z",
+    trial_end: "2025-12-08T15:00:00.000Z",
   });
 });
 
 Deno.test("an introductory offer from a payload without offerDiscountType is read as a trial", () => {
   const { offerDiscountType: _omit, ...older } = trialTx;
   assert(isAppleFreeTrial(older));
-  assertEquals(appleTrialColumns(older).trial_start, "2026-12-01T15:00:00.000Z");
+  assertEquals(appleTrialColumns(older).trial_start, "2025-12-01T15:00:00.000Z");
 });
 
 Deno.test("a paid introductory discount is not a trial", () => {
@@ -77,8 +77,8 @@ const receiptInput = {
 
 Deno.test("validate-ios-receipt: a trial receipt sets trial_start and trial_end", () => {
   const row = buildReceiptSubscriptionRow({ ...receiptInput, tx: trialTx });
-  assertEquals(row.trial_start, "2026-12-01T15:00:00.000Z");
-  assertEquals(row.trial_end, "2026-12-08T15:00:00.000Z");
+  assertEquals(row.trial_start, "2025-12-01T15:00:00.000Z");
+  assertEquals(row.trial_end, "2025-12-08T15:00:00.000Z");
   assertEquals(row.platform, "ios");
 });
 
@@ -96,7 +96,7 @@ Deno.test("validate-ios-receipt: the rest of the row is what the function wrote 
     apple_original_transaction_id: "2000000100",
     apple_product_id: "prod_U4oa7Cpn0bRnuo",
     platform: "ios",
-    current_period_end: "2027-01-08T15:00:00.000Z",
+    current_period_end: "2026-01-08T15:00:00.000Z",
     updated_at: NOW.toISOString(),
     plan_id: "plan-insider",
   });
@@ -116,8 +116,8 @@ Deno.test("notifications: SUBSCRIBED under a free trial sets trial_start and tri
     planId: "plan-insider",
     now: NOW,
   });
-  assertEquals(patch.trial_start, "2026-12-01T15:00:00.000Z");
-  assertEquals(patch.trial_end, "2026-12-08T15:00:00.000Z");
+  assertEquals(patch.trial_start, "2025-12-01T15:00:00.000Z");
+  assertEquals(patch.trial_end, "2025-12-08T15:00:00.000Z");
 });
 
 Deno.test("notifications: DID_RENEW on a paid transaction leaves the trial record alone", () => {
