@@ -53,18 +53,16 @@ npm run dev
 
 ## Development Workflow
 
-### 1. Create a Branch
+### 1. Start from develop
+
+`develop` is the default branch, and it is where all work lands. `main` is production: it changes only when a release PR from `develop` is merged, so nothing you push to `develop` is live until the next release.
 
 ```bash
-# Feature branch
-git checkout -b feature/descriptive-name
-
-# Bug fix branch
-git checkout -b fix/issue-description
-
-# Documentation branch
-git checkout -b docs/what-youre-documenting
+git checkout develop
+git pull
 ```
+
+Maintainers and agents commit to `develop` directly, with no PR. For something large, a short-lived branch off `develop` (`feat/<slug>`, `fix/<slug>`, `docs/<slug>`) is fine; merge it back into `develop` when it is done. Outside contributors open a PR from a fork, and it targets `develop` by default. Never open a PR into `main` from a work branch.
 
 ### 2. Make Changes
 
@@ -90,13 +88,17 @@ npm run validate
 
 Follow the [Commit Message Guidelines](#commit-messages).
 
-### 5. Push and Create PR
+### 5. Push
 
 ```bash
-git push -u origin your-branch-name
+git push origin develop
 ```
 
-Then create a pull request on GitHub.
+CI runs on every push to `develop`. If it goes red, fixing it is the next thing you do.
+
+### 6. Releases
+
+Production is updated by a release, not by a push. `npm run release` prints the title and body of the release PR (`develop` into `main`, titled `Release vX.Y.Z`); merging that PR deploys the site and the edge functions, tags the commit and publishes the GitHub Release. The full sequence is in [CLAUDE.md](./CLAUDE.md), "Cutting a release".
 
 ---
 
