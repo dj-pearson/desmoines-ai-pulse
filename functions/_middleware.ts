@@ -1145,6 +1145,128 @@ export async function unknownPathPlan(
 }
 
 /**
+ * WEB-SEO-076, slice 2: the parameterised App.tsx routes whose page reads one
+ * row by slug and renders "not found" when there is none. matchesAppRoute
+ * passes any slug under them, so a dead /guides/<x> or /outdoors/<x> answered
+ * 200 with a self-canonical, an indexable homepage copy, while the page said
+ * not found.
+ *
+ * Each entry is the read the page's hook makes (src/hooks/useSeasonalGuides,
+ * useVenues, useTeams, useTrails, useItineraries): table, slug column, and the
+ * is_published filter where the hook has one. A row the hook would not return
+ * must not be a 200 here either.
+ */
+export interface ParamRouteLookup {
+  table: string;
+  slug: string;
+  filter: string;
+}
+
+export const PARAM_ROUTES: ReadonlyArray<{ prefix: readonly string[]; table: string; filter: string }> = [
+  { prefix: ["guides"], table: "seasonal_guides", filter: "is_published=eq.true" },
+  { prefix: ["music", "venues"], table: "venues", filter: "" },
+  { prefix: ["outdoors"], table: "trails", filter: "" },
+  { prefix: ["sports"], table: "teams", filter: "" },
+  { prefix: ["itineraries"], table: "curated_itineraries", filter: "is_published=eq.true" },
+];
+
+/** The row lookup a path needs, or null when no slug-read route owns it. */
+export function paramRouteLookup(pathname: string): ParamRouteLookup | null {
+  const segs = pathname.split("/").filter(Boolean);
+  for (const route of PARAM_ROUTES) {
+    if (segs.length !== route.prefix.length + 1) continue;
+    // React Router matches static segments case-insensitively; so does this.
+    if (!route.prefix.every((p, i) => p === segs[i].toLowerCase())) continue;
+    let slug: string;
+    try {
+      // useParams hands the page the decoded segment, and the hook sends that.
+      slug = decodeURIComponent(segs[segs.length - 1]);
+    } catch {
+      // A malformed escape: the page cannot read a row for it either.
+      slug = "";
+    }
+    return { table: route.table, slug, filter: route.filter };
+  }
+  return null;
+}
+
+/** true/false for whether the page's row exists, or "error" when the read failed. */
+export async function paramRouteRowExists(
+  base: string,
+  anon: string,
+  lookup: ParamRouteLookup,
+): Promise<boolean | "error"> {
+  if (!lookup.slug) return false;
+  const filter = lookup.filter ? `&${lookup.filter}` : "";
+  const rows = await sbGet(
+    base,
+    anon,
+    `${lookup.table}?slug=eq.${encodeURIComponent(lookup.slug)}${filter}&select=slug&limit=1`,
+  );
+  if (!rows) return "error";
+  return rows.length > 0;
+}
+
+/**
+ * The five-minute cache resolveEntityCached keeps: a crawler working through
+ * dead slugs is the traffic worth absorbing. A failed read is not cached, and
+ * a cache fault falls through to the live read.
+ */
+export async function paramRouteRowExistsCached(
+  context: Pick<EventContext, "waitUntil">,
+  base: string,
+  anon: string,
+  lookup: ParamRouteLookup,
+): Promise<boolean | "error"> {
+  const key = new Request(
+    `https://slug-resolve.internal/param-v1/${encodeURIComponent(lookup.table)}/${encodeURIComponent(lookup.slug)}`,
+  );
+  const cache = (
+    globalThis as unknown as {
+      caches?: {
+        default?: {
+          match(k: Request): Promise<Response | undefined>;
+          put(k: Request, r: Response): Promise<void>;
+        };
+      };
+    }
+  ).caches?.default;
+  try {
+    const hit = await cache?.match(key);
+    if (hit) return ((await hit.json()) as { exists?: unknown } | null)?.exists === true;
+  } catch {
+    /* fall through to a live lookup */
+  }
+  const exists = await paramRouteRowExists(base, anon, lookup);
+  if (exists === "error") return exists;
+  try {
+    const payload = new Response(JSON.stringify({ exists }), {
+      headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" },
+    });
+    context.waitUntil?.(cache?.put(key, payload));
+  } catch {
+    /* best effort */
+  }
+  return exists;
+}
+
+/**
+ * What to answer for the homepage shell at a slug-read route: "pass" when the
+ * row exists, the path is not one of these routes, or there are no credentials
+ * to look with; 404 on a miss; 200 uncached when the read failed.
+ */
+export async function paramRoutePlan(
+  pathname: string,
+  exists: ((lookup: ParamRouteLookup) => Promise<boolean | "error">) | null,
+): Promise<UnknownPathPlan> {
+  const lookup = paramRouteLookup(pathname);
+  if (!lookup || !exists) return { action: "pass" };
+  const found = await exists(lookup);
+  if (found === "error") return { action: "unavailable", status: 200, cacheControl: "no-store" };
+  return found ? { action: "pass" } : { action: "missing", status: 404, cacheControl: "public, max-age=300" };
+}
+
+/**
  * SEO-065: the shell for /restaurants/<area> when it missed the prerender. It
  * was answered as a missing restaurant (404, noindex) because the detail
  * route's lookup found no restaurant called "ankeny". It now carries the pSEO
@@ -1561,10 +1683,19 @@ export async function onRequest(context: EventContext) {
       const env = context.env as Record<string, string | undefined>;
       const sbBase = env.VITE_SUPABASE_URL || env.SUPABASE_URL;
       const sbAnon = env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY;
-      const unknown = await unknownPathPlan(
+      // A slug-read route (/guides/:slug and the like) is a 404 when the
+      // page's row does not exist; any other path asks unknownPathPlan.
+      const param = await paramRoutePlan(
         pathname,
-        sbBase && sbAnon ? (p) => publishedPseoPageExists(sbBase, sbAnon, p) : null,
+        sbBase && sbAnon ? (l) => paramRouteRowExistsCached(context, sbBase, sbAnon, l) : null,
       );
+      const unknown =
+        param.action !== "pass"
+          ? param
+          : await unknownPathPlan(
+              pathname,
+              sbBase && sbAnon ? (p) => publishedPseoPageExists(sbBase, sbAnon, p) : null,
+            );
       if (unknown.action === "missing") return missingShell(passthrough(), pageUrl, unknown.status, unknown.cacheControl);
       if (unknown.action === "unavailable") {
         const rewritten = withSelfCanonical(passthrough(), pageUrl);
