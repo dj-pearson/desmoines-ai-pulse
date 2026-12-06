@@ -560,6 +560,9 @@ jobs:
       # on any caller's code under unsigned state, then dropped the tokens. No
       # caller exists; it answers 410 and must not regain the exchange.
       - run: deno test --allow-read supabase/functions/_tests/oauth-callback-inert.test.ts
+      # WEB-SEC-086 slice 2. The outbound PQ-TLS probe: an unmeasured target is
+      # never a pass, and the function is gated and fetches only fixed URLs.
+      - run: deno test --allow-read supabase/functions/_tests/pq-tls-outbound-probe.test.ts
       # IOS-DD-MONETIZATION-02. One Apple subscription unlocked every account
       # that validated it. Pins the appAccountToken / explicit-Restore rules.
       - run: deno test supabase/functions/_shared/appleOwnership.test.ts

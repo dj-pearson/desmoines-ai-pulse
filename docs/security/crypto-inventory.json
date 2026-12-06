@@ -36,8 +36,8 @@
       "where": "edge functions calling Stripe, OpenAI, Anthropic, Amazon SES, Google APIs",
       "purpose": "Server-to-vendor API traffic carrying secrets and user data",
       "controller": "vendor: Supabase Edge Runtime TLS stack, and each API host",
-      "quantum": "Servers: Anthropic, OpenAI, Google APIs and App Store API accept X25519MLKEM768; Stripe and Amazon SES do not (2026-12-03). Whether the Supabase Edge Runtime client offers it is unmeasured",
-      "trigger": "WEB-SEC-086 slice 2 probes from inside an edge function; Stripe and AWS adding hybrid support"
+      "quantum": "Servers: Anthropic, OpenAI, Google APIs and App Store API accept X25519MLKEM768; Stripe and Amazon SES do not (2026-12-03). Whether the Supabase Edge Runtime client offers it: Unavailable - unmeasured until pq-tls-outbound-probe is deployed and run (2026-12-06)",
+      "trigger": "Run the deployed pq-tls-outbound-probe function (WEB-SEC-086) and record its verdict here; Stripe and AWS adding hybrid support"
     },
     {
       "id": "AUTH-JWT",
