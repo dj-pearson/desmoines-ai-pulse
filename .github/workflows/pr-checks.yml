@@ -3,9 +3,18 @@ name: PR Checks
 on:
   pull_request:
     branches: [main, develop, "release/**"]
+  # WEB-CI-044: work lands on develop as direct commits with no PR (CLAUDE.md,
+  # "Work goes straight to develop"), so without this the branch everything
+  # lands on ran none of these gates. scripts/check-develop-push-triggers.mjs
+  # fails if this goes missing.
+  push:
+    branches: [develop]
 
+# A PR's runs replace each other. Each push to develop gets its own run (the
+# run id), so a red commit stays attributable instead of being cancelled by
+# the next push.
 concurrency:
-  group: pr-checks-${{ github.head_ref }}
+  group: pr-checks-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -606,8 +615,21 @@ jobs:
 
       # check-migration-safety and check-migration-order both compare against
       # the base branch; the default checkout has only the merge ref.
-      - name: Fetch the base branch
-        run: git fetch --no-tags --depth=1 origin "${GITHUB_BASE_REF:-main}:refs/remotes/origin/${GITHUB_BASE_REF:-main}"
+      # On a push to develop the base is the commit before the push, so only
+      # what this push added is scanned; compared with main instead, every
+      # migration since the last release (override-labelled ones included)
+      # would fail every push. A new branch or force push has no usable
+      # `before` and falls back to main.
+      - name: Fetch the base to compare against
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+            && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            echo "MIGRATION_BASE_REF=$BEFORE" >> "$GITHUB_ENV"
+          else
+            git fetch --no-tags --depth=1 origin "${GITHUB_BASE_REF:-main}:refs/remotes/origin/${GITHUB_BASE_REF:-main}"
+          fi
 
       - name: Set up Node.js (from .nvmrc)
         uses: actions/setup-node@v4
@@ -676,6 +698,11 @@ jobs:
       # pull_request paths filter covers every file a suite names (WEB-QA-055).
       - name: Deno lane paths filter covers what its suites read
         run: node scripts/check-deno-lane-paths.mjs
+
+      # And every gate also runs on a push to develop, where work lands with
+      # no PR (WEB-CI-044).
+      - name: Every gate runs on a push to develop
+        run: node scripts/check-develop-push-triggers.mjs
 
       - name: Service-role functions verify their caller
         run: node scripts/check-edge-auth.mjs

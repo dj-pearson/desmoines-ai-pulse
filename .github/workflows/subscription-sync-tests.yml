@@ -52,9 +52,15 @@ on:
       # CLAUDE.md is asserted by ingest-coordinates.test.ts (WEB-BE-050).
       - 'CLAUDE.md'
       - '.github/workflows/subscription-sync-tests.yml'
+  # WEB-CI-044: develop takes direct commits with no PR, so the lane also runs
+  # on every push to it. No paths filter here on purpose: a push to develop is
+  # now the only gate a change meets before a release, and a filter can only
+  # make it miss (WEB-QA-051 went stale behind one). The PR filter above stays.
+  push:
+    branches: [develop]
 
 concurrency:
-  group: subscription-sync-${{ github.head_ref }}
+  group: subscription-sync-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:

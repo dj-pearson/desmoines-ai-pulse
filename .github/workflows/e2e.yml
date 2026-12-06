@@ -32,10 +32,16 @@ on:
   # lanes; a required check whose workflow never triggers blocks forever.
   pull_request:
     branches: [main, develop, "release/**"]
+  # WEB-CI-044: develop takes direct commits with no PR, so the required lanes
+  # run on every push to it too (scripts/check-develop-push-triggers.mjs).
+  push:
+    branches: [develop]
   workflow_dispatch:
 
+# Each push to develop gets its own run (the run id) so a red commit is not
+# cancelled by the next push; PRs and dispatches keep replacing their own.
 concurrency:
-  group: e2e-${{ github.head_ref || github.ref }}
+  group: e2e-${{ github.head_ref || (github.event_name == 'push' && github.run_id) || github.ref }}
   cancel-in-progress: true
 
 jobs:
