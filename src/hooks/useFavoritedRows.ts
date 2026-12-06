@@ -40,7 +40,7 @@ const log = createLogger("useFavoritedRows");
  */
 export function useFavoritedRows<T>(
   contentType: FavoriteContentType,
-  table: "restaurants" | "attractions" | "playgrounds" | "hotels",
+  table: "restaurants" | "attractions" | "playgrounds" | "hotels" | "articles",
   columns: string,
 ) {
   const { user } = useAuth();
