@@ -13,13 +13,17 @@ business_status (business_hours and dietary_options, neither a restaurants colum
 data/model/RestaurantHours.kt ports iOS RestaurantHours (periods to weekly intervals, merge, Central week
 minute, closing-soon, next-opening label, CLOSED_* and unvisitable-lifecycle overrides). isOpenNow/isOpenAt
 keep their Boolean? shape, so the list badge and both Open now filters pick it up unchanged; openStatusText
-now reads the web/iOS line ("Open until 10 PM"). Slice 2 is what remains:
+now reads the web/iOS line ("Open until 10 PM"). Slice 2 (AC4) landed the same day:
+check-mobile-schema-usage.mjs now reads the keys of 20 table-backed models (10 per platform, MODEL_TABLES)
+through scripts/lib/mobileModelKeys.mjs and fails on a key that is neither a snapshot column, an
+allowlisted client-side field (MODEL_KEY_ALLOWLIST: android VotingCategory.vote_count), nor added by some
+migration. Keys a migration adds but the 2026-08-24 snapshot lacks (hours_json, business_status, time_tbd,
+attractions.slug, the four reservation columns) print as "unverified", not pass and not fail; a snapshot
+refresh turns them into plain columns. events.description is baselined on both platforms
+(.github/mobile-schema-baseline.json modelKeys). What remains:
   - AC3: move the hours_json cases into one fixture file (e.g. a JSON under scripts/ or tests/fixtures) that
-    RestaurantHoursTest.kt and iOS RestaurantHoursTests.swift both read, so the two cannot drift.
-  - AC4: extend scripts/check-mobile-schema-usage.mjs to read @SerialName in android data/model and CodingKeys
-    in ios Models against scripts/db-snapshot.json, with a per-model allowlist and a committed baseline.
-    The snapshot lacks restaurants.hours_json and business_status (types.ts has both), so they belong on the
-    allowlist or the snapshot needs a refresh first.
+    RestaurantHoursTest.kt and iOS RestaurantHoursTests.swift both read, so the two cannot drift. The iOS half
+    touches ios/ tests, so coordinate with the ios lane or take only the Android reader.
   - AC5 device check: with the Dining tab never opened, adb am start https://desmoinesinsider.com/restaurants/open-now
     and confirm the list is non-empty during Central business hours and rows show Open/Closed badges. The
     trap: if every row is unknown, logcat a row's JSON; a select() that names columns would drop hours_json
@@ -267,3 +271,4 @@ ParallaxHeroHeader.swift, BrandedRefreshView.swift); they are iOS-lane files and
 | 2026-11-16 | AND-AUDIT-017 | this commit | Deleted the 14 cosmetic/superseded orphans from the AC2 triage (6 whole files, AppTypography.kt, GlassCard, BrandDestructiveButton; 968 lines). A static check over android/app/src finds 0 remaining references to any removed name and 0 unresolved com.desmoines.aipulse imports across 1305 (a planted reference fails it); the orphan scan drops 49 -> 35, the rest being revenue surfaces, wire-up candidates, tokens and scan false positives. Not compiled (no Android SDK); no device check needed (nothing reachable changed) |
 | 2026-11-16 | AND-AUDIT-017 | this commit | Slice 2: the search-suggestion and onboarding "wire-up candidates" were duplicates of UI SearchScreen and OnboardingScreen already render inline, so SearchSuggestions.kt and three OnboardingPage.kt composables are deleted (355 lines net) and PermissionPrimingCard moves to its own file. Static check over android/app/src: 0 references to any removed name; 1305 project imports, the only unresolved being generated R/BuildConfig (11, same as before), and a planted import of a removed name fails it; orphan scan 35 -> 27, the rest being revenue surfaces, entranceAnimation, tokens and scan false positives. Not compiled (no Android SDK); no device check needed (nothing reachable changed) |
 | 2026-12-06 | AND-AUDIT-047 | this commit | Slice 1 of 2: Restaurant decodes hours_json + business_status (was business_hours, a business_profiles column, so every row was unknown and Open now emptied the list); new RestaurantHours.kt ports iOS RestaurantHours. 16 JVM tests (11 RestaurantHoursTest mirroring the iOS cases, 5 RestaurantOpenNowTest decoding the tests/business-hub.spec.ts row) pass on a stub harness (kotlinc 2.2.10, kotlinx-serialization 1.7.3 plugin and runtime, JUnit 5.10); decoding business_hours again fails 2, a UTC clock fails 6. check-mobile-schema OK. App module not compiled (no Android SDK); no device check |
+| 2026-12-06 | AND-AUDIT-047 | this commit | Slice 2 (AC4): check-mobile-schema-usage.mjs reads @SerialName/parameter keys of 10 Android and CodingKeys of 10 iOS table-backed models (new scripts/lib/mobileModelKeys.mjs) and fails on a key that is not a snapshot column, not allowlisted, and added by no migration; post-snapshot migration columns print as unverified. 350 keys checked, events.description baselined on both platforms. Check exits 0; reverting Restaurant.kt or Restaurant.swift to business_hours exits 1 naming it. 7 offline reader tests pass (mobile-model-keys.test.mjs); the old regex comment-stripper fails one. eslint, type-check:scripts, check-check-wiring clean. No app code changed; AC3 and AC5 remain |
