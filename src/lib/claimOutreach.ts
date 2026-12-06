@@ -5,7 +5,7 @@
  * these, so the URL an admin copies and the page it opens cannot drift apart.
  */
 import { BRAND } from "./brandConfig";
-import { createSlug } from "./slug";
+import { attractionHref } from "./slugHref";
 
 export type ClaimableType = "restaurant" | "attraction";
 
@@ -15,6 +15,11 @@ export interface ClaimTeaser {
   closed: boolean;
   /** 30-day views floored to tens; null under ten, once claimed, or closed. */
   viewsFloor: number | null;
+  /**
+   * The listing's stored slug, once the function returns one (migration
+   * 20261206000010). Absent before that; listingPath falls back to the name.
+   */
+  slug?: string;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -38,6 +43,7 @@ export function parseClaimTeaser(raw: unknown): ClaimTeaser | null {
     claimed: o.claimed,
     closed: o.closed === true,
     viewsFloor: typeof floor === "number" && Number.isFinite(floor) && floor >= 10 ? floor : null,
+    ...(typeof o.slug === "string" && o.slug ? { slug: o.slug } : {}),
   };
 }
 
@@ -51,9 +57,13 @@ export function claimPageUrl(type: ClaimableType, id: string): string {
   return `${BRAND.baseUrl}${claimPagePath(type, id)}`;
 }
 
-/** The listing's own page, built the way useMyBusinessClaims builds it. */
+/**
+ * The listing's own page, built the way useMyBusinessClaims builds it. An
+ * attraction resolves by its stored slug, and a duplicate name is suffixed
+ * (union-park-2), so the stored slug wins over the name (WEB-PERF-031).
+ */
 export function listingPath(type: ClaimableType, id: string, name: string, slug?: string | null): string {
-  return type === "restaurant" ? `/restaurants/${slug || id}` : `/attractions/${createSlug(name)}`;
+  return type === "restaurant" ? `/restaurants/${slug || id}` : attractionHref({ id, name, slug });
 }
 
 /** The claim page's headline. Only claims a number the function returned. */

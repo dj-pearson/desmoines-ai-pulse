@@ -134,7 +134,7 @@ export default function ClaimListing() {
             <Link to="/business">Business workspace</Link>
           </Button>
           <Button asChild variant="outline" className="min-h-11">
-            <Link to={listingPath(type, id, data.name)}>View the listing</Link>
+            <Link to={listingPath(type, id, data.name, data.slug)}>View the listing</Link>
           </Button>
         </div>
       </div>
@@ -161,7 +161,7 @@ export default function ClaimListing() {
         </ul>
 
         <p className="text-sm text-muted-foreground">
-          <Link to={listingPath(type, id, data.name)} className="font-medium text-primary underline-offset-4 hover:underline">
+          <Link to={listingPath(type, id, data.name, data.slug)} className="font-medium text-primary underline-offset-4 hover:underline">
             See {data.name}'s page
           </Link>
           {data.viewsFloor ? (

@@ -70,6 +70,8 @@ describe("stored-slug links on the attraction and playground pages", () => {
     "src/hooks/useVoting.ts",
     "src/hooks/useDeals.ts",
     "src/components/FavoritesView.tsx",
+    "src/hooks/useMyBusinessClaims.ts",
+    "src/lib/claimOutreach.ts",
   ])("%s builds no attraction/playground link from the name", (file) => {
     const src = read(file);
     expect(src).not.toMatch(nameBuilt);
@@ -98,6 +100,17 @@ describe("stored-slug links on the attraction and playground pages", () => {
     expect(voting).toContain("from('attractions').select('id, name, slug').in('id', ids)");
     expect(voting).toContain("from('attractions').select('id, name, image_url, slug').in('id', attractionIds)");
     expect(read("src/hooks/useDeals.ts")).toContain("from('attractions').select('id, name, slug').in('id', attractionIds)");
+  });
+
+  it("the business workspace and claim RPCs carry the attraction slug", () => {
+    const claims = read("src/hooks/useMyBusinessClaims.ts");
+    expect(claims).toContain('.select("id, name, slug, description, website, image_url")');
+    expect(claims).toContain('from("attractions").select("id, name, slug").ilike');
+    const claimPage = read("src/pages/ClaimListing.tsx");
+    expect(claimPage).not.toMatch(/listingPath\(type, id, data\.name\)/);
+    const sql = read("supabase/migrations/20261206000010_claim_rpcs_return_slug.sql");
+    expect(sql).toContain("'slug', v_slug,");
+    expect(sql).toContain("SELECT a.id, a.name, a.slug, a.website");
   });
 
   it("the sitemap submits the stored slug for attractions and playgrounds", () => {

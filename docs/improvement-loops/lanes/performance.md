@@ -8,6 +8,24 @@
 
 ## Handoff
 
+Loop 33 (drain round) moved the business-claim links on WEB-PERF-031 to the
+stored slug. The story stays open for a real types.ts regeneration and two
+builders: AdvancedSearchPage resultLink (needs slug on its search result
+first) and SEOTools (admin).
+
+What loop 33 did:
+- useMyBusinessClaims: the owner dashboard's attraction select and the
+  listing search select add slug and link through attractionHref.
+- claimOutreach.listingPath uses attractionHref({ id, name, slug }), so the
+  admin outreach list and the claim page link the stored slug.
+- Migration 20261206000010_claim_rpcs_return_slug.sql: get_listing_claim_teaser
+  adds a 'slug' key to its jsonb, list_unclaimed_listings_by_views returns
+  a.slug instead of NULL::text in the attraction branch. Same signatures and
+  return types; NOT YET APPLIED. Until it is, both fall back to the name, as
+  before. parseClaimTeaser carries slug only when the function returns one.
+- 5 new test cases in claimOutreach.test.ts and storedSlugLinks.test.tsx fail
+  on the old sources.
+
 Loop 32 (drain round) moved four more public link builders on WEB-PERF-031
 to the stored slug. The story stays open for a real types.ts regeneration and
 four builders.
@@ -351,3 +369,4 @@ a keydown on document.body to test "?".
 | 2026-11-16 | WEB-PERF-031 | this commit | Six more link builders on the stored slug: attractions/playgrounds maps, playground hub guide (and its ItemList URLs), free-admission list (useAttractionFacts selects slug), neighborhood attraction cards, outdoors nearby/outdoor-attraction links (both selects add slug; dedupe now by name); new storedSlugLinks.test.tsx, 9 of 9 fail on revert; eslint clean, type ratchet 30/30, check-schema clean, check-list-columns 22/22, vitest 3885/3885, 57 attraction/playground/outdoors smoke tests in Chrome; story open for types regeneration and 10 remaining builders |
 | 2026-11-16 | WEB-PERF-031 | this commit | /map attraction and playground pins and the attractions/playgrounds sitemaps use the stored slug (both selects add slug; new storedSlug in scripts/lib/sitemapSlugs.ts); storedSlugLinks.test.tsx 11/11, 3 fail on the old sources; sitemap-slugs test 0 failures; eslint clean on touched files, type ratchet 30/30, type-check:scripts clean, check-schema clean, check-list-columns 22/22; discover-map + discover-map-time smoke 15/15 in Chrome; story open for types regeneration and 8 remaining builders |
 | 2026-12-06 | WEB-PERF-031 | this commit | Favorites attraction link (was by id, a Not Found) and playground link, pSEO attraction listings, best-of leaderboard/category results and deal venue links use the stored slug; 3 selects add slug; storedSlugLinks + listingHrefs 22/22, 7 fail on the old sources; bestOfCategorySeo 9/9; eslint 0 errors, type ratchet passes (1 improved), check-schema and check-list-columns 22/22 clean; vitest 4102/4103 (dealFreshness fails on base too); deals, best-of-voting, best-of-pass2, account-home smoke 35/35 in Chrome; story open for types regeneration and 4 builders |
+| 2026-12-06 | WEB-PERF-031 | this commit | Business workspace (owner dashboard + listing search), admin outreach list and claim page link attractions by the stored slug; migration 20261206000010 makes both claim RPCs return slug (same signatures, not yet applied, name fallback until then); claimOutreach + storedSlugLinks + business tests 59/59, 5 fail on the old sources; eslint clean, type ratchet 28/28, migrations-parse/migration-order/check-schema/check-list-columns clean; story open for types regeneration and 2 builders |
