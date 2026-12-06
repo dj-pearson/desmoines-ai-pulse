@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Heart, Loader2, Trash2, UtensilsCrossed, Landmark, Play, Hotel as HotelIcon } from "lucide-react";
 import { useFavorites } from "@/hooks/useFavorites";
 import { Badge } from "@/components/ui/badge";
-import { createSlug } from "@/lib/slug";
+import { attractionHref, playgroundHref } from "@/lib/slugHref";
 import { createEventSlugWithCentralTime, formatEventPart } from "@/lib/timezone";
 import { safeWebUrl } from "@/lib/reservations";
 import { useFavoritedRows } from "@/hooks/useFavoritedRows";
@@ -344,12 +344,11 @@ export function FavoritesView() {
                   )}
 
                   <Button asChild size="sm" className="w-full">
-                    {/* The id, not a slug: attractions.slug is not in the
-                        generated types yet (migration 20260919000008 is not
-                        applied), and selecting a column that does not exist
-                        makes PostgREST reject the WHOLE projection with 42703.
-                        The id route works for both. */}
-                    <a href={`/attractions/${attraction.id}`}>
+                    {/* The stored slug (WEB-PERF-031). This linked by id,
+                        but AttractionDetails resolves only by the slug column,
+                        so /attractions/<uuid> was a Not Found page.
+                        ATTRACTION_LIST_COLUMNS selects slug. */}
+                    <a href={attractionHref(attraction)}>
                       View Details
                     </a>
                   </Button>
@@ -399,7 +398,7 @@ export function FavoritesView() {
                   )}
 
                   <Button asChild size="sm" className="w-full">
-                    <a href={`/playgrounds/${createSlug(playground.name)}`}>
+                    <a href={playgroundHref(playground)}>
                       View Details
                     </a>
                   </Button>

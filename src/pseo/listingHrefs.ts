@@ -1,4 +1,4 @@
-import { createSlug } from '@/lib/slug';
+import { attractionHref } from '@/lib/slugHref';
 import { createEventSlugWithCentralTime } from '@/lib/timezone';
 
 /**
@@ -24,6 +24,10 @@ export function restaurantListingHref(restaurant: { id: string; slug?: string | 
   return `/restaurants/${restaurant.slug || restaurant.id}`;
 }
 
-export function attractionListingHref(attraction: { name: string }): string {
-  return `/attractions/${createSlug(attraction.name)}`;
+/**
+ * The stored slug first (WEB-PERF-031): duplicate names were suffixed by the
+ * backfill, so a name-built link to the second "Union Park" opens the first.
+ */
+export function attractionListingHref(attraction: { id?: string; name: string; slug?: string | null }): string {
+  return attractionHref(attraction);
 }

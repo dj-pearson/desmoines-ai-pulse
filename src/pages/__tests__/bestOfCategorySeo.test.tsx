@@ -43,11 +43,13 @@ describe("BestOfCategory is submittable (source)", () => {
     expect(PAGE).not.toMatch(/<RouteCanonical/);
   });
 
-  it("does not name attractions.slug, which is not applied yet", () => {
-    // Migration 20260919000008 adds it. PostgREST fails the WHOLE query on
-    // 42703, so naming it before it lands would empty the leaderboard.
-    expect(HOOK).toMatch(/createSlug\(attr\.name\)/);
-    expect(HOOK).not.toMatch(/from\('attractions'\)[\s\S]{0,80}slug/);
+  it("links attractions by the stored slug column", () => {
+    // Migration 20260919000008 is live (AttractionDetails resolves only by
+    // slug), and a duplicate name is suffixed (union-park-2), so a link
+    // rebuilt from the name opened the other attraction (WEB-PERF-031).
+    expect(HOOK).toMatch(/result\.url = attractionHref\(attr\)/);
+    expect(HOOK).toMatch(/from\('attractions'\)\.select\('id, name, image_url, slug'\)/);
+    expect(HOOK).not.toMatch(/createSlug\(attr\.name\)/);
   });
 
   it("uses the restaurants slug column with an id fallback", () => {

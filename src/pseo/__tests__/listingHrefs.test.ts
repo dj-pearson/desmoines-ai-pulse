@@ -26,6 +26,12 @@ describe('pSEO listing hrefs', () => {
     expect(attractionListingHref({ name: 'Blank Park Zoo' })).toBe('/attractions/blank-park-zoo');
   });
 
+  it('attractions prefer the stored slug, which differs for a duplicate name (WEB-PERF-031)', () => {
+    expect(attractionListingHref({ id: UUID, name: 'Union Park', slug: 'union-park-2' })).toBe(
+      '/attractions/union-park-2',
+    );
+  });
+
   it('restaurants use the stored slug, and the id only when there is none', () => {
     // RestaurantDetails resolves by slug column or UUID, never by name, so a
     // name-derived fallback would be a 404.

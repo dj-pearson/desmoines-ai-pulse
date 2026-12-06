@@ -8,6 +8,32 @@
 
 ## Handoff
 
+Loop 32 (drain round) moved four more public link builders on WEB-PERF-031
+to the stored slug. The story stays open for a real types.ts regeneration and
+four builders.
+
+What loop 32 did:
+- FavoritesView linked a saved attraction by id. AttractionDetails resolves
+  only by the slug column, so "View Details" on every saved attraction opened
+  Not Found. It and the playground link now use attractionHref/playgroundHref
+  (both list projections already select slug).
+- pSEO live listings (attractionListingHref, the select adds slug), the
+  best-of leaderboard and category results in useVoting (both attraction
+  selects add slug) and deal venue links in useDeals (select adds slug).
+- bestOfCategorySeo.test.tsx pinned the old "slug is not applied yet" premise;
+  it now asserts the stored-slug link instead. storedSlugLinks.test.tsx and
+  listingHrefs.test.ts gained cases: 7 of 22 fail on the old sources.
+
+Still building attraction/playground links from createSlug(name):
+useMyBusinessClaims (two hrefs, owner dashboard and claim search), the
+claimOutreach listingPath that mirrors it, AdvancedSearchPage resultLink (needs
+slug on the search RPC/select result first) and SEOTools (admin). The first
+two go together, in one loop.
+
+Pre-existing failure, not this lane's: src/lib/__tests__/dealFreshness.test.ts
+"fetchDeals asks for the column..." fails on the base commit too (expected
+['fresh'], got []); it looks date-dependent.
+
 Loop 31 (drain round) moved the two builders loop 30 named as most
 important, /map and the sitemap generator, to the stored slug. WEB-PERF-031
 stays open for a real types.ts regeneration and eight link builders.
@@ -324,3 +350,4 @@ a keydown on document.body to test "?".
 | 2026-11-16 | WEB-PERF-031 | this commit | fetchBySlug fallback and cast deleted (one slug request, 42703 throws); slug hand-added to types.ts and to the attraction/playground list and card projections; new slugHref.ts drives hub cards, schema, detail canonicals, side cards and trending links by stored slug (riverview-park-2 linked to the wrong park before); check-list-columns 22/22, check-schema clean, type ratchet 30/30, vitest 3836/3836, 48 attraction/playground smoke tests; resolveBySlug and dashboardItems tests with negative controls (1 and 2 fail on revert); story open for real types regeneration |
 | 2026-11-16 | WEB-PERF-031 | this commit | Six more link builders on the stored slug: attractions/playgrounds maps, playground hub guide (and its ItemList URLs), free-admission list (useAttractionFacts selects slug), neighborhood attraction cards, outdoors nearby/outdoor-attraction links (both selects add slug; dedupe now by name); new storedSlugLinks.test.tsx, 9 of 9 fail on revert; eslint clean, type ratchet 30/30, check-schema clean, check-list-columns 22/22, vitest 3885/3885, 57 attraction/playground/outdoors smoke tests in Chrome; story open for types regeneration and 10 remaining builders |
 | 2026-11-16 | WEB-PERF-031 | this commit | /map attraction and playground pins and the attractions/playgrounds sitemaps use the stored slug (both selects add slug; new storedSlug in scripts/lib/sitemapSlugs.ts); storedSlugLinks.test.tsx 11/11, 3 fail on the old sources; sitemap-slugs test 0 failures; eslint clean on touched files, type ratchet 30/30, type-check:scripts clean, check-schema clean, check-list-columns 22/22; discover-map + discover-map-time smoke 15/15 in Chrome; story open for types regeneration and 8 remaining builders |
+| 2026-12-06 | WEB-PERF-031 | this commit | Favorites attraction link (was by id, a Not Found) and playground link, pSEO attraction listings, best-of leaderboard/category results and deal venue links use the stored slug; 3 selects add slug; storedSlugLinks + listingHrefs 22/22, 7 fail on the old sources; bestOfCategorySeo 9/9; eslint 0 errors, type ratchet passes (1 improved), check-schema and check-list-columns 22/22 clean; vitest 4102/4103 (dealFreshness fails on base too); deals, best-of-voting, best-of-pass2, account-home smoke 35/35 in Chrome; story open for types regeneration and 4 builders |

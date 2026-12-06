@@ -287,7 +287,7 @@ async function fetchListings(
   // Attractions
   let query = supabase
     .from('attractions')
-    .select('id, name, description, location, type, image_url')
+    .select('id, name, slug, description, location, type, image_url')
     .eq('is_active', true)
     .order('name')
     .limit(12);
