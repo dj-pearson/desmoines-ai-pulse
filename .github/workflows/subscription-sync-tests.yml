@@ -129,6 +129,10 @@ jobs:
       # fan-out is considered only AFTER that check - otherwise anyone with a
       # token could write a row to every admin's notification list.
       - run: deno test --allow-read supabase/functions/_tests/campaign-notification-authorization.test.ts
+      # WEB-ADS-053. create-campaign-checkout never returns a Stripe URL whose
+      # session id the campaign row does not hold (a failed write expires it
+      # and answers 503), and builds redirects from getSiteUrl() only.
+      - run: deno test --allow-read supabase/functions/_tests/checkout-claim.test.ts
       - run: deno test --allow-read supabase/functions/_tests/client-contract.test.ts
       - run: deno test --allow-read supabase/functions/_tests/account-deletion-contract.test.ts
       # Erasure has to reach uploaded files, not just table rows. Every upload
