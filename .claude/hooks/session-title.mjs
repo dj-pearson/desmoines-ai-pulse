@@ -17,8 +17,14 @@
 // A session is titled from a prompt at most ONCE (a marker per session id in the
 // temp dir), because the hook input may omit session_title, and without the
 // marker every later prompt would look like the first.
+//
+// SessionStart hook, matcher "clear": /clear keeps the window and its title but
+// drops the task, so a GradeThread window reused for web work still read "GT -
+// <the iOS task>" (2026-12-19). On /clear the title goes back to the bare
+// "DMI - desmoinesinsider" and the marker is dropped, so the next real prompt
+// names it again. A name set by hand is reset too: it described the old task.
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -61,7 +67,19 @@ export function markerStore(dir = join(tmpdir(), "claude-session-titles")) {
     add(id) {
       try { mkdirSync(dir, { recursive: true }); writeFileSync(file(id), ""); return true; } catch { return false; }
     },
+    /** False when the marker could not be removed; that costs one missed retitle, never a blocked start. */
+    remove(id) {
+      try { rmSync(file(id), { force: true }); return true; } catch { return false; }
+    },
   };
+}
+
+/** SessionStart: the bare title after /clear, or null for any other start. */
+export function titleAfterClear(input, env = process.env, titled = markerStore()) {
+  if (env.CLAUDE_CODE_REMOTE === "true") return null;
+  if (input?.source !== "clear") return null;
+  if (input?.session_id) titled.remove?.(String(input.session_id));
+  return PREFIX + REPO;
 }
 
 /** The title to set, or null when the session should be left alone. */
@@ -93,11 +111,12 @@ async function main() {
   } catch {
     return; // Never block a prompt over a title.
   }
-  const title = titleFor(input);
+  const event = input.hook_event_name === "SessionStart" ? "SessionStart" : "UserPromptSubmit";
+  const title = event === "SessionStart" ? titleAfterClear(input) : titleFor(input);
   if (!title) return;
   process.stdout.write(
     JSON.stringify({
-      hookSpecificOutput: { hookEventName: "UserPromptSubmit", sessionTitle: title },
+      hookSpecificOutput: { hookEventName: event, sessionTitle: title },
     }),
   );
 }
