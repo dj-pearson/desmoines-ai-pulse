@@ -106,6 +106,7 @@ Deno.test("dedupWindow pads the item range by a day and ignores invalid dates", 
  *  back at most `maxRows` rows, the way a project's max-rows setting does. */
 function fakeClient(total: number, maxRows: number, failAt = -1) {
   const calls: Array<[number, number]> = [];
+  const filters: string[] = [];
   const all = Array.from({ length: total }, (_, i) => ({
     id: String(i).padStart(6, "0"),
     title: `Event ${i}`,
@@ -116,8 +117,7 @@ function fakeClient(total: number, maxRows: number, failAt = -1) {
   }));
   const builder = {
     select() { return builder; },
-    gte() { return builder; },
-    lte() { return builder; },
+    or(filter: string) { filters.push(filter); return builder; },
     order() { return builder; },
     range(from: number, to: number) {
       calls.push([from, to]);
@@ -126,7 +126,7 @@ function fakeClient(total: number, maxRows: number, failAt = -1) {
       return Promise.resolve({ data: all.slice(from, end), error: null });
     },
   };
-  return { client: { from: () => builder }, calls };
+  return { client: { from: () => builder }, calls, filters };
 }
 
 const window = { from: new Date("2026-09-30T00:00:00Z"), to: new Date("2026-10-02T00:00:00Z") };
@@ -152,4 +152,100 @@ Deno.test("loadExistingEvents throws on a failed page rather than returning a pr
   const { client } = fakeClient(2500, 1000, 1);
   // deno-lint-ignore no-explicit-any
   await assertRejects(() => loadExistingEvents(client as any, window), Error, "boom");
+});
+
+// ── Tier 5: covered by a running event (WEB-BE-082, issue #487) ─────────────
+
+function running(id: string, title: string, date: string, end: string, venue: string): ExistingEvent {
+  return { ...existing(id, title, date, venue), end_date: end };
+}
+
+Deno.test("an ongoing event listed again on a later day is the same event", () => {
+  // Measured 2026-12-19: Photos with Santa had a row per day since Nov 28, each
+  // ending Dec 25, and /events/today listed it seven times.
+  const santa = running("s", "Photos with Santa", "2024-12-05T01:31:58Z", "2024-12-26T05:59:59Z", "Merle Hay Mall");
+  const index = createDedupIndex([santa]);
+  const verdict = index.find(incoming("Photos with Santa", "2024-12-20T01:31:58Z", "Merle Hay Mall"));
+  assert(verdict.isDuplicate);
+  assertEquals(verdict.reason, "covered_by_running_event");
+  assertEquals(verdict.existingEvent?.id, "s");
+  // The noon copy the cloud scraper writes, with its own wording of the venue.
+  assert(index.find(incoming("Photos With Santa", "2024-12-21T18:00:00Z", "Merle Hay Mall ")).isDuplicate);
+});
+
+Deno.test("counter: the same rows without an end date are separate days", () => {
+  const index = createDedupIndex([existing("s", "Photos with Santa", "2024-12-05T01:31:58Z", "Merle Hay Mall")]);
+  assertFalse(index.find(incoming("Photos with Santa", "2024-12-20T01:31:58Z", "Merle Hay Mall")).isDuplicate);
+});
+
+Deno.test("a running event does not swallow a day after it ends", () => {
+  const index = createDedupIndex([
+    running("p", "Holiday Pop Up at Rock River Grill", "2024-12-13T01:31:58Z", "2024-12-20T05:59:59Z", "Des Moines Marriott Downtown"),
+  ]);
+  // Dec 19 Central is covered; Dec 20 Central (Dec 21 01:31Z) is past the end.
+  assert(index.find(incoming("Holiday Pop Up at Rock River Grill", "2024-12-19T18:00:00Z", "Des Moines Marriott Downtown")).isDuplicate);
+  assertFalse(index.find(incoming("Holiday Pop Up at Rock River Grill", "2024-12-21T01:31:58Z", "Des Moines Marriott Downtown")).isDuplicate);
+});
+
+Deno.test("a running event does not swallow a different event at the same venue", () => {
+  const index = createDedupIndex([
+    running("x", "Artists on Fire: Todd Hido Exhibit", "2024-12-04T01:31:58Z", "2025-01-12T05:59:59Z", "Des Moines Art Center"),
+  ]);
+  assertFalse(index.find(incoming("Art Center Family Day", "2024-12-20T17:00:00Z", "Des Moines Art Center")).isDuplicate);
+  assertFalse(index.find(incoming("Artists on Fire: Todd Hido Exhibit", "2024-12-20T17:00:00Z", "Des Moines Civic Center")).isDuplicate);
+});
+
+Deno.test("an end date on the start day does not make a running event", () => {
+  const index = createDedupIndex([
+    running("h", "Hamilton", "2024-10-02T00:30:00Z", "2024-10-02T03:00:00Z", "Des Moines Civic Center"),
+  ]);
+  assertFalse(index.find(incoming("Hamilton", "2024-10-03T00:30:00Z", "Des Moines Civic Center")).isDuplicate);
+});
+
+Deno.test("a series end does not make a running event", () => {
+  // Until the WEB-BE-079 repair runs, a weekly trivia night carries the date
+  // its series ends. Taken at its word it would drop every later Thursday.
+  const trivia: ExistingEvent = {
+    ...running("t", "Geeks Who Drink Trivia Night", "2024-12-04T01:00:00Z", "2026-11-17T05:59:59Z", "Rook Room"),
+    category: "Entertainment",
+    original_description: "Recurring weekly on Thursday until November 16, 2028.",
+  };
+  const index = createDedupIndex([trivia]);
+  assertFalse(index.find(incoming("Geeks Who Drink Trivia Night", "2024-12-11T01:00:00Z", "Rook Room")).isDuplicate);
+  // Counter: a month of daily Photos with Santa with the same wording style is one event.
+  const santa: ExistingEvent = {
+    ...running("s", "Photos with Santa", "2024-11-28T18:00:00Z", "2024-12-25T05:59:59Z", "Merle Hay Mall"),
+    category: "Family",
+    original_description: "Recurring daily until December 24, 2026.",
+  };
+  assert(createDedupIndex([santa]).find(incoming("Photos with Santa", "2024-12-20T18:00:00Z", "Merle Hay Mall")).isDuplicate);
+});
+
+Deno.test("the index agrees with a full scan when running rows are present", () => {
+  const rows: ExistingEvent[] = [
+    running("a", "Jolly Holiday Lights", "2024-11-28T01:31:58Z", "2025-01-05T05:59:59Z", "Iowa State Fairgrounds"),
+    running("b", "Annie", "2024-12-05T01:31:58Z", "2024-12-29T05:59:59Z", "Des Moines Community Playhouse"),
+    existing("c", "Annie", "2024-12-20T01:00:00Z", "Des Moines Community Playhouse"),
+    existing("d", "Iowa Wolves vs Rip City", "2024-12-20T01:00:00Z", "Wells Fargo Arena"),
+  ];
+  const index = createDedupIndex(rows);
+  for (const t of ["Jolly Holiday Lights", "Annie", "Iowa Wolves vs Rip City", "Something Else"]) {
+    for (const v of ["Iowa State Fairgrounds", "Des Moines Community Playhouse", "Wells Fargo Arena"]) {
+      for (const at of ["2024-11-20T18:00:00Z", "2024-12-15T18:00:00Z", "2024-12-28T18:00:00Z", "2025-01-10T18:00:00Z"]) {
+        const probe = incoming(t, at, v);
+        assertEquals(index.find(probe).isDuplicate, isDuplicateEvent(probe, rows).isDuplicate, `${t} @ ${v} ${at}`);
+      }
+    }
+  }
+});
+
+Deno.test("loadExistingEvents also asks for rows running into the window", async () => {
+  const { client, filters } = fakeClient(10, 1000);
+  // deno-lint-ignore no-explicit-any
+  await loadExistingEvents(client as any, window);
+  assertEquals(
+    filters[0],
+    "and(date.gte.2026-09-30T00:00:00.000Z,date.lte.2026-10-02T00:00:00.000Z)," +
+      "and(date.lt.2026-09-30T00:00:00.000Z,end_date.gte.2026-09-30T00:00:00.000Z)",
+  );
 });

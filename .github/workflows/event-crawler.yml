@@ -113,6 +113,11 @@ jobs:
       - name: Check the listing fetch retries and the abort path
         run: python crawlers/test_listing_fetch.py
 
+      # An ongoing event listed under every day it runs is one row, not one
+      # per day; a series end is not a running event (WEB-BE-082, WEB-BE-079).
+      - name: Check running events collapse to one row
+        run: python crawlers/test_running_events.py
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip

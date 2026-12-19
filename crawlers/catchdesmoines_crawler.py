@@ -34,7 +34,7 @@ from urllib.request import Request, urlopen
 # Sibling modules, stdlib only (test_venue_match.py / test_event_detail.py run
 # them before the dependency install).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from event_detail import detail_fields, event_end_date  # noqa: E402
+from event_detail import detail_fields, event_end_date, keeps_end_date  # noqa: E402
 from venue_match import ingest_coordinates, match_known_venue  # noqa: E402
 
 # Configure logging
@@ -405,6 +405,27 @@ def crawl_error(result) -> str:
     return getattr(result, "error_message", None) or "unknown error"
 
 
+def covers_day(start_day: str, end_day: str, day: str) -> bool:
+    """True when a row running from start_day to end_day (Central YYYY-MM-DD)
+    covers `day`. Mirrors coversDay in _shared/eventDedup.ts (WEB-BE-082)."""
+    return end_day > start_day and start_day <= day <= end_day
+
+
+def central_day_start_utc(day: str) -> str:
+    """Midnight at the start of a Central calendar day, as a UTC ISO string."""
+    start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=CENTRAL_TZ)
+    return start.astimezone(ZoneInfo("UTC")).isoformat()
+
+
+def absolute_detail_url(detail_url) -> "Optional[str]":
+    """The listing's detail path as a full catchdesmoines.com URL, or None."""
+    if not detail_url or not isinstance(detail_url, str):
+        return None
+    if detail_url.startswith("http"):
+        return detail_url
+    return f"{CATCHDESMOINES_BASE_URL}{detail_url}"
+
+
 def plain_fetch_listing(url: str, fetch=None) -> str:
     """The listing page without the browser, or "" (WEB-BE-078).
 
@@ -504,6 +525,9 @@ class CatchDesMoinesCrawler:
         # same shape scripts/check-duplicate-entities.ts was written for on
         # restaurants (WEB-SEO-017).
         self._seen_keys: set = set()
+        # (title, venue) -> [(first Central day, last Central day)] of the rows
+        # this run wrote with an end date (WEB-BE-082).
+        self._running: dict = {}
         # Extraction failures are counted, not swallowed. A run that extracts
         # nothing because the API call blew up must not exit 0 looking healthy.
         self.extraction_errors: int = 0
@@ -568,6 +592,7 @@ class CatchDesMoinesCrawler:
             parsed_dt,
             self._record_title(event),
             normalize_category(event.get("category")),
+            event.get("description") or "",
         )
         if end_date:
             out["end_date"] = end_date
@@ -904,6 +929,31 @@ Return ONLY the JSON array. No other text."""
             self._record_venue(event).strip().lower(),
         )
 
+    def _remember_running(self, key: tuple, end_date: Optional[str]) -> None:
+        """Note a row written with an end date, so a later day of the same
+        listing in this run is recognised as the same event (WEB-BE-082)."""
+        if not end_date:
+            return
+        end_day = datetime.fromisoformat(end_date).astimezone(CENTRAL_TZ).date().isoformat()
+        if end_day > key[1]:
+            self._running.setdefault((key[0], key[2]), []).append((key[1], end_day))
+
+    def _running_in_run(self, key: tuple) -> bool:
+        return any(covers_day(start, end, key[1]) for start, end in self._running.get((key[0], key[2]), []))
+
+    @staticmethod
+    def _end_is_the_events(row: dict) -> bool:
+        """keeps_end_date for a stored row; False when it cannot be judged."""
+        try:
+            start = datetime.fromisoformat(str(row["date"]).replace("Z", "+00:00"))
+            end = datetime.fromisoformat(str(row["end_date"]).replace("Z", "+00:00"))
+        except (KeyError, TypeError, ValueError):
+            return False
+        span_days = (end - start).total_seconds() / 86400
+        return keeps_end_date(
+            span_days, row.get("title") or "", row.get("category") or "", row.get("original_description") or ""
+        )
+
     async def _check_duplicate(self, event: dict) -> bool:
         """Check if the event was already inserted, in this batch or earlier."""
         parsed_dt = self._parse_event_datetime(event.get("date", ""))
@@ -916,6 +966,12 @@ Return ONLY the JSON array. No other text."""
         if key in self._seen_keys:
             logger.info(
                 f"Already inserted in this run: {self._record_title(event)}"
+            )
+            return True
+
+        if self._running_in_run(key):
+            logger.info(
+                f"Already running from an earlier day in this run: {self._record_title(event)}"
             )
             return True
 
@@ -934,7 +990,33 @@ Return ONLY the JSON array. No other text."""
                 "event_local_date", key[1]
             ).execute()
 
-            return len(result.data) > 0
+            if len(result.data) > 0:
+                return True
+
+            # WEB-BE-082. Catch Des Moines lists an ongoing event under every
+            # day it runs, so the same-day check above let each daily crawl add
+            # another row, all carrying one end_date and all shown as running:
+            # 364 running rows for 81 events on 2026-12-19. A row that started
+            # on an earlier day and runs through this one is this event.
+            # Same rule as tier 5 of supabase/functions/_shared/eventDedup.ts.
+            # The end must pass the end-date rule: until the WEB-BE-079 repair
+            # runs, a weekly trivia night still carries its 2028 series end.
+            running = self.supabase.table("events").select(
+                "id, title, category, original_description, date, end_date"
+            ).ilike(
+                "title", sanitize_like(self._record_title(event))
+            ).ilike(
+                "venue", sanitize_like(self._record_venue(event))
+            ).lt(
+                "event_local_date", key[1]
+            ).gte(
+                "end_date", central_day_start_utc(key[1])
+            ).limit(10).execute()
+
+            if any(self._end_is_the_events(row) for row in running.data or []):
+                logger.info(f"Already running from an earlier day: {self._record_title(event)}")
+                return True
+            return False
 
         except Exception as e:
             # WEB-BE-048. TREAT AS A DUPLICATE, i.e. skip. Returning False here
@@ -979,6 +1061,8 @@ Return ONLY the JSON array. No other text."""
                 "end_date": detail.get("end_date"),
                 "has_coordinates": "latitude" in detail,
             }, default=str))
+            if key:
+                self._remember_running(key, detail.get("end_date"))
             return True
 
         if not self.supabase:
@@ -1015,6 +1099,9 @@ Return ONLY the JSON array. No other text."""
                 "category": normalize_category(event.get("category")),
                 "price": event.get("price", "See website")[:50],
                 "source_url": event.get("source_url", ""),
+                # The Catch Des Moines page the row came from, so a later run
+                # can recognise it by id rather than by wording (WEB-BE-060).
+                "source_detail_url": absolute_detail_url(event.get("detail_url")),
                 "is_featured": False,
                 "is_enhanced": False,
                 "created_at": now,
@@ -1028,6 +1115,7 @@ Return ONLY the JSON array. No other text."""
                 key = self._dedupe_key(event, parsed_dt)
                 if key:
                     self._seen_keys.add(key)
+                    self._remember_running(key, event_record.get("end_date"))
                 logger.info(f"Inserted event: {event.get('title')}")
                 return True
             else:

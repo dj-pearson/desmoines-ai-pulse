@@ -110,16 +110,16 @@ def main():
     cases = END_DATE_RULE["cases"]
     check("the shared rule has cases", len(cases) >= 5)
     for case in cases:
-        got = keeps_end_date(case["spanDays"], case["title"], case["category"])
+        got = keeps_end_date(case["spanDays"], case["title"], case["category"], case.get("description", ""))
         check(case["name"], got == case["keep"], f"keep={got}")
     check("counter: a weekly series is kept when the rule allows any span",
-          keeps_end_date(760, "Geeks Who Drink Trivia Night", "Entertainment",
+          keeps_end_date(760, "Geeks Who Drink Trivia Night", "Entertainment", "",
                          dict(END_DATE_RULE, maxSpanDays=10000)))
     from event_detail import load_end_date_rule
     strict = load_end_date_rule("/nonexistent/eventEndDateRule.json")
     check("an unreadable rule file falls back to the strict rule, not to no rule",
-          not keeps_end_date(760, "Geeks Who Drink Trivia Night", "Entertainment", strict)
-          and keeps_end_date(3, "Des Moines Arts Festival", "Festival", strict))
+          not keeps_end_date(30, "Photos with Santa", "Family", "", strict)
+          and keeps_end_date(3, "Des Moines Arts Festival", "Festival", "", strict))
     check("a 2028 series end on trivia is not stored",
           event_end_date("2028-12-31", START, "Geeks Who Drink Trivia Night", "Entertainment") is None)
     check("a festival's three-day end is stored",
