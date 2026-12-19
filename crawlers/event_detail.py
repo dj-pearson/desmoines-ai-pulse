@@ -11,6 +11,8 @@ supabase/functions/_shared/domain-adapters/catchdesmoinesParse.ts. Stdlib only,
 so test_event_detail.py runs before the dependency install in CI.
 """
 import json
+import logging
+import os
 import re
 from datetime import datetime, time, timezone
 from typing import Optional
@@ -132,6 +134,61 @@ def parse_end_date(raw, start_utc: datetime) -> Optional[str]:
     if end_utc <= start_utc:
         return None
     return end_utc.isoformat()
+
+
+_END_RULE_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "supabase", "functions", "_shared", "eventEndDateRule.json"
+)
+
+
+# Used only when the JSON is unreadable, as in crawlers/Dockerfile, whose build
+# context is crawlers/ alone. Stricter than the file: no title words, so an
+# exhibit loses its end date rather than a weekly series keeping a 2028 one.
+_STRICT_END_RULE = {"maxSpanDays": 14, "multiDayCategories": ["Festival"], "multiDayTitleWords": [], "cases": []}
+
+
+def load_end_date_rule(path: str = _END_RULE_PATH) -> dict:
+    """The shared series-end rule (WEB-BE-079), or the strict fallback."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError) as e:
+        logging.getLogger(__name__).warning(
+            f"Could not read the end-date rule at {path}: {e}; using the strict fallback"
+        )
+        return dict(_STRICT_END_RULE)
+
+
+END_DATE_RULE = load_end_date_rule()
+
+
+def _is_multi_day(title: str, category: str, rule: dict) -> bool:
+    if (category or "") in rule["multiDayCategories"]:
+        return True
+    text = (title or "").lower()
+    return any(
+        re.search(rf"\b{re.escape(word)}s?\b", text) for word in rule["multiDayTitleWords"]
+    )
+
+
+def keeps_end_date(span_days: float, title: str, category: str, rule: dict = END_DATE_RULE) -> bool:
+    """False when an end this far after the start is a series end, not the event's.
+
+    Up to maxSpanDays is kept for anything; beyond it only a Festival-category
+    event or a title naming an exhibit, festival, fair or season keeps it.
+    """
+    if span_days <= rule["maxSpanDays"]:
+        return True
+    return _is_multi_day(title, category, rule)
+
+
+def event_end_date(raw, start_utc: datetime, title: str, category: str) -> Optional[str]:
+    """parse_end_date, then the series-end rule. What the crawler stores."""
+    end = parse_end_date(raw, start_utc)
+    if end is None:
+        return None
+    span_days = (datetime.fromisoformat(end) - start_utc).total_seconds() / 86400
+    return end if keeps_end_date(span_days, title, category) else None
 
 
 def detail_fields(html: str) -> dict:

@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from event_detail import detail_fields, parse_end_date  # noqa: E402
+from event_detail import END_DATE_RULE, detail_fields, event_end_date, keeps_end_date, parse_end_date  # noqa: E402
 from venue_match import ingest_coordinates, match_known_venue, venue_coordinates  # noqa: E402
 
 VENUES = [
@@ -49,8 +49,8 @@ def load_enricher():
         "import json, logging, os, re\n"
         "from datetime import datetime\nfrom typing import Optional\nfrom zoneinfo import ZoneInfo\n"
         "from urllib.robotparser import RobotFileParser\nfrom urllib.parse import urlsplit\n"
-        "from urllib.request import urlopen\n"
-        "from event_detail import detail_fields, parse_end_date\n"
+        "from urllib.request import Request, urlopen\n"
+        "from event_detail import detail_fields, event_end_date\n"
         "from venue_match import ingest_coordinates, match_known_venue\n"
         "logger = logging.getLogger('test')\ndate_parser = None\nClient = object\n"
         "class anthropic:\n    Anthropic = object\n"
@@ -106,6 +106,25 @@ def main():
     check("end equal to start dropped", parse_end_date("2026-10-04T00:00:00Z", START) is None)
     check("garbage dropped", parse_end_date("next Tuesday", START) is None)
 
+    print("series end vs event end (WEB-BE-079, shared cases in eventEndDateRule.json)")
+    cases = END_DATE_RULE["cases"]
+    check("the shared rule has cases", len(cases) >= 5)
+    for case in cases:
+        got = keeps_end_date(case["spanDays"], case["title"], case["category"])
+        check(case["name"], got == case["keep"], f"keep={got}")
+    check("counter: a weekly series is kept when the rule allows any span",
+          keeps_end_date(760, "Geeks Who Drink Trivia Night", "Entertainment",
+                         dict(END_DATE_RULE, maxSpanDays=10000)))
+    from event_detail import load_end_date_rule
+    strict = load_end_date_rule("/nonexistent/eventEndDateRule.json")
+    check("an unreadable rule file falls back to the strict rule, not to no rule",
+          not keeps_end_date(760, "Geeks Who Drink Trivia Night", "Entertainment", strict)
+          and keeps_end_date(3, "Des Moines Arts Festival", "Festival", strict))
+    check("a 2028 series end on trivia is not stored",
+          event_end_date("2028-12-31", START, "Geeks Who Drink Trivia Night", "Entertainment") is None)
+    check("a festival's three-day end is stored",
+          event_end_date("2026-10-06", START, "Des Moines Arts Festival", "Festival") == "2026-10-07T04:59:59+00:00")
+
     print("the row")
     Crawler = load_enricher()
     c = Crawler(dry_run=True)
@@ -114,6 +133,12 @@ def main():
     check("image_url written", fields.get("image_url") == "https://cdn.example.com/jazz.jpg")
     check("end_date written", fields.get("end_date") == "2026-10-06T04:59:59+00:00")
     check("known venue's curated pair written", fields.get("latitude") == 41.5886 and fields.get("longitude") == -93.6437, str(fields))
+    series = dict(d, end_date_raw="2028-12-31")
+    fields = c._detail_record_fields(
+        {"title": "Geeks Who Drink Trivia Night", "category": "Entertainment", "venue": "Hoyt Sherman", "_detail": series},
+        START,
+    )
+    check("the crawler drops a series end on the row", "end_date" not in fields, str(fields))
     fields = c._detail_record_fields({"venue": "Someplace New", "_detail": d}, START)
     check("falls back to the page's place name", fields.get("latitude") == 41.5886, str(fields))
     fields = c._detail_record_fields({"venue": "Someplace New"}, START)

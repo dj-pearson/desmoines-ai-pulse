@@ -34,7 +34,7 @@ from urllib.request import Request, urlopen
 # Sibling modules, stdlib only (test_venue_match.py / test_event_detail.py run
 # them before the dependency install).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from event_detail import detail_fields, parse_end_date  # noqa: E402
+from event_detail import detail_fields, event_end_date  # noqa: E402
 from venue_match import ingest_coordinates, match_known_venue  # noqa: E402
 
 # Configure logging
@@ -562,7 +562,13 @@ class CatchDesMoinesCrawler:
         out = {}
         if detail.get("image_url"):
             out["image_url"] = detail["image_url"]
-        end_date = parse_end_date(detail.get("end_date_raw"), parsed_dt)
+        # A weekly series' run end is not this occurrence's end (WEB-BE-079).
+        end_date = event_end_date(
+            detail.get("end_date_raw"),
+            parsed_dt,
+            self._record_title(event),
+            normalize_category(event.get("category")),
+        )
         if end_date:
             out["end_date"] = end_date
         venue = match_known_venue(self._record_venue(event), self.known_venues)

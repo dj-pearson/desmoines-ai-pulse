@@ -1,0 +1,33 @@
+{
+  "$comment": "When an ingested endDate is the end of a SERIES rather than of the event (WEB-BE-079). Catch Des Moines gives a weekly trivia night the date its run ends, so rows 'ended' in 2028 and stayed listed as running. An end more than maxSpanDays after the start is dropped unless the event is plausibly one long run: a Festival-category event, or a title naming an exhibit, festival, fair or season. Data, not code, so the Python crawler and any Deno ingest path apply the same rule; today only crawlers/event_detail.py writes end_date. `cases` are the shared test vectors, run by crawlers/test_event_detail.py.",
+  "version": 1,
+  "maxSpanDays": 14,
+  "multiDayCategories": ["Festival"],
+  "multiDayTitleWords": [
+    "exhibit",
+    "exhibition",
+    "on view",
+    "installation",
+    "gallery",
+    "museum",
+    "festival",
+    "fest",
+    "fair",
+    "season",
+    "lights",
+    "holiday light",
+    "ice rink",
+    "skating"
+  ],
+  "cases": [
+    { "name": "weekly trivia with a series end in 2028", "title": "Geeks Who Drink Trivia Night", "category": "Entertainment", "spanDays": 760, "keep": false },
+    { "name": "weekly market series over a summer", "title": "Downtown Farmers' Market", "category": "Markets", "spanDays": 150, "keep": false },
+    { "name": "a three-day festival", "title": "Des Moines Arts Festival", "category": "Festival", "spanDays": 3, "keep": true },
+    { "name": "a three-month exhibit", "title": "Impressionist Landscapes Exhibition", "category": "Arts", "spanDays": 92, "keep": true },
+    { "name": "a long festival by category alone", "title": "World Food and Music", "category": "Festival", "spanDays": 20, "keep": true },
+    { "name": "a holiday lights display", "title": "Jolly Holiday Lights", "category": "Family", "spanDays": 45, "keep": true },
+    { "name": "a two-week run of a play is short enough", "title": "Hamilton", "category": "Arts", "spanDays": 14, "keep": true },
+    { "name": "a 15-day run with no long-run sign is a series", "title": "Open Mic Mondays", "category": "Music", "spanDays": 15, "keep": false },
+    { "name": "a word inside another word does not count", "title": "Fairway Golf League", "category": "Sports", "spanDays": 90, "keep": false }
+  ]
+}

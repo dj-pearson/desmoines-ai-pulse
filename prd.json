@@ -15367,7 +15367,7 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #485. Counts measured with anon PostgREST reads on 2026-11-29. Do this BEFORE WEB-BE-080: keying the lifecycle on end_date while the 2028 values exist would keep those rows forever. The data repair writes to production and needs the owner's approval."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #485. Counts measured with anon PostgREST reads on 2026-11-29. Do this BEFORE WEB-BE-080: keying the lifecycle on end_date while the 2028 values exist would keep those rows forever. The data repair writes to production and needs the owner's approval. 2026-12-19, slice 1 of 2: the rule is supabase/functions/_shared/eventEndDateRule.json (maxSpanDays 14; Festival category or an exhibit/festival/fair/season title word keeps a longer span), applied at ingest by crawlers/event_detail.py event_end_date(). Only the Python crawler writes end_date today; no Deno ingest path does, so there is no Deno caller yet and the JSON is where one would read it. Shared cases in the JSON run in crawlers/test_event_detail.py (weekly series dropped, three-day festival kept, three-month exhibit kept, plus a counter-assertion). An unreadable rule file falls back to a stricter built-in rule, because crawlers/Dockerfile copies crawlers/ only. Slice 2: scripts/web-be-079-repair-series-end-dates.sql has a preview (count, sample, and the long-span rows the rule keeps) and a commented, backed-up repair. NOT RUN: it writes to production and waits on the owner. Then WEB-BE-080."
     },
     {
       "id": "WEB-BE-080",
