@@ -22,6 +22,11 @@ on:
         required: false
         default: false
         type: boolean
+      ref:
+        description: 'Branch or SHA to crawl with (default main). For a dry run of unreleased crawler code.'
+        required: false
+        default: 'main'
+        type: string
 
 jobs:
   crawl-events:
@@ -50,7 +55,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: main
+          # Scheduled runs always use main. A manual run may name another ref,
+          # so a crawler fix can be dry-run on the real site before release.
+          ref: ${{ github.event.inputs.ref || 'main' }}
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -271,7 +278,8 @@ jobs:
     # Same reason as crawl-events: SUPABASE_SERVICE_ROLE_KEY lives in Scrape.
     environment: Scrape
     needs: crawl-events
-    if: success() && github.event_name == 'workflow_dispatch'
+    # Not on a dry run: a dry run promises no production writes.
+    if: success() && github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run != 'true'
 
     steps:
       - name: Update AI Model Setting

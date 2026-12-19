@@ -960,6 +960,25 @@ Return ONLY the JSON array. No other text."""
             if key:
                 self._seen_keys.add(key)
             logger.info(f"[DRY RUN] Would insert: {event.get('title')}")
+            # The row's identifying fields, one JSON line each, so a dry run
+            # can be checked against the live listing by hand.
+            parsed = self._parse_event_datetime(event.get("date", ""))
+            try:
+                detail = self._detail_record_fields(event, parsed) if parsed else {}
+            except Exception as e:  # noqa: BLE001 - a log line must not fail the run
+                logger.warning(f"[DRY RUN] could not compute detail fields: {e}")
+                detail = {}
+            logger.info("[DRY RUN ROW] " + json.dumps({
+                "title": self._record_title(event),
+                "date_raw": event.get("date"),
+                "date_central": self._central_local(parsed) if parsed else None,
+                "venue": self._record_venue(event),
+                "category": normalize_category(event.get("category")),
+                "detail_url": event.get("detail_url"),
+                "source_url": event.get("source_url"),
+                "end_date": detail.get("end_date"),
+                "has_coordinates": "latitude" in detail,
+            }, default=str))
             return True
 
         if not self.supabase:
