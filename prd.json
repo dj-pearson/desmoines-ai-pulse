@@ -15293,8 +15293,8 @@
         "The notes state how many functions deployed and which, if any, still failed and why"
       ],
       "priority": 1,
-      "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #483. Measured with gh run list --workflow deploy-edge-functions.yml. Do this first: WEB-BE-078 onward cannot reach production until it lands. The workflow runs on main, so the fix has to reach main (release or hotfix path) before the next deploy; say which path was used. Related: WEB-CI-042 (drift check), WEB-OPS-027 (pending migrations). | AC1 and AC3 done. Reproduced with Supabase CLI 3.5.0 from npm: the CLI 3.0.0 release (2026-11-02) made hosted changes need --yes when there is no terminal. deploy-edge-functions.yml now pins setup-cli to 3.5.0 (with a comment saying why) and deploys with `--remote=<ref> --yes`; the per-function failure count is kept. A new offline suite, scripts/__tests__/deploy-edge-functions-workflow.test.mjs, runs the step's real script against a stub that behaves like CLI 3: 12/12 pass, the old workflow fails 5, and removing the counter fails 4. AC2 and AC4 still need the fix to reach main through a release or hotfix PR, then one workflow_dispatch run. Nothing has run on GitHub yet. Handoff: docs/improvement-loops/lanes/reliability.md"
+      "passes": true,
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #483. Measured with gh run list --workflow deploy-edge-functions.yml. Do this first: WEB-BE-078 onward cannot reach production until it lands. The workflow runs on main, so the fix has to reach main (release or hotfix path) before the next deploy; say which path was used. Related: WEB-CI-042 (drift check), WEB-OPS-027 (pending migrations). | AC1 and AC3 done. Reproduced with Supabase CLI 3.5.0 from npm: the CLI 3.0.0 release (2026-11-02) made hosted changes need --yes when there is no terminal. deploy-edge-functions.yml now pins setup-cli to 3.5.0 (with a comment saying why) and deploys with `--remote=<ref> --yes`; the per-function failure count is kept. A new offline suite, scripts/__tests__/deploy-edge-functions-workflow.test.mjs, runs the step's real script against a stub that behaves like CLI 3: 12/12 pass, the old workflow fails 5, and removing the counter fails 4. AC2 and AC4 still need the fix to reach main through a release or hotfix PR, then one workflow_dispatch run. Nothing has run on GitHub yet. Handoff: docs/improvement-loops/lanes/reliability.md 2026-12-19: verified. CLI pinned to 3.5.0 with --yes (deploy-edge-functions.yml:67,165). Push run 47712404717 on 2026-12-06 was green: 88 functions deployed, 0 failed, via the release merge to main. Gap left: 6 functions on main still answer 404 in production (business-claims-health, business-pro-weekly-report, create-business-pro-checkout, notify-business-claim, restaurant-verification-health, subscription-reconcile), probed with OPTIONS 2026-12-19. They changed only in pushes whose deploys failed, and the per-push plan never revisits them. Needs a workflow_dispatch with that list, which is an owner-approved production deploy."
     },
     {
       "id": "WEB-CI-042",
@@ -15339,7 +15339,7 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. Measured with gh run list --workflow event-crawler.yml. Runs in GitHub Actions, so it does not wait on WEB-CI-041. Related: WEB-OPS-028 (alerting)."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. Measured with gh run list --workflow event-crawler.yml. Runs in GitHub Actions, so it does not wait on WEB-CI-041. Related: WEB-OPS-028 (alerting). 2026-12-19: cause named from run 50485212566: 'Page.goto: Timeout 30000ms exceeded' while waiting for networkidle on /events/ page 1, then 'No HTML returned for page 1', then TypeError at main() writing GITHUB_OUTPUT from None. Not a block or markup change: the 12-18 run with the same code was green. Fix: the listing waits for domcontentloaded plus a 4s render delay, 3 attempts (45s/60s/90s timeouts, 15s and 45s backoff), then a plain urllib fetch kept only if it holds event links; main() writes outputs (crawl_status=listing_failed) when run() returns None. crawlers/test_listing_fetch.py covers retry, plain fallback, rejection of a linkless page and the None path, and runs in the workflow's no-dependency block. Still open: two consecutive green scheduled runs after this reaches main."
     },
     {
       "id": "WEB-OPS-028",
@@ -15353,7 +15353,7 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. The weekend-article header already says SUPABASE_DB_URL is 'NOT set yet' (SEO-035), so check whether that was a deliberate hold before filing."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. The weekend-article header already says SUPABASE_DB_URL is 'NOT set yet' (SEO-035), so check whether that was a deliberate hold before filing. 2026-12-19: the event crawler half is done: a failed run opens or comments on one agent-work issue titled 'Daily event crawler is failing (WEB-OPS-028)' and a green run closes it. weekend-article, stale-openings-check and the workflow inventory are still open."
     },
     {
       "id": "WEB-BE-079",

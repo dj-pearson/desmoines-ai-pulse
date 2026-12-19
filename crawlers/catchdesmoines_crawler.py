@@ -29,7 +29,7 @@ from dateutil import parser as date_parser
 from zoneinfo import ZoneInfo
 from urllib.robotparser import RobotFileParser
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 # Sibling modules, stdlib only (test_venue_match.py / test_event_detail.py run
 # them before the dependency install).
@@ -186,6 +186,21 @@ CLAUDE_MODEL = "claude-sonnet-5-5"
 # the extraction window and to tell "the listing did not render" apart from
 # "there are no events today" - two outcomes that used to look identical.
 EVENT_LINK_RE = re.compile(r"/event/[a-z0-9-]+/\d+")
+
+# How the listing page is fetched (WEB-BE-078). It used wait_until="networkidle"
+# with a 30s timeout, and from 2026-11-16 page 1 timed out on most days: the
+# site keeps analytics and ad requests open, so the network is never idle for
+# long enough (inferred from the timeout, not measured). A single timeout
+# aborted the whole run. Now each attempt waits for DOMContentLoaded plus a
+# fixed render delay, and a failure is retried with a growing timeout and a
+# pause before giving up.
+LISTING_ATTEMPTS = (
+    {"page_timeout_ms": 45000, "backoff_seconds": 0},
+    {"page_timeout_ms": 60000, "backoff_seconds": 15},
+    {"page_timeout_ms": 90000, "backoff_seconds": 45},
+)
+LISTING_RENDER_DELAY_SECONDS = 4.0
+PLAIN_FETCH_USER_AGENT = "Mozilla/5.0 (compatible; DesMoinesInsiderBot/1.0)"
 
 # Blocks that carry no event information and most of the bytes.
 _DROP_BLOCKS = [
@@ -390,6 +405,29 @@ def crawl_error(result) -> str:
     return getattr(result, "error_message", None) or "unknown error"
 
 
+def plain_fetch_listing(url: str, fetch=None) -> str:
+    """The listing page without the browser, or "" (WEB-BE-078).
+
+    The last resort after every renderer attempt failed. Kept only when it
+    holds event links: a block page or a script-only shell would otherwise go
+    to extraction as if it were the listing and come back as zero events.
+    """
+    def _default_fetch(u: str) -> str:
+        req = Request(u, headers={"User-Agent": PLAIN_FETCH_USER_AGENT})
+        with urlopen(req, timeout=30) as resp:
+            return resp.read().decode("utf-8", errors="replace")
+
+    try:
+        html = (fetch or _default_fetch)(url)
+    except Exception as e:
+        logger.warning(f"Plain fetch of {url} failed: {e}")
+        return ""
+    if not EVENT_LINK_RE.search(html or ""):
+        logger.warning(f"Plain fetch of {url} returned no event links")
+        return ""
+    return html
+
+
 def listing_ended(previous_page_count: int, link_count: int) -> bool:
     """True when a page with no event links follows a short page.
 
@@ -550,20 +588,51 @@ class CatchDesMoinesCrawler:
             verbose=False,
         )
 
-        crawler_config = CrawlerRunConfig(
-            wait_until="networkidle",
-            page_timeout=30000,
+        for attempt, plan in enumerate(LISTING_ATTEMPTS, start=1):
+            if plan["backoff_seconds"]:
+                await asyncio.sleep(plan["backoff_seconds"])
+            crawler_config = CrawlerRunConfig(
+                wait_until="domcontentloaded",
+                page_timeout=plan["page_timeout_ms"],
+                # A fixed pause for script-rendered cards instead of waiting for
+                # an event link: the page past the end of the listing has none,
+                # and listing_ended() needs it back quickly, not after retries.
+                delay_before_return_html=LISTING_RENDER_DELAY_SECONDS,
+            )
+            try:
+                async with AsyncWebCrawler(config=browser_config) as crawler:
+                    result = await crawler.arun(url, config=crawler_config)
+            except Exception as e:
+                logger.warning(
+                    f"Listing attempt {attempt}/{len(LISTING_ATTEMPTS)} raised for {url}: {e}"
+                )
+                continue
+
+            if result.success and result.html:
+                logger.info(
+                    f"Crawled {len(result.html)} characters from events list "
+                    f"(attempt {attempt})"
+                )
+                return result.html
+
+            logger.warning(
+                f"Listing attempt {attempt}/{len(LISTING_ATTEMPTS)} failed for {url}: "
+                f"{crawl_error(result)}"
+            )
+
+        html = plain_fetch_listing(url)
+        if html:
+            logger.info(
+                f"Renderer failed {len(LISTING_ATTEMPTS)} times; the plain fetch "
+                f"returned {len(html)} characters with event links"
+            )
+            return html
+
+        logger.error(
+            f"Failed to crawl {url} after {len(LISTING_ATTEMPTS)} renderer attempts "
+            f"and a plain fetch"
         )
-
-        async with AsyncWebCrawler(config=browser_config) as crawler:
-            result = await crawler.arun(url, config=crawler_config)
-
-            if not result.success:
-                logger.error(f"Failed to crawl {url}: {crawl_error(result)}")
-                return ""
-
-            logger.info(f"Crawled {len(result.html)} characters from events list")
-            return result.html
+        return ""
 
     async def crawl_event_detail(self, event_url: str) -> dict:
         """Crawl an individual event detail page to get the 'Visit Website' URL."""
@@ -1191,6 +1260,25 @@ Return ONLY the JSON array. No other text."""
         }
 
 
+def github_output_lines(result: Optional[dict]) -> list:
+    """The step outputs for a run result; a first-page abort is `listing_failed`."""
+    if result is None:
+        return [
+            "events_found=0",
+            "events_inserted=0",
+            "duplicates_skipped=0",
+            "extraction_errors=0",
+            "crawl_status=listing_failed",
+        ]
+    return [
+        f"events_found={result['total_found']}",
+        f"events_inserted={result['inserted']}",
+        f"duplicates_skipped={result['duplicates']}",
+        f"extraction_errors={result['extraction_errors']}",
+        "crawl_status=" + ("extraction_errors" if result["extraction_errors"] else "ok"),
+    ]
+
+
 async def main():
     """Main entry point."""
     import argparse
@@ -1232,12 +1320,13 @@ async def main():
     crawler.post_heartbeat(result)
 
     # Output for GitHub Actions
+    # result is None when the first listing page failed. Writing the outputs
+    # from it raised TypeError, which hid the real failure behind a traceback
+    # in every run log from 2026-11-16 (WEB-BE-078).
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-            f.write(f"events_found={result['total_found']}\n")
-            f.write(f"events_inserted={result['inserted']}\n")
-            f.write(f"duplicates_skipped={result['duplicates']}\n")
-            f.write(f"extraction_errors={result['extraction_errors']}\n")
+            for line in github_output_lines(result):
+                f.write(f"{line}\n")
             f.write(f"latest_listed_day={crawler.latest_listed_day or 'none'}\n")
             f.write(f"listing_stop={crawler.listing_stop}\n")
 
