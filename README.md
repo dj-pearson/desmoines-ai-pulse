@@ -415,12 +415,14 @@ We welcome contributions! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for g
 ### Quick Contribution Steps
 
 1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
+2. Branch from `develop`, the default branch (`git checkout -b feature/amazing-feature`)
 3. Make your changes
 4. Run validations (`npm run validate && npm test`)
 5. Commit your changes (`git commit -m 'feat: add amazing feature'`)
 6. Push to the branch (`git push origin feature/amazing-feature`)
-7. Open a Pull Request
+7. Open a Pull Request into `develop`
+
+`main` is production and changes only through a release PR from `develop`; see "Cutting a release" in [CLAUDE.md](./CLAUDE.md).
 
 ---
 

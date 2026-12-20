@@ -8,8 +8,10 @@
  * until an EMPTY page comes back rather than a short one, because a project
  * whose max-rows is set below PAGE returns short pages that are not the end.
  *
- * Bounded by the dates the caller is about to write, +/- one day, because the
- * dedup tiers never look further than a neighbouring Central day.
+ * Bounded by the dates the caller is about to write, +/- one day, because
+ * tiers 1-4 never look further than a neighbouring Central day. Tier 5 also
+ * needs the rows that started BEFORE the window and are still running into it
+ * (end_date at or after its start), so those are read in the same paged query.
  */
 import { generateEventFingerprint, type ExistingEvent } from "./eventDedup.ts";
 
@@ -30,6 +32,14 @@ export function dedupWindow(dates: Date[]): { from: Date; to: Date } | null {
   };
 }
 
+/** The PostgREST `or` filter: starts inside the window, or started before it
+ *  and runs into it. ISO instants carry no comma or parenthesis to quote. */
+export function runningOrInWindow(window: { from: Date; to: Date }): string {
+  const from = window.from.toISOString();
+  const to = window.to.toISOString();
+  return `and(date.gte.${from},date.lte.${to}),and(date.lt.${from},end_date.gte.${from})`;
+}
+
 /**
  * Throws on a failed read. The callers must refuse to write when this throws:
  * an unreadable existing set treated as empty makes every tier pass and
@@ -46,9 +56,8 @@ export async function loadExistingEvents(
   for (let offset = 0; ; ) {
     const { data, error } = await supabase
       .from("events")
-      .select("id, title, date, venue, source_url, image_url")
-      .gte("date", window.from.toISOString())
-      .lte("date", window.to.toISOString())
+      .select("id, title, date, end_date, category, original_description, venue, source_url, image_url")
+      .or(runningOrInWindow(window))
       .order("id", { ascending: true })
       .range(offset, offset + PAGE - 1);
     if (error) throw new Error(`could not read existing events: ${error.message}`);

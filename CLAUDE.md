@@ -288,12 +288,15 @@ Two formulas for one price is a bug generator. Same rule for subscriptions -
 
 **All non-emergency work commits or merges to `develop` directly, with no PR.** This is the owner's standing decision (2026-11-08): the PR step on `develop` cost a day of red, mutually blocking PRs and gave no review in return, because there is one person to approve. It applies to every kind of change: features, fixes, docs, chores, dependency bumps. A short-lived work branch is fine for something large; merge it into `develop` yourself when it is done instead of opening a PR.
 
+`develop` is the repository's default branch on GitHub (since 2026-12-06), so a fresh clone, a cloud session, `gh pr create` and the dependency bot all start from it and target it without anyone remembering to. Nothing on `develop` reaches production until a release is merged into `main` (see **Cutting a release** below).
+
 Before you push to `develop`, run what the PR checks would have run on the change: `npm run validate`, the unit tests for what you touched, and the Deno suite for any edge function you touched. CI still runs on every push to `develop`, and a red `develop` is yours to fix next.
 
 | Phrase the user used | Where it goes |
 |---|---|
 | "production bug", "live site is broken", "users are seeing X right now", "hotfix" | `hotfix/<short-slug>` from `main`, PR into `main`, then merge `main` into `develop` |
-| "release prep", "cut a release", "ship v1.4", "submit to App Store" | `release/x.y.z` from `develop` |
+| "release prep", "cut a release", "ship v1.4", "push it to production" | Run `/release`: a PR from `develop` into `main` titled `Release vX.Y.Z`. Open it; the owner merges it |
+| "submit to App Store", "ship the Android build" | A release as above, then `ios-native-release.yml` / `android-release.yml` by hand |
 | Anything else | Commit to `develop` |
 
 If it is unclear whether something is a production emergency or ordinary work, **ask**. Otherwise don't ask which branch: it is `develop`.
@@ -302,8 +305,10 @@ If it is unclear whether something is a production emergency or ordinary work, *
 
 - Force-push to `main`, `develop`, `release/*`, or `hotfix/*`.
 - Delete `main`, `develop`, `release/*`, or `hotfix/*`.
-- Commit directly to `main`; it changes only through a PR from `release/x.y.z` or `hotfix/*`. (`develop` is the opposite: commit to it directly, see above.)
-- Merge `develop` straight to `main` — releases go through `release/x.y.z` (or `hotfix/*` for emergencies).
+- Commit directly to `main`; it changes only through a release PR from `develop` (or a `release/x.y.z` train) or a `hotfix/*` PR. (`develop` is the opposite: commit to it directly, see above.)
+- Merge a release PR yourself. Opening it is the agent's job; merging it is the owner's decision, because the merge is the deploy.
+- Squash or rebase a PR into `main`. Merge commit only, so `main` and `develop` keep one history and the next release lists only what is new.
+- Open a PR into `main` from a work branch (`claude/*`, `feat/*`, `fix/*`). Work reaches `main` through `develop`.
 - Skip pre-commit / CI hooks with `--no-verify` (see top of this file).
 - Ship a destructive DB migration (DROP COLUMN, NOT NULL tightening, enum value removal, RPC arg removal) in the same release that introduces the new shape. See **Backward Compatibility** below.
 
@@ -315,20 +320,31 @@ This project has **three live client surfaces** (web, iOS app, Android app) and 
 
 | Branch / pattern | Deploys to | Purpose |
 |---|---|---|
-| `main` | **Web prod** (Cloudflare Pages auto-deploys on push). Tagged releases trigger mobile store submissions via `workflow_dispatch`. | Production. Merge-only, never commit directly. Every merge is a deployable state. |
-| `develop` | Web preview / staging (Cloudflare Pages preview deploys per commit). Internal-only mobile builds (TestFlight internal / Play internal track) cut from here on demand. | Long-lived integration branch. All non-emergency work is committed or merged here directly, without a PR. |
-| `release/x.y.z` | Web prod **candidate** (preview URL); mobile store submission candidate (TestFlight external / Play closed testing). | Release stabilization: only bug fixes, version bumps, store metadata. No new features. Tag `vX.Y.Z` on merge to `main`. |
+| `main` | **Web prod** (Cloudflare Pages auto-deploys on push) and the edge functions (`deploy-edge-functions.yml`). | Production. Changes only by merging a release or hotfix PR. Every merge is tagged `vX.Y.Z` and published as a GitHub Release. |
+| `develop` | Web preview / staging (Cloudflare Pages preview deploys per commit). Internal-only mobile builds (TestFlight internal / Play internal track) cut from here on demand. | The default branch and the long-lived integration branch. All non-emergency work is committed or merged here directly, without a PR, and waits here until a release. |
+| `release/x.y.z` | Web prod **candidate** (preview URL); mobile store submission candidate (TestFlight external / Play closed testing). | Optional. Only when a release needs days of stabilization while `develop` keeps moving: bug fixes, version bumps, store metadata, no new features. Its PR into `main` is released the same way. |
 | `hotfix/<slug>` | Direct fast-path to prod, skipping queued features on `develop`. Web deploys when merged to `main`; mobile may need an out-of-band store submission. | Emergency-only. Branch from `main`, PR into `main` AND `develop`. |
 | `claude/<slug>`, `feat/<slug>`, `fix/<slug>`, `docs/<slug>`, `chore/<slug>` | Nothing. | Optional, for large changes only. Branch from `develop` and merge back into `develop` yourself; no PR. |
 
+### Cutting a release
+
+This is the system GradeThread and EatPal use (the Server repo's `docs/ci-standard.md`). **Merging the release PR is the release.** Nobody tags by hand and nobody edits a version file.
+
+1. `/release` (or `/release minor`, `/release major`) runs `npm run release`, which reads the tags and the difference between `origin/main` and `origin/develop` and prints the PR title (`Release vX.Y.Z`) and a body: the commits by type, every migration added, every edge function touched, whether iOS or Android source changed, and the before/after checklist. The first release is `v1.0.0`; after that the default is a patch bump.
+2. Migrations in the release are applied with `supabase db push` **before** the merge, so the database has the new shape before the site that reads it deploys. That is safe only because migrations are additive (Backward Compatibility below); the body flags any that are not.
+3. The owner merges the PR with a **merge commit** once the required checks are green.
+4. On the push to `main`: Cloudflare Pages builds the site, `deploy-edge-functions.yml` deploys the functions the release changed, `release-tag.yml` tags the merge commit from the version in the PR title and publishes the GitHub Release with the PR body as its notes, and `backmerge.yml` merges `main` back into `develop` (it also runs Mondays, in case a run was missed).
+
+A release starts no mobile build. Scheduled jobs that write to or audit production (`event-crawler`, `weekend-article`, `prerender-rebuild`, `rls-config-audit`, `stale-openings-check`) check out `main` explicitly, because a scheduled workflow otherwise runs the default branch, which is unreleased code. A new scheduled job that touches production needs the same `ref: main`.
+
 ### Rules of thumb
 
-- **Hotfixes branch from `main`, not `develop`.** `develop` may contain unreleased features you don't want to ship as part of a hotfix. After merging the hotfix to `main`, also merge `main` → `develop` (or cherry-pick the hotfix into `develop`) so the fix isn't lost on the next release.
-- **Web ships independently of mobile.** A web-only change goes through the normal `develop → release/x.y.z → main` flow and deploys to Cloudflare Pages on merge to `main`. Mobile workflows are `workflow_dispatch`-only and don't trigger.
-- **Mobile review in flight ≠ frozen web.** While iOS/Android are in App Store/Play review, keep cutting `release/*` for web on the same cadence — just don't bump the mobile binary version until the previous one clears review.
-- **Tag releases on `main`.** Pattern: `vX.Y.Z` (web), `ios-vX.Y.Z+build`, `android-vX.Y.Z+code`. Mobile release workflows take version inputs explicitly; tags are documentation, not triggers.
-- **`develop` → `main` is only legal via a `release/x.y.z` branch.** Don't open a `develop` → `main` PR directly.
-- **`release/x.y.z` accepts merges only from `develop`** (cut point) and small fix-up PRs branched from `release/x.y.z` itself. No feature work goes into `release/*`.
+- **Hotfixes branch from `main`, not `develop`.** `develop` may contain unreleased features you don't want to ship as part of a hotfix. `backmerge.yml` merges `main` into `develop` after the hotfix lands, so the fix isn't lost on the next release; if it reports a conflict, resolve the PR it opens. A merged hotfix is tagged as a patch release.
+- **Web ships independently of mobile.** A web-only change goes out with the next release PR from `develop` and deploys to Cloudflare Pages on merge to `main`. Mobile workflows are `workflow_dispatch`-only and don't trigger.
+- **Mobile review in flight ≠ frozen web.** While iOS/Android are in App Store/Play review, keep releasing web on the same cadence — just don't bump the mobile binary version until the previous one clears review.
+- **Tags on `main` are made by `release-tag.yml`, not by hand.** Pattern: `vX.Y.Z` for a release; `ios-vX.Y.Z+build` and `android-vX.Y.Z+code` for store builds. Mobile release workflows take version inputs explicitly; tags are documentation, not triggers. The `tags` ruleset stops a `v*` tag being moved or deleted.
+- **One release PR at a time.** A second one open against `main` is how two releases end up with the same version.
+- **`release/x.y.z`, when used, accepts merges only from `develop`** (cut point) and small fix-up PRs branched from `release/x.y.z` itself. No feature work goes into `release/*`.
 - **`MIN_SUPPORTED_APP_VERSION`** (defined in `supabase/functions/_shared/`, see Backward Compatibility) is load-bearing — older iOS/Android binaries still in the wild rely on the backend keeping shapes they read.
 
 ### Conventional commits

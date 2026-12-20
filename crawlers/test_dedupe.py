@@ -26,6 +26,7 @@ import asyncio
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 CRAWLER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "catchdesmoines_crawler.py")
 
 PRELUDE = """
@@ -35,7 +36,9 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 from urllib.robotparser import RobotFileParser
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from event_detail import detail_fields, event_end_date, keeps_end_date
+from venue_match import ingest_coordinates, match_known_venue
 logger = logging.getLogger("test")
 
 class _Unavailable:

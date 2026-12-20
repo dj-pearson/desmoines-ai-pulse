@@ -1,0 +1,110 @@
+# Keep develop containing main.
+#
+# Ported from GradeThread and EatPal (Server repo, docs/ci-standard.md), where
+# it has run since 2026-10-02.
+#
+# Runs after every push to main: a release PR from develop, or a hotfix PR. It
+# merges main into develop directly, so develop always contains everything on
+# main. That matters even for releases: a release PR merged with "Squash and
+# merge" puts a commit on main that develop never had, and the next release PR
+# then re-lists what already shipped and can conflict. Merging main back makes
+# the merge button's choice irrelevant.
+#
+# Outcomes:
+#   - develop already contains main: nothing to do (204).
+#   - a clean merge: a merge commit lands on develop (201). Commits made with
+#     GITHUB_TOKEN do not start other workflows, which is fine: the change came
+#     from main, and the PR into main already ran the required checks.
+#   - a conflict (409): it opens, or comments on, a main -> develop PR for a
+#     person to resolve. GitHub only lets GITHUB_TOKEN open a PR when the
+#     repository setting "Allow GitHub Actions to create and approve pull
+#     requests" is on (Settings -> Actions -> General -> Workflow permissions).
+#     With it off the job fails and says so, which is still the signal.
+#
+# It also runs weekly. A push-triggered run can be missed (the run failed and
+# nobody re-ran it), and then develop silently falls behind main until the next
+# push to main. On a schedule the run is a no-op when develop is current, and
+# otherwise it does exactly what a push would have done.
+
+name: Back-merge
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Mondays 14:00 UTC, before the working week starts landing on develop.
+    - cron: '0 14 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: backmerge
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  backmerge:
+    name: Merge main into develop
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Merge main into develop, or open a PR on conflict
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            // Name main's head, not context.sha: a scheduled or manual run
+            // starts from the default branch (develop), whose sha says nothing
+            // about what is being merged.
+            const mainRef = await github.rest.git.getRef({ owner, repo, ref: 'heads/main' });
+            const short = mainRef.data.object.sha.slice(0, 8);
+
+            try {
+              const res = await github.rest.repos.merge({
+                owner, repo, base: 'develop', head: 'main',
+                commit_message: `Merge main into develop (${short})`,
+              });
+              if (res.status === 204) {
+                core.notice('develop already contains main; nothing to merge.');
+              } else {
+                core.notice(`Merged main into develop as ${res.data.sha.slice(0, 8)}.`);
+              }
+              return;
+            } catch (err) {
+              if (err.status !== 409) throw err;
+              core.warning('main and develop conflict; opening a back-merge PR for a person to resolve.');
+            }
+
+            const open = await github.rest.pulls.list({
+              owner, repo, state: 'open', base: 'develop', head: `${owner}:main`,
+            });
+            if (open.data.length > 0) {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: open.data[0].number,
+                body: `main moved to ${short} and still conflicts with develop.`,
+              });
+              core.notice(`Back-merge PR #${open.data[0].number} already open; commented on it.`);
+              return;
+            }
+
+            try {
+              const created = await github.rest.pulls.create({
+                owner, repo, base: 'develop', head: 'main',
+                title: 'Back-merge main into develop (conflict)',
+                body: [
+                  `main (${short}) conflicts with develop, so it could not be merged automatically. Resolve the conflict here.`,
+                  '',
+                  'Opened by .github/workflows/backmerge.yml with GITHUB_TOKEN, so CI does not start on its own: push the resolution to run it.',
+                ].join('\n'),
+              });
+              core.notice(`Opened back-merge PR #${created.data.number}.`);
+            } catch (err) {
+              const msg = String(err && err.message || err);
+              if (err.status === 403) {
+                core.setFailed('main conflicts with develop, and GitHub refused to let GITHUB_TOKEN open the PR for it. Merge main into develop by hand, or turn on "Allow GitHub Actions to create and approve pull requests" in Settings -> Actions -> General and re-run. Error: ' + msg);
+                return;
+              }
+              throw err;
+            }

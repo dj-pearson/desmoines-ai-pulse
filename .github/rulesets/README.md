@@ -11,6 +11,10 @@ This folder holds **versioned GitHub Rulesets** (not classic branch protection r
 | `protect-release` | `release/*` | ✅ | ✅ | ✅ | 1 |
 | `protect-hotfix` | `hotfix/*` | ✅ | ✅ | ❌ (direct commits OK; gate is the PR into `main`) | n/a |
 
+There is also a tag ruleset, `protect-release-tags` (`tags.json`): a `v*` tag can be created but never moved or deleted, so a shipped version always names the commit that shipped. `release-tag.yml` creates those tags when a release PR merges.
+
+`protect-main` allows one merge method, **merge commit** (since 2026-12-06). A release is a PR from `develop` into `main`; squashing it would put a commit on `main` that `develop` never had, and the next release PR would list everything again. See CLAUDE.md, "Cutting a release".
+
 Repository admins (`actor_id: 5`, `RepositoryRole`) can bypass `always` — i.e. emergencies. Use sparingly.
 
 ### Required approvals

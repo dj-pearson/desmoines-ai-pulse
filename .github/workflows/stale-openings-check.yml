@@ -20,7 +20,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # A scheduled run starts from the default branch, which is develop.
+      # Released code is on main, and this checks production data with the released rules.
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Node 20
         uses: actions/setup-node@v4

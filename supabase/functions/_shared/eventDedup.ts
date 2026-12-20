@@ -35,6 +35,11 @@
  *      each of which words it differently. Tiers 2 and 3 cannot: tier 2 needs
  *      one source_url on both sides, tier 3 needs the titles to be EQUAL.
  *
+ *   5. COVERED BY A RUNNING EVENT (WEB-BE-082). An existing row whose start
+ *      to end_date range spans the incoming Central day, with the same title
+ *      and venue as tiers 3/4 judge them. Catches an ongoing event that a
+ *      listing repeats under every day it runs.
+ *
  * They are tried in that order and the FIRST match wins, so the reported reason
  * is the strongest one that applied rather than the last one checked.
  *
@@ -79,6 +84,7 @@
  */
 
 import { centralWallClockFromUtc } from "./centralTime.ts";
+import { keepsEndDate } from "./eventEndDateRule.ts";
 
 /**
  * How many alphanumeric characters a title must keep after its subtitle is cut
@@ -103,6 +109,11 @@ export interface ExistingEvent {
   venue: string;
   source_url: string;
   fingerprint?: string;
+  /** Set on a row that runs over several days; tier 5 reads it. */
+  end_date?: string | null;
+  /** Tier 5 judges whether end_date is a series end (eventEndDateRule). */
+  category?: string | null;
+  original_description?: string | null;
 }
 
 export interface DuplicateVerdict {
@@ -330,7 +341,64 @@ export function isDuplicateEvent(
     }
   }
 
+  // 5. COVERED BY A RUNNING EVENT (WEB-BE-082, issue #487). Catch Des Moines
+  //    lists an ongoing event (a pop-up, an exhibit, Photos with Santa) under
+  //    every day it runs. Tiers 3 and 4 key on the day, so each daily crawl
+  //    inserted another row, each carrying the same end_date, and every one of
+  //    them counted as "running" on the events pages: on 2026-12-19, 364
+  //    running rows for 81 events, and /events/today listing Photos with
+  //    Santa seven times. A row whose start-to-end range already covers the
+  //    incoming day IS that event; another copy adds nothing.
+  //
+  //    Separate loop, after tiers 1-4 have seen every row, so a same-day match
+  //    keeps its stronger reason. The end must pass the end-date rule: until
+  //    the WEB-BE-079 repair runs, a weekly trivia night still carries its
+  //    2028 series end, and taking that at its word would drop every later
+  //    occurrence as a copy of the first.
+  for (const existing of existingEvents) {
+    if (
+      coversDay(existing, newEvent.date) &&
+      endIsTheEvents(existing) &&
+      sameEventIdentity(newEvent, existing)
+    ) {
+      return {
+        isDuplicate: true,
+        reason: "covered_by_running_event",
+        existingEvent: existing,
+      };
+    }
+  }
+
   return { isDuplicate: false };
+}
+
+/** True when `existing` runs over more than one Central day and `instant`'s
+ *  Central day falls inside that run. */
+export function coversDay(existing: ExistingEvent, instant: Date): boolean {
+  if (!existing.end_date) return false;
+  const start = centralCalendarDate(existing.date);
+  const end = centralCalendarDate(existing.end_date);
+  if (end <= start) return false;
+  const day = centralCalendarDate(instant);
+  return start <= day && day <= end;
+}
+
+function endIsTheEvents(existing: ExistingEvent): boolean {
+  const spanDays = (new Date(existing.end_date!).getTime() - new Date(existing.date).getTime()) / 86_400_000;
+  return keepsEndDate(spanDays, existing.title, existing.category, existing.original_description ?? "");
+}
+
+/** Same title and venue, as tiers 3 and 4 judge them (exact, or normalized
+ *  with at most one subtitle), without the same-day condition. */
+function sameEventIdentity(newEvent: DedupEvent, existing: ExistingEvent): boolean {
+  const venueMatch =
+    newEvent.venue.toLowerCase().trim() === existing.venue.toLowerCase().trim() ||
+    normalizeVenueName(newEvent.venue) === normalizeVenueName(existing.venue);
+  if (!venueMatch) return false;
+  if (newEvent.title.toLowerCase().trim() === existing.title.toLowerCase().trim()) return true;
+  const a = normalizeEventTitle(newEvent.title);
+  const b = normalizeEventTitle(existing.title);
+  return a.key.length >= MIN_TITLE_KEY_LENGTH && a.key === b.key && !(a.hadSubtitle && b.hadSubtitle);
 }
 
 /**
@@ -354,6 +422,9 @@ export interface DedupIndex<T extends ExistingEvent = ExistingEvent> {
 
 export function createDedupIndex<T extends ExistingEvent>(existing: T[]): DedupIndex<T> {
   const buckets = new Map<string, T[]>();
+  // Rows that run over several days can cover a day far from their start, so
+  // tier 5 checks them against every item rather than by bucket.
+  const running: T[] = [];
   let size = 0;
 
   const add = (event: T) => {
@@ -361,6 +432,7 @@ export function createDedupIndex<T extends ExistingEvent>(existing: T[]): DedupI
     const bucket = buckets.get(day);
     if (bucket) bucket.push(event);
     else buckets.set(day, [event]);
+    if (event.end_date && centralCalendarDate(event.end_date) > day) running.push(event);
     size++;
   };
 
@@ -375,7 +447,9 @@ export function createDedupIndex<T extends ExistingEvent>(existing: T[]): DedupI
 
   return {
     find(newEvent) {
-      const candidates = neighbours(newEvent.date).flatMap((d) => buckets.get(d) ?? []);
+      const near = neighbours(newEvent.date).flatMap((d) => buckets.get(d) ?? []);
+      const nearIds = new Set(near);
+      const candidates = [...near, ...running.filter((r) => !nearIds.has(r) && coversDay(r, newEvent.date))];
       return isDuplicateEvent(newEvent, candidates) as DuplicateVerdict & { existingEvent?: T };
     },
     add,

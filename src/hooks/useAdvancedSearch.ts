@@ -68,11 +68,13 @@ export interface SearchResult {
   id: string;
   type: 'event' | 'restaurant' | 'attraction' | 'playground';
   title: string;
-  description?: string;
-  location: string;
-  rating?: number;
-  price?: string;
-  imageUrl?: string;
+  // Nullable because the columns are. A non-null type here hid the nulls
+  // from strict mode; it never kept them out of the results.
+  description?: string | null;
+  location: string | null;
+  rating?: number | null;
+  price?: string | null;
+  imageUrl?: string | null;
   /**
    * Restaurants, attractions and playgrounds: the stored slug column their
    * detail routes resolve by (WEB-PERF-031).

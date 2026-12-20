@@ -80,14 +80,20 @@ console.log('\none intent, one session');
   );
   check(
     '  and the loser withdraws its own session',
-    /claimed\.length === 0\)[\s\S]{0,400}sessions\.expire\(session\.id\)/.test(code),
+    // WEB-ADS-053 moved the decision into _shared/checkoutClaim.ts, which
+    // supabase/functions/_tests/checkout-claim.test.ts covers. What this file
+    // can still see is that the function hands it the claimed rows and a way
+    // to expire the session, so a lost claim cannot be answered without it.
+    /settleCheckoutClaim\(\{[\s\S]{0,200}claimedRows: claimed,[\s\S]{0,200}expireSession: \(id\) => stripe\.checkout\.sessions\.expire\(id\)/.test(code),
     'the losing session would stay payable',
   );
   // The key is Stripe's second argument, not a body field - a field named
   // idempotencyKey inside the session object does nothing at all.
   check(
     '  passed as the request option, not as a session field',
-    /\}, \{\s*\n[\s\S]{0,400}idempotencyKey:/.test(code),
+    // Only comment lines may sit between the options object's brace and the
+    // key. A character budget here went stale when the comment grew.
+    /\}, \{\s*\n(?:\s*\/\/[^\n]*\n)*\s*idempotencyKey:/.test(code),
     'inside sessions.create\'s first argument it is an unknown parameter',
   );
 }

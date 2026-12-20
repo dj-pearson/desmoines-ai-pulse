@@ -1,0 +1,156 @@
+{
+  "$comment": "When an ingested endDate is the end of a SERIES rather than of the event (WEB-BE-079). Catch Des Moines gives a weekly trivia night the date its run ends, so rows 'ended' in 2028 and stayed listed as running. The listing says which is which: 'Recurring daily until Dec 24' is one event running for weeks (Photos with Santa, a pop-up bar, a light display), 'Recurring weekly on Tuesday until Dec 29' is a series whose occurrences are separate events. Rule, in order: a span of at most maxSpanDays is kept; a Festival-category event or a title naming an exhibit, festival, fair or season is kept at any span; a title or description that says weekly, monthly or a weekday plural (seriesWords, seriesTitleWeekdays) loses the end; anything else is kept up to maxRunningSpanDays. Data, not code, so the Python crawler, any Deno ingest path and the one-off SQL apply the same rule; today only crawlers/event_detail.py writes end_date. `cases` are the shared test vectors, run by crawlers/test_event_detail.py.",
+  "version": 2,
+  "maxSpanDays": 14,
+  "maxRunningSpanDays": 120,
+  "multiDayCategories": [
+    "Festival"
+  ],
+  "multiDayTitleWords": [
+    "exhibit",
+    "exhibition",
+    "on view",
+    "installation",
+    "gallery",
+    "museum",
+    "festival",
+    "fest",
+    "fair",
+    "season",
+    "lights",
+    "holiday light",
+    "ice rink",
+    "skating"
+  ],
+  "seriesWords": [
+    "weekly",
+    "monthly",
+    "biweekly",
+    "bi-weekly",
+    "every other week",
+    "every 2 weeks",
+    "every two weeks"
+  ],
+  "seriesTitleWeekdays": [
+    "mondays",
+    "tuesdays",
+    "wednesdays",
+    "thursdays",
+    "fridays",
+    "saturdays",
+    "sundays",
+    "every monday",
+    "every tuesday",
+    "every wednesday",
+    "every thursday",
+    "every friday",
+    "every saturday",
+    "every sunday"
+  ],
+  "cases": [
+    {
+      "name": "weekly trivia with a series end in 2028",
+      "title": "Geeks Who Drink Trivia Night",
+      "category": "Entertainment",
+      "description": "Weekly trivia night at Rook Room Game Lounge and Cafe. Recurring weekly on Thursday until November 16, 2028.",
+      "spanDays": 721,
+      "keep": false
+    },
+    {
+      "name": "a daily pop-up for a month is one running event",
+      "title": "Holiday Pop Up at Rock River Grill",
+      "category": "Food",
+      "description": "Holiday pop-up at Rock River Grill. Recurring daily until December 19, 2026.",
+      "spanDays": 31,
+      "keep": true
+    },
+    {
+      "name": "Photos with Santa, daily for 27 days",
+      "title": "Photos with Santa",
+      "category": "Family",
+      "description": "Photos with Santa at Merle Hay Mall. Recurring daily until December 24, 2026.",
+      "spanDays": 27,
+      "keep": true
+    },
+    {
+      "name": "a weekly open mic over a month loses the end",
+      "title": "Stand Up Comedy Open Mic At the Station",
+      "category": "Comedy",
+      "description": "Stand up comedy open mic at The Station on Ingersoll. Recurring weekly on Monday until December 28, 2026.",
+      "spanDays": 28,
+      "keep": false
+    },
+    {
+      "name": "a monthly club loses the end",
+      "title": "IABE Book Club",
+      "category": "Community",
+      "description": "Book club meeting at Mayalu Coffee. Recurring monthly on the 3rd Saturday until December 19, 2026.",
+      "spanDays": 28,
+      "keep": false
+    },
+    {
+      "name": "a weekday plural in the title is a series",
+      "title": "Karaoke Fridays",
+      "category": "Entertainment",
+      "description": "",
+      "spanDays": 28,
+      "keep": false
+    },
+    {
+      "name": "an exhibit open on weekdays is still one exhibit",
+      "title": "Artists on Fire: Todd Hido Exhibit",
+      "category": "Arts",
+      "description": "Recurring weekly on Sunday, Tuesday, Wednesday, Thursday, Friday, Saturday until January 10, 2027.",
+      "spanDays": 44,
+      "keep": true
+    },
+    {
+      "name": "a three-day festival",
+      "title": "Des Moines Arts Festival",
+      "category": "Festival",
+      "description": "",
+      "spanDays": 3,
+      "keep": true
+    },
+    {
+      "name": "a three-month exhibition",
+      "title": "Impressionist Landscapes Exhibition",
+      "category": "Arts",
+      "description": "",
+      "spanDays": 92,
+      "keep": true
+    },
+    {
+      "name": "a light display past the running cap is kept by its title",
+      "title": "Jolly Holiday Lights",
+      "category": "Family",
+      "description": "Recurring daily until January 3, 2027.",
+      "spanDays": 130,
+      "keep": true
+    },
+    {
+      "name": "a daily run past the running cap with no long-run title loses the end",
+      "title": "Concert Karaoke Nightly at AJ's on East Court",
+      "category": "Music",
+      "description": "Recurring daily until November 12, 2027.",
+      "spanDays": 328,
+      "keep": false
+    },
+    {
+      "name": "a two-week weekly series is short enough to keep",
+      "title": "Trivia Night",
+      "category": "Entertainment",
+      "description": "Recurring weekly on Tuesday until December 29, 2026.",
+      "spanDays": 14,
+      "keep": true
+    },
+    {
+      "name": "a word inside another word does not count",
+      "title": "Fairway Golf League",
+      "category": "Sports",
+      "description": "Recurring weekly on Wednesday.",
+      "spanDays": 90,
+      "keep": false
+    }
+  ]
+}

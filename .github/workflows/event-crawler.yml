@@ -22,6 +22,11 @@ on:
         required: false
         default: false
         type: boolean
+      ref:
+        description: 'Branch or SHA to crawl with (default main). For a dry run of unreleased crawler code.'
+        required: false
+        default: 'main'
+        type: string
 
 jobs:
   crawl-events:
@@ -39,10 +44,20 @@ jobs:
     # the rest to the next run. The budget is what bounds the run; this is the
     # backstop for a hang.
     timeout-minutes: 45
+    # issues: write is for the failure alert below (WEB-OPS-028).
+    permissions:
+      contents: read
+      issues: write
 
     steps:
+      # A scheduled run starts from the default branch, which is develop.
+      # Released code is on main, and the crawler writes events into production.
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Scheduled runs always use main. A manual run may name another ref,
+          # so a crawler fix can be dry-run on the real site before release.
+          ref: ${{ github.event.inputs.ref || 'main' }}
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -93,6 +108,16 @@ jobs:
       - name: Check the crawl horizon and its stopping rules
         run: python crawlers/test_crawl_horizon.py
 
+      # How the listing page is fetched: retries instead of aborting on one
+      # timeout, and outputs written even when page 1 fails (WEB-BE-078).
+      - name: Check the listing fetch retries and the abort path
+        run: python crawlers/test_listing_fetch.py
+
+      # An ongoing event listed under every day it runs is one row, not one
+      # per day; a series end is not a running event (WEB-BE-082, WEB-BE-079).
+      - name: Check running events collapse to one row
+        run: python crawlers/test_running_events.py
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -135,10 +160,49 @@ jobs:
           echo "- **Duplicates Skipped**: ${{ steps.crawler.outputs.duplicates_skipped || 'N/A' }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Listing Read Through**: ${{ steps.crawler.outputs.latest_listed_day || 'N/A' }} (stopped by ${{ steps.crawler.outputs.listing_stop || 'N/A' }})" >> $GITHUB_STEP_SUMMARY
 
+      # WEB-OPS-028. The only alert used to be this ::error:: line, which
+      # nobody sees unless they open the Actions tab; the crawl was red for 14+
+      # days that way. A failure now opens one issue, or comments on the open
+      # one, so it lands in the agent-work queue. A later green run closes it.
       - name: Notify on Failure
         if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CRAWL_STATUS: ${{ steps.crawler.outputs.crawl_status || 'did not finish' }}
         run: |
           echo "::error::Event crawler failed! Check the logs for details."
+          title="Daily event crawler is failing (WEB-OPS-028)"
+          body="The daily Catch Des Moines crawl failed on $(date -u '+%Y-%m-%d'). Crawl status: ${CRAWL_STATUS}. Run: ${RUN_URL}
+
+          A successful run closes this issue."
+          existing=$(gh api "repos/$REPO/issues?state=open&labels=agent-work&per_page=100" \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+          if [ -n "$existing" ]; then
+            gh api "repos/$REPO/issues/$existing/comments" -f body="$body" > /dev/null
+            echo "Commented on #$existing"
+          else
+            gh api "repos/$REPO/issues" -f title="$title" -f body="$body" \
+              -f 'labels[]=agent-work' -f 'labels[]=project:desmoinespulse' > /dev/null
+            echo "Opened a new issue"
+          fi
+
+      - name: Close the failure alert after a green run
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Daily event crawler is failing (WEB-OPS-028)"
+          existing=$(gh api "repos/$REPO/issues?state=open&labels=agent-work&per_page=100" \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -n 1)
+          if [ -n "$existing" ]; then
+            gh api "repos/$REPO/issues/$existing/comments" -f body="Green run: ${RUN_URL}" > /dev/null
+            gh api -X PATCH "repos/$REPO/issues/$existing" -f state=closed -f state_reason=completed > /dev/null
+            echo "Closed #$existing"
+          fi
 
   # WEB-SEO-011: publish the freshness we just ingested.
   #
@@ -219,7 +283,8 @@ jobs:
     # Same reason as crawl-events: SUPABASE_SERVICE_ROLE_KEY lives in Scrape.
     environment: Scrape
     needs: crawl-events
-    if: success() && github.event_name == 'workflow_dispatch'
+    # Not on a dry run: a dry run promises no production writes.
+    if: success() && github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run != 'true'
 
     steps:
       - name: Update AI Model Setting

@@ -29,12 +29,12 @@ from dateutil import parser as date_parser
 from zoneinfo import ZoneInfo
 from urllib.robotparser import RobotFileParser
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 # Sibling modules, stdlib only (test_venue_match.py / test_event_detail.py run
 # them before the dependency install).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from event_detail import detail_fields, parse_end_date  # noqa: E402
+from event_detail import detail_fields, event_end_date, keeps_end_date  # noqa: E402
 from venue_match import ingest_coordinates, match_known_venue  # noqa: E402
 
 # Configure logging
@@ -186,6 +186,21 @@ CLAUDE_MODEL = "claude-sonnet-5-5"
 # the extraction window and to tell "the listing did not render" apart from
 # "there are no events today" - two outcomes that used to look identical.
 EVENT_LINK_RE = re.compile(r"/event/[a-z0-9-]+/\d+")
+
+# How the listing page is fetched (WEB-BE-078). It used wait_until="networkidle"
+# with a 30s timeout, and from 2026-11-16 page 1 timed out on most days: the
+# site keeps analytics and ad requests open, so the network is never idle for
+# long enough (inferred from the timeout, not measured). A single timeout
+# aborted the whole run. Now each attempt waits for DOMContentLoaded plus a
+# fixed render delay, and a failure is retried with a growing timeout and a
+# pause before giving up.
+LISTING_ATTEMPTS = (
+    {"page_timeout_ms": 45000, "backoff_seconds": 0},
+    {"page_timeout_ms": 60000, "backoff_seconds": 15},
+    {"page_timeout_ms": 90000, "backoff_seconds": 45},
+)
+LISTING_RENDER_DELAY_SECONDS = 4.0
+PLAIN_FETCH_USER_AGENT = "Mozilla/5.0 (compatible; DesMoinesInsiderBot/1.0)"
 
 # Blocks that carry no event information and most of the bytes.
 _DROP_BLOCKS = [
@@ -390,6 +405,50 @@ def crawl_error(result) -> str:
     return getattr(result, "error_message", None) or "unknown error"
 
 
+def covers_day(start_day: str, end_day: str, day: str) -> bool:
+    """True when a row running from start_day to end_day (Central YYYY-MM-DD)
+    covers `day`. Mirrors coversDay in _shared/eventDedup.ts (WEB-BE-082)."""
+    return end_day > start_day and start_day <= day <= end_day
+
+
+def central_day_start_utc(day: str) -> str:
+    """Midnight at the start of a Central calendar day, as a UTC ISO string."""
+    start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=CENTRAL_TZ)
+    return start.astimezone(ZoneInfo("UTC")).isoformat()
+
+
+def absolute_detail_url(detail_url) -> "Optional[str]":
+    """The listing's detail path as a full catchdesmoines.com URL, or None."""
+    if not detail_url or not isinstance(detail_url, str):
+        return None
+    if detail_url.startswith("http"):
+        return detail_url
+    return f"{CATCHDESMOINES_BASE_URL}{detail_url}"
+
+
+def plain_fetch_listing(url: str, fetch=None) -> str:
+    """The listing page without the browser, or "" (WEB-BE-078).
+
+    The last resort after every renderer attempt failed. Kept only when it
+    holds event links: a block page or a script-only shell would otherwise go
+    to extraction as if it were the listing and come back as zero events.
+    """
+    def _default_fetch(u: str) -> str:
+        req = Request(u, headers={"User-Agent": PLAIN_FETCH_USER_AGENT})
+        with urlopen(req, timeout=30) as resp:
+            return resp.read().decode("utf-8", errors="replace")
+
+    try:
+        html = (fetch or _default_fetch)(url)
+    except Exception as e:
+        logger.warning(f"Plain fetch of {url} failed: {e}")
+        return ""
+    if not EVENT_LINK_RE.search(html or ""):
+        logger.warning(f"Plain fetch of {url} returned no event links")
+        return ""
+    return html
+
+
 def listing_ended(previous_page_count: int, link_count: int) -> bool:
     """True when a page with no event links follows a short page.
 
@@ -466,6 +525,9 @@ class CatchDesMoinesCrawler:
         # same shape scripts/check-duplicate-entities.ts was written for on
         # restaurants (WEB-SEO-017).
         self._seen_keys: set = set()
+        # (title, venue) -> [(first Central day, last Central day)] of the rows
+        # this run wrote with an end date (WEB-BE-082).
+        self._running: dict = {}
         # Extraction failures are counted, not swallowed. A run that extracts
         # nothing because the API call blew up must not exit 0 looking healthy.
         self.extraction_errors: int = 0
@@ -524,7 +586,14 @@ class CatchDesMoinesCrawler:
         out = {}
         if detail.get("image_url"):
             out["image_url"] = detail["image_url"]
-        end_date = parse_end_date(detail.get("end_date_raw"), parsed_dt)
+        # A weekly series' run end is not this occurrence's end (WEB-BE-079).
+        end_date = event_end_date(
+            detail.get("end_date_raw"),
+            parsed_dt,
+            self._record_title(event),
+            normalize_category(event.get("category")),
+            event.get("description") or "",
+        )
         if end_date:
             out["end_date"] = end_date
         venue = match_known_venue(self._record_venue(event), self.known_venues)
@@ -550,20 +619,51 @@ class CatchDesMoinesCrawler:
             verbose=False,
         )
 
-        crawler_config = CrawlerRunConfig(
-            wait_until="networkidle",
-            page_timeout=30000,
+        for attempt, plan in enumerate(LISTING_ATTEMPTS, start=1):
+            if plan["backoff_seconds"]:
+                await asyncio.sleep(plan["backoff_seconds"])
+            crawler_config = CrawlerRunConfig(
+                wait_until="domcontentloaded",
+                page_timeout=plan["page_timeout_ms"],
+                # A fixed pause for script-rendered cards instead of waiting for
+                # an event link: the page past the end of the listing has none,
+                # and listing_ended() needs it back quickly, not after retries.
+                delay_before_return_html=LISTING_RENDER_DELAY_SECONDS,
+            )
+            try:
+                async with AsyncWebCrawler(config=browser_config) as crawler:
+                    result = await crawler.arun(url, config=crawler_config)
+            except Exception as e:
+                logger.warning(
+                    f"Listing attempt {attempt}/{len(LISTING_ATTEMPTS)} raised for {url}: {e}"
+                )
+                continue
+
+            if result.success and result.html:
+                logger.info(
+                    f"Crawled {len(result.html)} characters from events list "
+                    f"(attempt {attempt})"
+                )
+                return result.html
+
+            logger.warning(
+                f"Listing attempt {attempt}/{len(LISTING_ATTEMPTS)} failed for {url}: "
+                f"{crawl_error(result)}"
+            )
+
+        html = plain_fetch_listing(url)
+        if html:
+            logger.info(
+                f"Renderer failed {len(LISTING_ATTEMPTS)} times; the plain fetch "
+                f"returned {len(html)} characters with event links"
+            )
+            return html
+
+        logger.error(
+            f"Failed to crawl {url} after {len(LISTING_ATTEMPTS)} renderer attempts "
+            f"and a plain fetch"
         )
-
-        async with AsyncWebCrawler(config=browser_config) as crawler:
-            result = await crawler.arun(url, config=crawler_config)
-
-            if not result.success:
-                logger.error(f"Failed to crawl {url}: {crawl_error(result)}")
-                return ""
-
-            logger.info(f"Crawled {len(result.html)} characters from events list")
-            return result.html
+        return ""
 
     async def crawl_event_detail(self, event_url: str) -> dict:
         """Crawl an individual event detail page to get the 'Visit Website' URL."""
@@ -829,6 +929,31 @@ Return ONLY the JSON array. No other text."""
             self._record_venue(event).strip().lower(),
         )
 
+    def _remember_running(self, key: tuple, end_date: Optional[str]) -> None:
+        """Note a row written with an end date, so a later day of the same
+        listing in this run is recognised as the same event (WEB-BE-082)."""
+        if not end_date:
+            return
+        end_day = datetime.fromisoformat(end_date).astimezone(CENTRAL_TZ).date().isoformat()
+        if end_day > key[1]:
+            self._running.setdefault((key[0], key[2]), []).append((key[1], end_day))
+
+    def _running_in_run(self, key: tuple) -> bool:
+        return any(covers_day(start, end, key[1]) for start, end in self._running.get((key[0], key[2]), []))
+
+    @staticmethod
+    def _end_is_the_events(row: dict) -> bool:
+        """keeps_end_date for a stored row; False when it cannot be judged."""
+        try:
+            start = datetime.fromisoformat(str(row["date"]).replace("Z", "+00:00"))
+            end = datetime.fromisoformat(str(row["end_date"]).replace("Z", "+00:00"))
+        except (KeyError, TypeError, ValueError):
+            return False
+        span_days = (end - start).total_seconds() / 86400
+        return keeps_end_date(
+            span_days, row.get("title") or "", row.get("category") or "", row.get("original_description") or ""
+        )
+
     async def _check_duplicate(self, event: dict) -> bool:
         """Check if the event was already inserted, in this batch or earlier."""
         parsed_dt = self._parse_event_datetime(event.get("date", ""))
@@ -841,6 +966,12 @@ Return ONLY the JSON array. No other text."""
         if key in self._seen_keys:
             logger.info(
                 f"Already inserted in this run: {self._record_title(event)}"
+            )
+            return True
+
+        if self._running_in_run(key):
+            logger.info(
+                f"Already running from an earlier day in this run: {self._record_title(event)}"
             )
             return True
 
@@ -859,7 +990,33 @@ Return ONLY the JSON array. No other text."""
                 "event_local_date", key[1]
             ).execute()
 
-            return len(result.data) > 0
+            if len(result.data) > 0:
+                return True
+
+            # WEB-BE-082. Catch Des Moines lists an ongoing event under every
+            # day it runs, so the same-day check above let each daily crawl add
+            # another row, all carrying one end_date and all shown as running:
+            # 364 running rows for 81 events on 2026-12-19. A row that started
+            # on an earlier day and runs through this one is this event.
+            # Same rule as tier 5 of supabase/functions/_shared/eventDedup.ts.
+            # The end must pass the end-date rule: until the WEB-BE-079 repair
+            # runs, a weekly trivia night still carries its 2028 series end.
+            running = self.supabase.table("events").select(
+                "id, title, category, original_description, date, end_date"
+            ).ilike(
+                "title", sanitize_like(self._record_title(event))
+            ).ilike(
+                "venue", sanitize_like(self._record_venue(event))
+            ).lt(
+                "event_local_date", key[1]
+            ).gte(
+                "end_date", central_day_start_utc(key[1])
+            ).limit(10).execute()
+
+            if any(self._end_is_the_events(row) for row in running.data or []):
+                logger.info(f"Already running from an earlier day: {self._record_title(event)}")
+                return True
+            return False
 
         except Exception as e:
             # WEB-BE-048. TREAT AS A DUPLICATE, i.e. skip. Returning False here
@@ -885,6 +1042,27 @@ Return ONLY the JSON array. No other text."""
             if key:
                 self._seen_keys.add(key)
             logger.info(f"[DRY RUN] Would insert: {event.get('title')}")
+            # The row's identifying fields, one JSON line each, so a dry run
+            # can be checked against the live listing by hand.
+            parsed = self._parse_event_datetime(event.get("date", ""))
+            try:
+                detail = self._detail_record_fields(event, parsed) if parsed else {}
+            except Exception as e:  # noqa: BLE001 - a log line must not fail the run
+                logger.warning(f"[DRY RUN] could not compute detail fields: {e}")
+                detail = {}
+            logger.info("[DRY RUN ROW] " + json.dumps({
+                "title": self._record_title(event),
+                "date_raw": event.get("date"),
+                "date_central": self._central_local(parsed) if parsed else None,
+                "venue": self._record_venue(event),
+                "category": normalize_category(event.get("category")),
+                "detail_url": event.get("detail_url"),
+                "source_url": event.get("source_url"),
+                "end_date": detail.get("end_date"),
+                "has_coordinates": "latitude" in detail,
+            }, default=str))
+            if key:
+                self._remember_running(key, detail.get("end_date"))
             return True
 
         if not self.supabase:
@@ -921,6 +1099,9 @@ Return ONLY the JSON array. No other text."""
                 "category": normalize_category(event.get("category")),
                 "price": event.get("price", "See website")[:50],
                 "source_url": event.get("source_url", ""),
+                # The Catch Des Moines page the row came from, so a later run
+                # can recognise it by id rather than by wording (WEB-BE-060).
+                "source_detail_url": absolute_detail_url(event.get("detail_url")),
                 "is_featured": False,
                 "is_enhanced": False,
                 "created_at": now,
@@ -934,6 +1115,7 @@ Return ONLY the JSON array. No other text."""
                 key = self._dedupe_key(event, parsed_dt)
                 if key:
                     self._seen_keys.add(key)
+                    self._remember_running(key, event_record.get("end_date"))
                 logger.info(f"Inserted event: {event.get('title')}")
                 return True
             else:
@@ -1191,6 +1373,25 @@ Return ONLY the JSON array. No other text."""
         }
 
 
+def github_output_lines(result: Optional[dict]) -> list:
+    """The step outputs for a run result; a first-page abort is `listing_failed`."""
+    if result is None:
+        return [
+            "events_found=0",
+            "events_inserted=0",
+            "duplicates_skipped=0",
+            "extraction_errors=0",
+            "crawl_status=listing_failed",
+        ]
+    return [
+        f"events_found={result['total_found']}",
+        f"events_inserted={result['inserted']}",
+        f"duplicates_skipped={result['duplicates']}",
+        f"extraction_errors={result['extraction_errors']}",
+        "crawl_status=" + ("extraction_errors" if result["extraction_errors"] else "ok"),
+    ]
+
+
 async def main():
     """Main entry point."""
     import argparse
@@ -1232,12 +1433,13 @@ async def main():
     crawler.post_heartbeat(result)
 
     # Output for GitHub Actions
+    # result is None when the first listing page failed. Writing the outputs
+    # from it raised TypeError, which hid the real failure behind a traceback
+    # in every run log from 2026-11-16 (WEB-BE-078).
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-            f.write(f"events_found={result['total_found']}\n")
-            f.write(f"events_inserted={result['inserted']}\n")
-            f.write(f"duplicates_skipped={result['duplicates']}\n")
-            f.write(f"extraction_errors={result['extraction_errors']}\n")
+            for line in github_output_lines(result):
+                f.write(f"{line}\n")
             f.write(f"latest_listed_day={crawler.latest_listed_day or 'none'}\n")
             f.write(f"listing_stop={crawler.listing_stop}\n")
 

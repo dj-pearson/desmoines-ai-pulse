@@ -28,6 +28,7 @@
     "type-check:app:update": "node scripts/strict-ratchet.mjs --project app --update",
     "preview": "vite preview",
     "migrate": "tsx scripts/run-migration.ts",
+    "release": "node scripts/release.mjs",
     "db:backup": "tsx scripts/supabase-backup.ts",
     "check-restaurant-seo": "tsx scripts/check-restaurant-seo-titles.ts",
     "backfill-restaurant-seo": "tsx scripts/backfill-restaurant-seo.ts",

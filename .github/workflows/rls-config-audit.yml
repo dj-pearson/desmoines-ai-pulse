@@ -19,7 +19,11 @@ jobs:
     environment: Scrape
     timeout-minutes: 15
     steps:
+      # A scheduled run starts from the default branch, which is develop.
+      # Released code is on main, and the audit compares production with the code deployed there.
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Node 20
         uses: actions/setup-node@v4
