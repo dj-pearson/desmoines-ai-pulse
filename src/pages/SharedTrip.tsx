@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Link, useParams } from "react-router-dom";
 import { format } from "date-fns";
+import { CopySharedTripButton } from "@/components/CopySharedTripButton";
 import SEOHead from "@/components/SEOHead";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -126,6 +127,9 @@ export default function SharedTrip() {
         <h1 className="mt-1 text-3xl font-bold tracking-tight">{trip.title}</h1>
         <p className="mt-2 text-muted-foreground">{rangeLabel(trip)}</p>
         {trip.description && <p className="mt-4 max-w-prose">{trip.description}</p>}
+        <div className="mt-5">
+          <CopySharedTripButton code={trip.share_code || (code ?? "").trim()} />
+        </div>
 
         {days.length === 0 ? (
           <p className="mt-8 text-muted-foreground">This plan has no stops yet.</p>

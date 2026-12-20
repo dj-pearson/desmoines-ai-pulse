@@ -247,6 +247,10 @@ const PENDING_MIGRATIONS = [
   // PGRST202 and /trips/shared/:code shows its "couldn't load" state with a
   // link to the planner; nothing else reads it.
   { rpc: 'get_shared_trip', migration: '20261220000010' },
+  // "Copy this plan" on the shared-plan page (WEB-SHARE-004). Until applied
+  // the call is PGRST202, the button reports "We couldn't copy this plan" and
+  // nothing is written; the shared plan itself still reads.
+  { rpc: 'copy_shared_trip', migration: '20261220000040' },
   // One-click marketing unsubscribe for members with no newsletter row
   // (WEB-ADS-035). email-unsubscribe's ?account= branch and /unsubscribe
   // (src/lib/tokenOptOut.ts) call it, and no email carries an ?account= link

@@ -95,6 +95,8 @@ describe("SharedTrip page (WEB-SHARE-002)", () => {
     expect(screen.getByText("9:30 AM")).toBeInTheDocument();
 
     expect(screen.getByRole("link", { name: "Plan your own day" })).toHaveAttribute("href", "/trip-planner");
+    // WEB-SHARE-004: a found plan offers "Copy this plan".
+    expect(screen.getByRole("button", { name: "Copy this plan" })).toBeInTheDocument();
     expect(await robots()).toBe("noindex, nofollow");
     expect(handleError).not.toHaveBeenCalled();
   });
@@ -105,6 +107,7 @@ describe("SharedTrip page (WEB-SHARE-002)", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "This plan isn't available" })).toBeInTheDocument();
     expect(container.querySelector('[data-shared-trip="not-found"]')).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy this plan" })).toBeNull();
     expect(screen.getByRole("link", { name: "Plan your own day" })).toHaveAttribute("href", "/trip-planner");
     expect(await robots()).toBe("noindex, nofollow");
     expect(handleError).not.toHaveBeenCalled();
