@@ -1502,6 +1502,95 @@ export function sharedTripShellRewrites(opts: {
 }
 
 /**
+ * "Who's in?" polls (WEB-SHARE-006): /in/:code.
+ *
+ * Same shape as the shared-trip branch above: when the path serves the
+ * homepage shell, rewrite the head so iMessage and WhatsApp show
+ * "Who's in for <title>?" instead of the homepage. The title comes from
+ * get_share_poll (WEB-SHARE-005), the anon RPC the page itself reads. Only the
+ * poll title is used; voter names never reach the shell. noindex, short cache
+ * (the tally moves), no JSON-LD, and any failed or empty lookup falls through
+ * to the normal handling.
+ */
+const SHARE_POLL_PATH = /^\/in\/([^/]+)$/;
+const SHARE_POLL_CODE = /^[a-z0-9]{8,32}$/;
+export const SHARE_POLL_SHELL_CACHE_CONTROL = "public, max-age=300";
+
+export function sharePollCodeFromPath(pathname: string): string | null {
+  const m = SHARE_POLL_PATH.exec(pathname);
+  if (!m) return null;
+  let code: string;
+  try {
+    code = decodeURIComponent(m[1]).trim().toLowerCase();
+  } catch {
+    return null;
+  }
+  return SHARE_POLL_CODE.test(code) ? code : null;
+}
+
+/** The poll's title, null for an unknown code, "error" when the read failed. */
+export async function fetchSharePollTitle(
+  base: string,
+  anon: string,
+  code: string,
+  fetcher: typeof fetch = fetch,
+): Promise<string | null | "error"> {
+  try {
+    const res = await fetcher(`${base}/rest/v1/rpc/get_share_poll`, {
+      method: "POST",
+      headers: { apikey: anon, Authorization: `Bearer ${anon}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_code: code }),
+    });
+    if (!res.ok) return "error";
+    const data: unknown = await res.json();
+    const row = (Array.isArray(data) ? data[0] : data) as { title?: unknown } | null | undefined;
+    const title = typeof row?.title === "string" ? row.title.trim() : "";
+    return title || null;
+  } catch {
+    return "error";
+  }
+}
+
+/**
+ * Cache-Control for /in/:code when there is no poll title to put in the
+ * preview. A failed read (or no credentials) is not an answer, so it is not
+ * cached; an unknown code is cached as briefly as a real poll.
+ */
+export function sharePollFallbackCacheControl(outcome: null | "error"): string {
+  return outcome === "error" ? "no-store" : SHARE_POLL_SHELL_CACHE_CONTROL;
+}
+
+export function sharePollOgTitle(title: string): string {
+  return `Who's in for ${title}?`;
+}
+
+export const SHARE_POLL_DESCRIPTION = "Tap In, Maybe or Out. No account needed.";
+
+export function sharePollShellRewrites(opts: { pageUrl: string; title: string }): EntityShellRewrite[] {
+  const rawTitle = sharePollOgTitle(opts.title);
+  const title = escapeHtml(rawTitle);
+  const desc = escapeHtml(SHARE_POLL_DESCRIPTION);
+  return [
+    { selector: 'script[type="application/ld+json"]', remove: true },
+    { selector: 'link[rel="canonical"]', setAttribute: "href", to: opts.pageUrl },
+    { selector: 'meta[property="og:url"]', setAttribute: "content", to: opts.pageUrl },
+    { selector: 'meta[property="og:type"]', setAttribute: "content", to: "website" },
+    { selector: 'meta[name="robots"]', setAttribute: "content", to: "noindex, nofollow" },
+    // RAW for the text sink, escaped for the attribute sinks (see EntityShellRewrite).
+    { selector: "title", setText: rawTitle },
+    { selector: 'meta[property="og:title"]', setAttribute: "content", to: title },
+    { selector: 'meta[name="twitter:title"]', setAttribute: "content", to: title },
+    { selector: 'meta[name="description"]', setAttribute: "content", to: desc },
+    { selector: 'meta[property="og:description"]', setAttribute: "content", to: desc },
+    { selector: 'meta[name="twitter:description"]', setAttribute: "content", to: desc },
+    {
+      selector: "main#main-content",
+      setInnerHtml: `<article><h1>${title}</h1><p>${desc}</p></article>`,
+    },
+  ];
+}
+
+/**
  * The JSON-LD block, with `<` escaped so a title containing `</script>` cannot
  * end the block early and inject markup.
  */
@@ -1761,6 +1850,34 @@ export async function onRequest(context: EventContext) {
             },
           });
         }
+      }
+
+      // WEB-SHARE-006: a "Who's in?" poll gets its own og:title.
+      const pollCode = sharePollCodeFromPath(pathname);
+      if (pollCode) {
+        const env = context.env as Record<string, string | undefined>;
+        const sbBase = env.VITE_SUPABASE_URL || env.SUPABASE_URL;
+        const sbAnon = env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY;
+        const pollTitle = sbBase && sbAnon ? await fetchSharePollTitle(sbBase, sbAnon, pollCode) : null;
+        if (pollTitle && pollTitle !== "error") {
+          const rewritten = rewriterFor(sharePollShellRewrites({ pageUrl, title: pollTitle })).transform(passthrough());
+          return new Response(rewritten.body, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": SHARE_POLL_SHELL_CACHE_CONTROL,
+              "X-Robots-Tag": "noindex",
+            },
+          });
+        }
+        // No title: the read failed, the code is unknown, or there are no
+        // credentials. Serve the page shell anyway, never the pSEO 404, so a
+        // blip does not cache a 404 on a real poll link for link-preview bots.
+        const rewritten = withSelfCanonical(passthrough(), pageUrl);
+        const headers = new Headers(rewritten.headers);
+        headers.set("Cache-Control", sharePollFallbackCacheControl(!(sbBase && sbAnon) || pollTitle === "error" ? "error" : null));
+        headers.set("X-Robots-Tag", "noindex");
+        return new Response(rewritten.body, { status: 200, headers });
       }
 
       const segments = pathname.split("/").filter(Boolean);

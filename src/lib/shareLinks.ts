@@ -13,8 +13,8 @@ export type SharePlatform = "facebook" | "x" | "linkedin" | "whatsapp" | "email"
 /** Every way a link leaves the share dialog: a platform button, copy-link or the OS sheet. */
 export type ShareMedium = SharePlatform | "copy" | "native";
 
-/** What was shared; becomes utm_campaign (WEB-SHARE-001). */
-export type ShareCampaign = "event" | "restaurant" | "attraction" | "article" | "playground" | "trip";
+/** What was shared; becomes utm_campaign (WEB-SHARE-001). "poll" is a "Who's in?" link (WEB-SHARE-006). */
+export type ShareCampaign = "event" | "restaurant" | "attraction" | "article" | "playground" | "trip" | "poll";
 
 export const SHARE_UTM_SOURCE = "share";
 

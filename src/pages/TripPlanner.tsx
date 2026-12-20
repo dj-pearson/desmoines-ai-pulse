@@ -6,6 +6,7 @@ import { toast } from "@/lib/toast";
 import { openPaywall } from "@/lib/paywallStore";
 import { Baby, Check, DollarSign, Download, Lightbulb, Loader2, Music, Palette, Trash2, TreePine, Utensils, CalendarPlus } from "lucide-react";
 import SEOHead from "@/components/SEOHead";
+import { AskWhosInButton } from "@/components/AskWhosInButton";
 import { FAQSection, type FAQItem } from "@/components/FAQSection";
 import { AIDisclosureNotice } from "@/components/AIDisclosureBadge";
 import { DateWindowPlanner } from "@/components/trip/DateWindowPlanner";
@@ -805,6 +806,12 @@ function ItineraryView({
               Share
             </Button>
           )}
+          <AskWhosInButton
+            targetType="trip"
+            targetId={trip.id}
+            title={trip.title || "my Des Moines plan"}
+            className="min-h-11"
+          />
           <Button variant="outline" className="min-h-11" onClick={handleAddToCalendar} disabled={items.length === 0}>
             <CalendarPlus className="mr-1 h-4 w-4" aria-hidden="true" />
             Add to calendar

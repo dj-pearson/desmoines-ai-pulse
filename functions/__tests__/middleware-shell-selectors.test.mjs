@@ -32,7 +32,7 @@ const MIDDLEWARE = readFileSync(join(HERE, '../_middleware.ts'), 'utf8');
 // read App.tsx after the move and failed on code that was still correct.
 const SITE_LAYOUT = readFileSync(join(HERE, '../../src/components/layout/SiteLayout.tsx'), 'utf8');
 
-const { selfCanonicalRewrites, entityShellRewrites, staticPageShellRewrites, sharedTripShellRewrites } = await import('../_middleware.ts');
+const { selfCanonicalRewrites, entityShellRewrites, staticPageShellRewrites, sharedTripShellRewrites, sharePollShellRewrites } = await import('../_middleware.ts');
 
 let bad = 0;
 const ck = (name, cond, detail = '') => {
@@ -73,6 +73,11 @@ const RULE_SETS = {
     sbBase: 'https://proj.supabase.co',
     code: 'AB12CD34',
     card: { title: 'T', stopCount: 1, stops: ['A'] },
+  }),
+  // WEB-SHARE-006
+  sharePollShellRewrites: sharePollShellRewrites({
+    pageUrl: 'https://desmoinesinsider.com/in/ab12cd34ef56',
+    title: 'T',
   }),
 };
 

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { Button } from "@/components/ui/button";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
@@ -49,9 +49,18 @@ interface ShareDialogProps {
   campaign?: ShareCampaign;
   /** Id of the shared row, recorded with the share in analytics. */
   itemId?: string;
+  /**
+   * Controlled mode (WEB-SHARE-006). When `open` is set, the trigger does not
+   * open the dialog itself: it calls onOpenChange(true) and the owner decides
+   * when to open, e.g. after creating the link it is about to share.
+   */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Accessible name for the trigger, replacing the default "Share <item>". */
+  triggerLabel?: string;
 }
 
-export type ShareKind = "event" | "article";
+export type ShareKind = "event" | "article" | "poll";
 
 export default function ShareDialog({
   title,
@@ -64,9 +73,23 @@ export default function ShareDialog({
   itemName,
   campaign,
   itemId,
+  open,
+  onOpenChange,
+  triggerLabel: triggerLabelProp,
 }: ShareDialogProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [hasOpened, setHasOpened] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const [hasOpenedState, setHasOpened] = useState(false);
+  const controlled = open !== undefined;
+  const isOpen = controlled ? open : uncontrolledOpen;
+  // Latched, so a controlled close keeps the panel mounted for Radix's exit animation.
+  const hasOpened = hasOpenedState || isOpen;
+  useEffect(() => {
+    if (isOpen) setHasOpened(true);
+  }, [isOpen]);
+  const setIsOpen = (next: boolean) => {
+    if (!controlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
   const triggerRef = useRef<HTMLElement>(null);
 
   // Names the item so a list of cards is not 30 identical "Share" buttons.
@@ -75,7 +98,8 @@ export default function ShareDialog({
   // "Share Article"; the default kind also covers restaurants and attractions,
   // so it names no noun.
   const triggerLabel =
-    kind === "article" ? `Share article: ${itemName ?? title}` : `Share ${itemName ?? title}`;
+    triggerLabelProp ??
+    (kind === "article" ? `Share article: ${itemName ?? title}` : `Share ${itemName ?? title}`);
 
   // What Radix's DialogTrigger used to set, minus aria-controls: the content
   // has no id until the panel has loaded. Typed as button attributes so
@@ -87,7 +111,7 @@ export default function ShareDialog({
     "aria-expanded": isOpen,
     "data-state": isOpen ? "open" : "closed",
     onClick: () => {
-      setHasOpened(true);
+      if (!controlled) setHasOpened(true);
       setIsOpen(true);
     },
   };

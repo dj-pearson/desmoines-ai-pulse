@@ -148,6 +148,8 @@ const HotelsNearVenue = lazyWithRetry(() => import("./pages/HotelsNearVenue"));
 const TripPlanner = lazyWithRetry(() => import("./pages/TripPlanner"));
 // A trip plan shared by link, readable signed out (WEB-SHARE-002)
 const SharedTrip = lazyWithRetry(() => import("./pages/SharedTrip"));
+// "Who's in?" poll on an event or plan, votable signed out (WEB-SHARE-006)
+const SharePoll = lazyWithRetry(() => import("./pages/SharePoll"));
 
 // Curated itineraries
 const ItinerariesPage = lazyWithRetry(() => import("./pages/Itineraries"));
@@ -617,6 +619,7 @@ const App = () => (
               {/* AI-powered features */}
               <Route path="/trip-planner" element={<TripPlanner />} />
               <Route path="/trips/shared/:code" element={<SharedTrip />} />
+              <Route path="/in/:code" element={<SharePoll />} />
               {/* Curated itineraries */}
               <Route path="/itineraries" element={<ItinerariesPage />} />
               <Route path="/itineraries/:slug" element={<ItineraryDetail />} />

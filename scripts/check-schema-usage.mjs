@@ -341,6 +341,9 @@ const PENDING_MIGRATIONS = [
   { rpc: 'create_share_poll', migration: '20261220000020' },
   { rpc: 'get_share_poll', migration: '20261220000020' },
   { rpc: 'cast_share_poll_vote', migration: '20261220000020' },
+  // WEB-SHARE-006: the plan summary on a trip poll. useSharePollTrip throws
+  // on PGRST202 and the page shows the poll title alone, as before.
+  { rpc: 'get_share_poll_trip', migration: '20261220000060' },
   // restaurants.business_status (20260919000009) was here. SEO-054 confirmed it
   // and hours_json in production on 2026-10-01 and added both to types.ts.
 ];
