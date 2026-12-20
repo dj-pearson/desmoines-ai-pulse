@@ -21,6 +21,7 @@ import { SpriteIcon } from "@/components/ui/SpriteIcon";
 import { createLogger } from '@/lib/logger';
 import { buildShareUrls, SHARE_BUTTON_CLASSES } from '@/lib/shareLinks';
 import type { ShareKind } from "@/components/ShareDialog";
+import { recordShare, type ShareChannel, type ShareTarget } from "@/lib/shareTracking";
 
 /**
  * The share dialog's body: platform buttons, native share and copy link.
@@ -50,6 +51,7 @@ function WhatsAppIcon() {
 
 interface ShareOption {
   name: string;
+  channel: ShareChannel;
   icon: React.ComponentType<{ className?: string }>;
   url: string;
   color: string;
@@ -63,6 +65,8 @@ export interface ShareDialogPanelProps {
   url: string;
   kind: ShareKind;
   onShare?: () => void;
+  /** Recorded server-side on every platform click and copy (WEB-SHARE-007). */
+  shareTarget?: ShareTarget;
   /** Where focus goes on close; the panel has no Radix DialogTrigger to return to. */
   returnFocusTo: React.RefObject<HTMLElement>;
 }
@@ -80,6 +84,7 @@ export function ShareDialogPanel({
   url,
   kind,
   onShare,
+  shareTarget,
   returnFocusTo,
 }: ShareDialogPanelProps) {
   const copy = SHARE_COPY[kind];
@@ -96,36 +101,42 @@ export function ShareDialogPanel({
   const shareOptions: ShareOption[] = [
     {
       name: "Facebook",
+      channel: "facebook",
       icon: Facebook,
       url: shareUrls.facebook,
       color: SHARE_BUTTON_CLASSES.facebook,
     },
     {
       name: "X (Twitter)",
+      channel: "x",
       icon: Twitter,
       url: shareUrls.x,
       color: SHARE_BUTTON_CLASSES.x,
     },
     {
       name: "LinkedIn",
+      channel: "linkedin",
       icon: LinkedInIcon,
       url: shareUrls.linkedin,
       color: SHARE_BUTTON_CLASSES.linkedin,
     },
     {
       name: "WhatsApp",
+      channel: "whatsapp",
       icon: WhatsAppIcon,
       url: shareUrls.whatsapp,
       color: SHARE_BUTTON_CLASSES.whatsapp,
     },
     {
       name: "Email",
+      channel: "email",
       icon: Mail,
       url: shareUrls.email,
       color: SHARE_BUTTON_CLASSES.email,
     },
     {
       name: "SMS",
+      channel: "sms",
       icon: MessageSquare,
       url: shareUrls.sms,
       color: SHARE_BUTTON_CLASSES.sms,
@@ -135,6 +146,7 @@ export function ShareDialogPanel({
   const copyToClipboard = async () => {
     try {
       await navigator.clipboard.writeText(url);
+      void recordShare(shareTarget, "copy");
       toast.success("Link copied to clipboard!");
       onShare?.();
       setIsOpen(false);
@@ -151,6 +163,7 @@ export function ShareDialogPanel({
           text: shareText,
           url: url,
         });
+        void recordShare(shareTarget, "native");
         onShare?.();
         setIsOpen(false);
       } catch (error) {
@@ -160,7 +173,9 @@ export function ShareDialogPanel({
     }
   };
 
-  const handleShareClick = (shareUrl: string) => {
+  const handleShareClick = (shareUrl: string, channel: ShareChannel) => {
+    // Fire-and-forget: recordShare never throws and the share does not wait.
+    void recordShare(shareTarget, channel);
     // Add a small delay to ensure the URL is properly constructed
     setTimeout(() => {
       window.open(shareUrl, "_blank", "width=600,height=400,scrollbars=yes,resizable=yes");
@@ -191,7 +206,7 @@ export function ShareDialogPanel({
             {shareOptions.map((option) => (
               <Button
                 key={option.name}
-                onClick={() => handleShareClick(option.url)}
+                onClick={() => handleShareClick(option.url, option.channel)}
                 className={`flex items-center justify-center transition-all duration-200 transform hover:scale-105 ${option.color} shadow-sm hover:shadow-md dark:brightness-90`}
                 size="sm"
               >

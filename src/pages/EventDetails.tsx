@@ -4,6 +4,7 @@ import { OptimizedImage } from "@/components/OptimizedImage";
 import { Helmet } from "react-helmet-async";
 import { useEventBySlug } from "@/hooks/useEventBySlug";
 import ShareDialog from "@/components/ShareDialog";
+import { ShareCountNote } from "@/components/ShareCountNote";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -585,7 +586,9 @@ export default function EventDetails() {
                         }
                         url={eventUrl}
                         onShare={trackShare}
+                        shareTarget={{ type: "event", id: event.id }}
                       />
+                      <ShareCountNote target={{ type: "event", id: event.id }} />
                     </div>
                     {/* An affiliate ticket link says so next to the button
                         (FTC; plan WP6). The sticky bar carries the same rel. */}

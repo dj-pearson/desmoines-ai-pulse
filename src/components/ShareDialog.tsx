@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
 import { lazyOrNothing } from "@/lib/lazyOrNothing";
 import type { ShareDialogPanelProps } from "@/components/ShareDialogPanel";
+import type { ShareTarget } from "@/lib/shareTracking";
 
 /**
  * WEB-PERF-073. This module is the Share trigger only. The dialog itself
@@ -41,6 +42,11 @@ interface ShareDialogProps {
    * ("Share Jazz Night"). Falls back to title.
    */
   itemName?: string;
+  /**
+   * What is being shared, for the server-side share count (WEB-SHARE-007).
+   * Omitted: nothing is recorded.
+   */
+  shareTarget?: ShareTarget;
 }
 
 export type ShareKind = "event" | "article";
@@ -54,6 +60,7 @@ export default function ShareDialog({
   onShare,
   kind = "event",
   itemName,
+  shareTarget,
 }: ShareDialogProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
@@ -104,6 +111,7 @@ export default function ShareDialog({
             url={url}
             kind={kind}
             onShare={onShare}
+            shareTarget={shareTarget}
             returnFocusTo={triggerRef}
           />
         </Suspense>
