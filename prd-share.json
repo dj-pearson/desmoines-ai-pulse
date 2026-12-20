@@ -17,8 +17,8 @@
         "Existing tests src/components/__tests__/shareMeta.test.tsx and shareLinks tests still pass"
       ],
       "priority": 1,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Merged 2026-12-20 (1b7b7c7). vitest shareAttribution, shareDialogAttribution, useShareReferralCode plus existing shareDialog: pass; npm run validate exit 0, app ratchet 28/28. Follow-ups from review: EventQuickView share is untagged; trackSocialShare POSTs to a nonexistent route."
     },
     {
       "id": "WEB-SHARE-002",
@@ -34,8 +34,8 @@
         "Unit test for the page states (loading, found, not found)"
       ],
       "priority": 2,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Merged 2026-12-20 (010e79a). vitest sharedTrip, sharedTripPage: pass (clock pinned after merge); npm run validate exit 0, check-schema passes with get_shared_trip pending. Migration 20261220000010 not applied to production; trip share URL not yet routed through the 001 tagging helper."
     },
     {
       "id": "WEB-SHARE-003",
@@ -49,8 +49,8 @@
         "Existing og-image and middleware tests still pass; add a test for the trip path in the same style as the existing ones"
       ],
       "priority": 3,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Merged 2026-12-20 (a775cb9). vitest sharedTripCard: pass; tsx middleware-shared-trip and middleware-shell-selectors: 0 failures; npm run validate exit 0 (type-check:functions, check-schema clean with 002 merged). og-image trip card never rendered against a deploy."
     },
     {
       "id": "WEB-SHARE-004",
@@ -79,8 +79,8 @@
         "Unit tests for the hook; npm run check-schema passes"
       ],
       "priority": 5,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Merged 2026-12-20 (0d917f8). vitest useSharePoll: 15 pass (clock pinned after merge); npm run validate exit 0, migration order/parse pass. Migration 20261220000020 not applied to production; review flags owner-readable voter_token."
     },
     {
       "id": "WEB-SHARE-006",
