@@ -1551,6 +1551,15 @@ export async function fetchSharePollTitle(
   }
 }
 
+/**
+ * Cache-Control for /in/:code when there is no poll title to put in the
+ * preview. A failed read (or no credentials) is not an answer, so it is not
+ * cached; an unknown code is cached as briefly as a real poll.
+ */
+export function sharePollFallbackCacheControl(outcome: null | "error"): string {
+  return outcome === "error" ? "no-store" : SHARE_POLL_SHELL_CACHE_CONTROL;
+}
+
 export function sharePollOgTitle(title: string): string {
   return `Who's in for ${title}?`;
 }
@@ -1861,6 +1870,14 @@ export async function onRequest(context: EventContext) {
             },
           });
         }
+        // No title: the read failed, the code is unknown, or there are no
+        // credentials. Serve the page shell anyway, never the pSEO 404, so a
+        // blip does not cache a 404 on a real poll link for link-preview bots.
+        const rewritten = withSelfCanonical(passthrough(), pageUrl);
+        const headers = new Headers(rewritten.headers);
+        headers.set("Cache-Control", sharePollFallbackCacheControl(!(sbBase && sbAnon) || pollTitle === "error" ? "error" : null));
+        headers.set("X-Robots-Tag", "noindex");
+        return new Response(rewritten.body, { status: 200, headers });
       }
 
       const segments = pathname.split("/").filter(Boolean);

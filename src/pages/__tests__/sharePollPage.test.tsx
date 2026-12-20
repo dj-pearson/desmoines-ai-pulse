@@ -3,7 +3,7 @@
  * through the RPCs it calls (get_share_poll, cast_share_poll_vote) with the
  * Supabase client mocked, and the keyboard through user-event.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -18,6 +18,8 @@ vi.mock("@/integrations/supabase/client", () => {
   const chain = {
     select: () => chain,
     eq: () => chain,
+    neq: () => chain,
+    is: () => chain,
     maybeSingle: async () => ({ data: eventRow.value, error: null }),
   };
   return { supabase: { rpc: (...a: unknown[]) => rpc(...a), from: () => chain } };
@@ -78,6 +80,16 @@ function answerGet(data: unknown) {
     throw new Error(`unexpected rpc ${name}`);
   });
 }
+
+// The fixtures use near-future dates (a poll's expires_at, an event and a trip
+// in 2027). Pin the clock so they keep meaning "upcoming" after those days
+// pass (check-fixture-dates).
+beforeAll(() => {
+  vi.setSystemTime(new Date("2026-12-20T12:00:00Z"));
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 const choiceButton = (name: RegExp) => screen.getByRole("button", { name });
 
@@ -241,5 +253,50 @@ describe("/in/:code", () => {
     rpc.mockResolvedValue({ data: null, error: { message: "boom", code: "XX000" } });
     renderAt();
     expect(await screen.findByRole("heading", { name: "We couldn't load this poll" })).toBeTruthy();
+  });
+
+  it("a trip poll shows the plan's dates, stops and a link to the shared plan", async () => {
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+      if (name === "get_share_poll") return { data: [row({ title: "Saturday downtown", target_type: "trip", target_id: "t-1" })], error: null };
+      if (name === "get_share_poll_trip") {
+        expect(args).toEqual({ p_code: "ab12cd34ef56" });
+        return {
+          data: {
+            title: "Saturday downtown",
+            start_date: "2027-01-09",
+            end_date: "2027-01-09",
+            stop_count: 3,
+            day_count: 1,
+            stops: [
+              { day_number: 1, name: "Des Moines Art Center" },
+              { day_number: 1, name: "Zombie Burger" },
+            ],
+            share_code: "plan123abc",
+          },
+          error: null,
+        };
+      }
+      throw new Error(`unexpected rpc ${name}`);
+    });
+    renderAt();
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Who's in for Saturday downtown?" })).toBeTruthy();
+    expect(await screen.findByText("Saturday, Jan 9, 3 stops")).toBeTruthy();
+    expect(screen.getByText("Des Moines Art Center")).toBeTruthy();
+    expect(screen.getByText("Zombie Burger")).toBeTruthy();
+    expect(screen.getByText("and 1 more stop")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "See the whole plan" }).getAttribute("href")).toBe("/trips/shared/plan123abc");
+    expect(screen.queryByText("A Des Moines plan a friend made.")).toBeNull();
+  });
+
+  it("a trip poll falls back to the generic line when the summary read fails", async () => {
+    rpc.mockImplementation(async (name: string) => {
+      if (name === "get_share_poll") return { data: [row({ target_type: "trip", target_id: "t-1" })], error: null };
+      return { data: null, error: { message: "Could not find the function", code: "PGRST202" } };
+    });
+    renderAt();
+    expect(await screen.findByText("A Des Moines plan a friend made.")).toBeTruthy();
+    expect(document.querySelector('[data-share-poll="trip-summary"]')).toBeNull();
+    expect(screen.getByRole("button", { name: /I'm in/ })).toBeTruthy();
   });
 });

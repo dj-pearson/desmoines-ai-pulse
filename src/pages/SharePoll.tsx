@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { format } from "date-fns";
 import SEOHead from "@/components/SEOHead";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,8 +18,9 @@ import {
   type SharePoll as SharePollData,
   type SharePollChoice,
 } from "@/hooks/useSharePoll";
-import { useSharePollEvent } from "@/hooks/useSharePollEvent";
+import { useSharePollEvent, useSharePollTrip } from "@/hooks/useSharePollEvent";
 import { handleError } from "@/lib/errorHandler";
+import { parseDateOnly } from "@/lib/dateOnly";
 import {
   SHARE_POLL_CHOICE_LABEL,
   SHARE_POLL_CONFIRMATION,
@@ -27,6 +29,7 @@ import {
   sharePollSignupHref,
   sharePollTitle,
   sharePollTotal,
+  sharePollTripStopsLine,
   sharePollVoteState,
   showSharePollSignup,
 } from "@/lib/sharePollView";
@@ -80,6 +83,45 @@ function EventSummary({ eventId }: { eventId: string }) {
           See the event
         </Link>
       </p>
+    </div>
+  );
+}
+
+function tripRange(startDate: string, endDate: string): string {
+  const a = parseDateOnly(startDate);
+  if (startDate === endDate) return format(a, "EEEE, MMM d");
+  return `${format(a, "MMM d")} - ${format(parseDateOnly(endDate), "MMM d")}`;
+}
+
+function TripSummary({ code }: { code: string }) {
+  const { data: trip, isLoading } = useSharePollTrip(code, true);
+  if (isLoading) return <Skeleton className="mt-3 h-5 w-1/2" />;
+  if (!trip) return <p className="mt-3 text-muted-foreground">A Des Moines plan a friend made.</p>;
+  const stopsLine = sharePollTripStopsLine(trip);
+  const more = trip.stopCount - trip.stops.length;
+  return (
+    <div className="mt-3 space-y-2 text-muted-foreground" data-share-poll="trip-summary">
+      <p>{[tripRange(trip.startDate, trip.endDate), stopsLine].filter(Boolean).join(", ")}</p>
+      {trip.stops.length > 0 && (
+        <ol className="list-decimal space-y-1 pl-5 text-foreground">
+          {trip.stops.map((stop, i) => (
+            <li key={`${stop.dayNumber}-${i}`}>
+              {trip.dayCount > 1 ? `Day ${stop.dayNumber}: ${stop.name}` : stop.name}
+            </li>
+          ))}
+        </ol>
+      )}
+      {more > 0 && <p className="text-sm">and {more === 1 ? "1 more stop" : `${more} more stops`}</p>}
+      {trip.shareCode && (
+        <p>
+          <Link
+            to={`/trips/shared/${encodeURIComponent(trip.shareCode)}`}
+            className="inline-flex min-h-11 items-center font-medium text-primary underline-offset-4 hover:underline"
+          >
+            See the whole plan
+          </Link>
+        </p>
+      )}
     </div>
   );
 }
@@ -269,7 +311,7 @@ export default function SharePoll() {
         {poll.targetType === "event" ? (
           <EventSummary eventId={poll.targetId} />
         ) : (
-          <p className="mt-3 text-muted-foreground">A Des Moines plan a friend made.</p>
+          <TripSummary code={poll.code} />
         )}
         <VoteForm key={poll.code} poll={poll} isAuthenticated={isAuthenticated} />
         <Tally poll={poll} />

@@ -111,3 +111,52 @@ export function askWhosInErrorMessage(error: unknown): string {
       return "Couldn't start the poll. Try again.";
   }
 }
+
+/**
+ * The plan a trip poll is about, as get_share_poll_trip (migration
+ * 20261220000060) returns it. stops lists at most six linked stops by public
+ * name; stopCount counts every stop, custom ones included. shareCode is set
+ * only when the owner published the plan, so the page can link to it.
+ */
+export interface SharePollTrip {
+  title: string;
+  startDate: string;
+  endDate: string;
+  stopCount: number;
+  dayCount: number;
+  stops: { dayNumber: number; name: string }[];
+  shareCode: string | null;
+}
+
+const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+
+/** jsonb from the RPC; anything without a title and dates reads as no summary. */
+export function parseSharePollTrip(raw: unknown): SharePollTrip | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const title = text(r.title);
+  const startDate = text(r.start_date);
+  const endDate = text(r.end_date);
+  if (!title || !startDate || !endDate) return null;
+  const stops = (Array.isArray(r.stops) ? r.stops : [])
+    .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
+    .map((s) => ({ dayNumber: count(s.day_number) || 1, name: text(s.name) }))
+    .filter((s): s is { dayNumber: number; name: string } => s.name !== null);
+  return {
+    title,
+    startDate,
+    endDate,
+    stopCount: Math.max(count(r.stop_count), stops.length),
+    dayCount: count(r.day_count),
+    stops,
+    shareCode: text(r.share_code),
+  };
+}
+
+/** "5 stops over 2 days", "1 stop", or null for an empty plan. */
+export function sharePollTripStopsLine(trip: Pick<SharePollTrip, "stopCount" | "dayCount">): string | null {
+  if (trip.stopCount === 0) return null;
+  const stops = trip.stopCount === 1 ? "1 stop" : `${trip.stopCount} stops`;
+  return trip.dayCount > 1 ? `${stops} over ${trip.dayCount} days` : stops;
+}

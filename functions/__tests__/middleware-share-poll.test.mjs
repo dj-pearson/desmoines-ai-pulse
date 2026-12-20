@@ -15,6 +15,8 @@ const {
   fetchSharePollTitle,
   sharePollShellRewrites,
   SHARE_POLL_SHELL_CACHE_CONTROL,
+  sharePollFallbackCacheControl,
+  unknownPathPlan,
 } = await import('../_middleware.ts');
 
 let bad = 0;
@@ -128,6 +130,15 @@ ck('control: the fixture shell has the homepage og:title', attr(SHELL, /property
 console.log('\ncaching');
 const maxAge = Number((/max-age=(\d+)/.exec(SHARE_POLL_SHELL_CACHE_CONTROL) || [])[1]);
 ck('the shell caches for an hour or less', maxAge > 0 && maxAge <= 3600, SHARE_POLL_SHELL_CACHE_CONTROL);
+
+// A poll link with no title (read failed, unknown code, migration not yet
+// applied) must not fall to the pSEO catch-all /:seg1/:seg2 and its cached 404.
+const plan = await unknownPathPlan('/in/ab12cd34ef56', async () => false);
+ck('/in/:code is an app route, not a pSEO 404', plan.action === 'pass', JSON.stringify(plan));
+const control = await unknownPathPlan('/zz/ab12cd34ef56', async () => false);
+ck('counter-check: an unlisted two-segment path with no row is still a 404', control.action === 'missing', JSON.stringify(control));
+ck('a failed poll read is served uncached', sharePollFallbackCacheControl('error') === 'no-store');
+ck('an unknown poll code caches like a real poll', sharePollFallbackCacheControl(null) === SHARE_POLL_SHELL_CACHE_CONTROL);
 
 console.log(`\n${bad} failure(s)`);
 process.exit(bad ? 1 : 0);
