@@ -410,7 +410,11 @@ export function useTripPlanner() {
       const { data, error } = await shareQuery.update({ is_public: true }).eq('id', tripId).select('share_code').single();
 
       if (error) throw error;
-      return (data as unknown as { share_code: string }).share_code;
+      // generate-itinerary mints the code and swallows a failure to (null), so
+      // a plan can exist without one; /trips/shared/null would be a dead link.
+      const code = (data as unknown as { share_code: string | null }).share_code;
+      if (!code) throw new Error('This plan has no share link yet');
+      return code;
     },
     onSuccess: async (shareCode) => {
       const shareUrl = `${window.location.origin}/trips/shared/${shareCode}`;

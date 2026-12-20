@@ -12,8 +12,8 @@ import { installFixtureBackend } from './support/fixtureBackend';
  *    straight-line label, and a "See all" link into /stay?near=.
  * 3. Signed out, the page makes no auth, user-subscription or trip-storage
  *    request. The AI planner (AI_PLANNER_AVAILABLE) renders Generate and My
- *    Trips; Generate sends a signed-out visitor to sign in, and Share stays
- *    hidden (TRIP_SHARE_AVAILABLE, no public share page yet).
+ *    Trips; Generate sends a signed-out visitor to sign in, and there is no
+ *    Share button (it belongs to a saved trip, which needs an account).
  *
  * Events, hotels and venues are answered here, registered AFTER
  * installFixtureBackend so these handlers win. The events handler does not
