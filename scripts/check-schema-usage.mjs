@@ -332,6 +332,11 @@ const PENDING_MIGRATIONS = [
   // WEB-BE-076: the hub's default-sort search orders by text relevance through
   // this RPC, and falls back to the table (ordered by name) on PGRST202.
   { rpc: 'search_restaurants_by_relevance', migration: '20261121000170' },
+  // WEB-SHARE-005: "Who's in?" polls. useSharePoll surfaces PGRST202 as
+  // kind 'unavailable' until the migration is applied.
+  { rpc: 'create_share_poll', migration: '20261220000020' },
+  { rpc: 'get_share_poll', migration: '20261220000020' },
+  { rpc: 'cast_share_poll_vote', migration: '20261220000020' },
   // restaurants.business_status (20260919000009) was here. SEO-054 confirmed it
   // and hours_json in production on 2026-10-01 and added both to types.ts.
 ];
