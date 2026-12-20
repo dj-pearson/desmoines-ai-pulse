@@ -9810,6 +9810,7 @@ export type Database = {
           id: string
           platform: string
           share_day: string
+          source_hash: string | null
           target_id: string
           target_type: string
           user_id: string | null
@@ -9820,6 +9821,7 @@ export type Database = {
           id?: string
           platform: string
           share_day?: string
+          source_hash?: string | null
           target_id: string
           target_type: string
           user_id?: string | null
@@ -9830,6 +9832,7 @@ export type Database = {
           id?: string
           platform?: string
           share_day?: string
+          source_hash?: string | null
           target_id?: string
           target_type?: string
           user_id?: string | null
