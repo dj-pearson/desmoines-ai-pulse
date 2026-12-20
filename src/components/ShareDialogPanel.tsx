@@ -84,6 +84,7 @@ export interface ShareDialogPanelProps {
 const SHARE_COPY: Record<ShareKind, { noun: string; suffix: string }> = {
   event: { noun: "event", suffix: "Des Moines Events" },
   article: { noun: "article", suffix: "Des Moines Insider" },
+  poll: { noun: "poll", suffix: "Des Moines Insider" },
 };
 
 export function ShareDialogPanel({

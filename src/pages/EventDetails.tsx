@@ -4,6 +4,7 @@ import { OptimizedImage } from "@/components/OptimizedImage";
 import { Helmet } from "react-helmet-async";
 import { useEventBySlug } from "@/hooks/useEventBySlug";
 import ShareDialog from "@/components/ShareDialog";
+import { AskWhosInButton } from "@/components/AskWhosInButton";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -587,6 +588,15 @@ export default function EventDetails() {
                         url={eventUrl}
                         onShare={trackShare}
                       />
+                      {isUpcoming && (
+                        // WEB-SHARE-006: signed-in only; renders nothing signed out.
+                        <AskWhosInButton
+                          targetType="event"
+                          targetId={event.id}
+                          title={event.title}
+                          size="sm"
+                        />
+                      )}
                     </div>
                     {/* An affiliate ticket link says so next to the button
                         (FTC; plan WP6). The sticky bar carries the same rel. */}
