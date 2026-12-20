@@ -1,5 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { formatStopTime, groupStopsByDay, parseSharedTrip, sharedStopHref, type SharedTripStop } from "@/lib/sharedTrip";
+
+// The fixtures use December 2026 dates. Pin the clock so they keep meaning the
+// same thing after those days pass (check-fixture-dates).
+beforeAll(() => {
+  vi.setSystemTime(new Date("2026-12-20T12:00:00Z"));
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 function stop(over: Partial<SharedTripStop>): SharedTripStop {
   return {

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from "vitest";
 import type { ReactNode } from "react";
 
 const rpc = vi.fn();
@@ -34,6 +34,15 @@ function wrap(client: InstanceType<typeof QueryClient>) {
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
 }
+
+// ROW's expires_at is a near-future date. Pin the clock so the fixture keeps
+// meaning "not yet expired" after that day passes (check-fixture-dates).
+beforeAll(() => {
+  vi.setSystemTime(new Date("2026-12-20T12:00:00Z"));
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 const ROW = {
   code: "abc123def456",
