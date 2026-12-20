@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
 import { lazyOrNothing } from "@/lib/lazyOrNothing";
 import type { ShareDialogPanelProps } from "@/components/ShareDialogPanel";
+import type { ShareCampaign } from "@/lib/shareLinks";
 
 /**
  * WEB-PERF-073. This module is the Share trigger only. The dialog itself
@@ -41,6 +42,13 @@ interface ShareDialogProps {
    * ("Share Jazz Night"). Falls back to title.
    */
   itemName?: string;
+  /**
+   * utm_campaign on the outgoing link (WEB-SHARE-001). Defaults to kind, so
+   * restaurant, attraction and playground pages pass their own.
+   */
+  campaign?: ShareCampaign;
+  /** Id of the shared row, recorded with the share in analytics. */
+  itemId?: string;
 }
 
 export type ShareKind = "event" | "article";
@@ -54,6 +62,8 @@ export default function ShareDialog({
   onShare,
   kind = "event",
   itemName,
+  campaign,
+  itemId,
 }: ShareDialogProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
@@ -103,6 +113,8 @@ export default function ShareDialog({
             description={description}
             url={url}
             kind={kind}
+            campaign={campaign ?? kind}
+            itemId={itemId}
             onShare={onShare}
             returnFocusTo={triggerRef}
           />

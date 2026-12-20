@@ -473,6 +473,8 @@ export default function AttractionDetails() {
               <ShareDialog
                 title={attraction.name}
                 itemName={attraction.name}
+                campaign="attraction"
+                itemId={attraction.id}
                 description={attraction.description || `${attraction.name}, a ${typeLabel} in the ${BRAND.city} area`}
                 url={typeof window !== "undefined" ? window.location.href : ""}
                 onShare={trackShare}
