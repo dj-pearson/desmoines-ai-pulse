@@ -19,10 +19,18 @@
 -- attraction) is copied as its name in custom_title without the link, the same
 -- rule get_shared_trip applies.
 --
--- The copy belongs to auth.uid(), is private (is_public false, share_code
--- NULL), is a draft, and is ai_generated false: it is the caller's own plan
--- from here on. Returns the new trip id, or NULL for an unknown, unshared or
--- malformed code. A caller with no session gets 42501.
+-- The copy belongs to auth.uid(), is private (is_public false), is a draft,
+-- and is ai_generated false: it is the caller's own plan from here on.
+-- Returns the new trip id, or NULL for an unknown, unshared or malformed code.
+-- A caller with no session gets 42501.
+--
+-- SHARE CODE. The copy gets a fresh code from generate_trip_share_code(), the
+-- same way generate-itinerary mints one, and stays private until its owner
+-- presses Share. It cannot be left NULL: trip_plans_guard_immutable pins
+-- share_code for every non-service caller, and the planner's Share button only
+-- flips is_public and reads the existing code, so a copy without one could
+-- never be passed on. A code alone exposes nothing; get_shared_trip and this
+-- function both require is_public = true.
 --
 -- COMPATIBILITY. Additive only: a new function. No policy, table or existing
 -- function changes.
@@ -68,7 +76,7 @@ BEGIN
     v_source.end_date,
     'draft',
     false,
-    NULL,
+    public.generate_trip_share_code(),
     false
   )
   RETURNING id INTO v_new_id;
@@ -129,4 +137,4 @@ REVOKE EXECUTE ON FUNCTION public.copy_shared_trip(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.copy_shared_trip(text) TO authenticated;
 
 COMMENT ON FUNCTION public.copy_shared_trip(text) IS
-  'Copies one shared (is_public) trip plan and its stops into a new private draft owned by the caller; returns the new id, or NULL. Copies only what get_shared_trip shows. WEB-SHARE-004.';
+  'Copies one shared (is_public) trip plan and its stops into a new private draft owned by the caller, with its own share code; returns the new id, or NULL. Copies only what get_shared_trip shows. WEB-SHARE-004.';
