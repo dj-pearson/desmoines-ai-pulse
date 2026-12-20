@@ -57,15 +57,15 @@
       "title": "'Copy this plan' on a shared plan (sign-up gate)",
       "description": "As a friend who opened a shared plan, I want to save my own copy to edit, which gives me a reason to make an account.",
       "acceptanceCriteria": [
-        "Migration supabase/migrations/20261220000040_copy_shared_trip_rpc.sql adds SECURITY DEFINER public.copy_shared_trip(p_share_code text) returning the new trip id: requires auth.uid(), copies a public trip and its items into a new private trip owned by the caller with title prefixed 'Copy of ', share_code NULL, is_public false; GRANT EXECUTE to authenticated only",
+        "Migration supabase/migrations/20261220000040_copy_shared_trip_rpc.sql adds SECURITY DEFINER public.copy_shared_trip(p_share_code text) returning the new trip id: requires auth.uid(), copies a public trip and its items into a new private trip owned by the caller with title prefixed 'Copy of ', its own share_code from generate_trip_share_code() and is_public false (private until the owner shares it; trip_plans_guard_immutable blocks a later share_code update, so a NULL code could never be shared); GRANT EXECUTE to authenticated only",
         "SharedTrip page shows 'Copy this plan'; signed-out users are sent to /auth with a return path back to the shared plan, and the copy runs after they return",
         "The sharer's ref code from the URL is preserved through sign-up (useReferralCapture already stores ?ref=; verify it survives the auth redirect)",
         "On success the user lands on their copy in /trip-planner with a toast",
         "Unit test for the signed-out redirect and the signed-in copy call"
       ],
       "priority": 4,
-      "passes": false,
-      "notes": "Depends on WEB-SHARE-002."
+      "passes": true,
+      "notes": "Depends on WEB-SHARE-002. Done 2026-12-20 (merge 0b3b269): AC1 amended, copy mints its own share code and stays private; migration run on a throwaway Postgres 16 (two copies, distinct 20-char codes, anon-style direct generate_trip_share_code still denied); vitest copySharedTripButton + sharedTripPage pass; npm run validate exit 0, app ratchet 28/28. Open minors: ?copy=1 auto-runs a copy on a crafted link with no click, no double-click guard beyond isPending, no test for TripPlanner ?trip= handler."
     },
     {
       "id": "WEB-SHARE-005",
@@ -94,8 +94,8 @@
         "Unit tests for vote states; keyboard accessible"
       ],
       "priority": 6,
-      "passes": false,
-      "notes": "Depends on WEB-SHARE-005."
+      "passes": true,
+      "notes": "Depends on WEB-SHARE-005. Done 2026-12-20 (merge 558b1fb): /in/:code and /trips/shared/:code added to APP_ROUTE_PATTERNS, poll shell served at 200 noindex on unknown code or read failure; get_share_poll_trip RPC (migration 20261220000060, not yet applied) shows the plan summary, page falls back to a generic line on PGRST202; vitest sharePollView + sharePollPage pass, middleware-share-poll and middleware-unknown-path 0 failures; npm run validate exit 0, app ratchet 28/28. Client og:title carries the brand suffix; the middleware sends the exact 'Who's in for <title>?'."
     },
     {
       "id": "WEB-SHARE-007",
