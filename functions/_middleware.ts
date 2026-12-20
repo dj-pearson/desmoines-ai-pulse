@@ -30,6 +30,15 @@ import { brandedTitle, staticPageMeta, type StaticPageMeta } from "../src/lib/st
 import { hasSpecificTime } from "../src/lib/timezone";
 import { eventCentralDate, eventCentralEndDate } from "../src/lib/eventTime";
 import { entityNodeId, isEntityNodeKind } from "../src/lib/schemaNodeIds";
+// Dependency-free, so the Pages bundler can take it from the edge function tree;
+// og-image draws its card from the same helper, so the image and the text agree.
+import {
+  isShareCode,
+  sharedTripCardFrom,
+  sharedTripDescription,
+  sharedTripTitle,
+  type SharedTripCard,
+} from "../supabase/functions/_shared/sharedTripCard";
 
 /**
  * Cloudflare Pages Functions middleware.
@@ -1397,6 +1406,102 @@ export function staticPageShellRewrites(pageUrl: string, page: StaticPageMeta): 
 }
 
 /**
+ * Shared trip plans (WEB-SHARE-003): /trips/shared/:code.
+ *
+ * Handled the way an un-prerendered event is: when the path serves the
+ * homepage shell, the shell is rewritten with the plan's own og:title,
+ * og:description and og:image (the og-image function's trip card), so iMessage
+ * and Facebook show the plan and its stops rather than the site's generic card.
+ * Like the event branch it does not sniff user agents; a browser that runs JS
+ * gets the same page, and Helmet takes over the head after hydration.
+ *
+ * Differences from the event branch, each on purpose:
+ *   - noindex. A shared plan is somebody's afternoon, not a search landing
+ *     page (WEB-SHARE-002 sets the same on the React page).
+ *   - short cache. The owner can still edit the plan, so 5 minutes here and
+ *     10 on the image, both inside the story's one-hour ceiling.
+ *   - no JSON-LD. There is no schema.org type a private itinerary should claim.
+ *   - an unknown code or a failed lookup changes nothing and falls through to
+ *     the normal handling, so the SPA's own not-found state still renders.
+ */
+const SHARED_TRIP_PATH = /^\/trips\/shared\/([^/]+)$/;
+export const SHARED_TRIP_SHELL_CACHE_CONTROL = "public, max-age=300";
+
+export function sharedTripCodeFromPath(pathname: string): string | null {
+  const m = SHARED_TRIP_PATH.exec(pathname);
+  if (!m) return null;
+  let code: string;
+  try {
+    code = decodeURIComponent(m[1]);
+  } catch {
+    return null;
+  }
+  return isShareCode(code) ? code : null;
+}
+
+/** The plan's card, null when the code shares nothing, "error" when the read failed. */
+export async function fetchSharedTripCard(
+  base: string,
+  anon: string,
+  code: string,
+  fetcher: typeof fetch = fetch,
+): Promise<SharedTripCard | null | "error"> {
+  try {
+    // get_shared_trip is WEB-SHARE-002's SECURITY DEFINER RPC, granted to anon.
+    // It, not the table, decides what of a plan is public.
+    const res = await fetcher(`${base}/rest/v1/rpc/get_shared_trip`, {
+      method: "POST",
+      headers: { apikey: anon, Authorization: `Bearer ${anon}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_share_code: code }),
+    });
+    if (!res.ok) return "error";
+    return sharedTripCardFrom(await res.json());
+  } catch {
+    return "error";
+  }
+}
+
+export function sharedTripShellRewrites(opts: {
+  pageUrl: string;
+  sbBase: string;
+  code: string;
+  card: SharedTripCard;
+}): EntityShellRewrite[] {
+  const { pageUrl, sbBase, code, card } = opts;
+  const ogImage = `${sbBase}/functions/v1/og-image/trip/${encodeURIComponent(code)}`;
+  const rawTitle = sharedTripTitle(card);
+  const title = escapeHtml(rawTitle);
+  const desc = escapeHtml(sharedTripDescription(card));
+  const stops = card.stops.length
+    ? `<ol>${card.stops.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ol>`
+    : "";
+  return [
+    { selector: 'script[type="application/ld+json"]', remove: true },
+    { selector: 'link[rel="canonical"]', setAttribute: "href", to: pageUrl },
+    { selector: 'meta[property="og:url"]', setAttribute: "content", to: pageUrl },
+    { selector: 'meta[property="og:type"]', setAttribute: "content", to: "website" },
+    { selector: 'meta[property="og:image"]', setAttribute: "content", to: ogImage },
+    { selector: 'meta[name="twitter:image"]', setAttribute: "content", to: ogImage },
+    { selector: 'meta[name="twitter:card"]', setAttribute: "content", to: "summary_large_image" },
+    { selector: 'meta[name="robots"]', setAttribute: "content", to: "noindex, follow" },
+    // RAW for the text sink, escaped for the attribute sinks (see EntityShellRewrite).
+    { selector: "title", setText: rawTitle },
+    { selector: 'meta[property="og:title"]', setAttribute: "content", to: title },
+    { selector: 'meta[name="twitter:title"]', setAttribute: "content", to: title },
+    { selector: 'meta[name="description"]', setAttribute: "content", to: desc },
+    { selector: 'meta[property="og:description"]', setAttribute: "content", to: desc },
+    { selector: 'meta[name="twitter:description"]', setAttribute: "content", to: desc },
+    {
+      selector: "main#main-content",
+      setInnerHtml:
+        `<article><h1>${escapeHtml(card.title)}</h1><p>${desc}</p>${stops}` +
+        linkList([["/trip-planner", "Plan your own day in Des Moines"]]) +
+        "</article>",
+    },
+  ];
+}
+
+/**
  * The JSON-LD block, with `<` escaped so a title containing `</script>` cannot
  * end the block early and inject markup.
  */
@@ -1635,6 +1740,29 @@ export async function onRequest(context: EventContext) {
       if (!isHomepageShell(html, url.origin)) return passthrough();
 
       // From here the asset IS the homepage shell served at another path.
+
+      // WEB-SHARE-003: a shared trip plan gets its own preview card.
+      const shareCode = sharedTripCodeFromPath(pathname);
+      if (shareCode) {
+        const env = context.env as Record<string, string | undefined>;
+        const sbBase = env.VITE_SUPABASE_URL || env.SUPABASE_URL;
+        const sbAnon = env.VITE_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY;
+        const card = sbBase && sbAnon ? await fetchSharedTripCard(sbBase, sbAnon, shareCode) : null;
+        if (card && card !== "error") {
+          const rewritten = rewriterFor(sharedTripShellRewrites({ pageUrl, sbBase: sbBase!, code: shareCode, card })).transform(
+            passthrough(),
+          );
+          return new Response(rewritten.body, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": SHARED_TRIP_SHELL_CACHE_CONTROL,
+              "X-Robots-Tag": "noindex",
+            },
+          });
+        }
+      }
+
       const segments = pathname.split("/").filter(Boolean);
       const type = segments.length === 2 ? OG_TYPE_BY_SEGMENT[segments[0]] : undefined;
       const slug = segments[1];
