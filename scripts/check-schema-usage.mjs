@@ -243,6 +243,10 @@ const PENDING_MIGRATIONS = [
   // pending window is safe: useForYouRail falls back to v1 plus the follow-up
   // events read on PGRST202 and stops asking for v2 for the session.
   { rpc: 'get_personalized_recommendations_v2', migration: '20261102000002' },
+  // The public shared-plan page (WEB-SHARE-002). Until applied the call is
+  // PGRST202 and /trips/shared/:code shows its "couldn't load" state with a
+  // link to the planner; nothing else reads it.
+  { rpc: 'get_shared_trip', migration: '20261220000010' },
   // One-click marketing unsubscribe for members with no newsletter row
   // (WEB-ADS-035). email-unsubscribe's ?account= branch and /unsubscribe
   // (src/lib/tokenOptOut.ts) call it, and no email carries an ?account= link
