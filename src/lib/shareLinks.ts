@@ -6,7 +6,69 @@
  * at the "&" and the link never reached the email.
  */
 
+import { normalizeReferralCode } from "@/lib/referralCode";
+
 export type SharePlatform = "facebook" | "x" | "linkedin" | "whatsapp" | "email" | "sms";
+
+/** Every way a link leaves the share dialog: a platform button, copy-link or the OS sheet. */
+export type ShareMedium = SharePlatform | "copy" | "native";
+
+/** What was shared; becomes utm_campaign (WEB-SHARE-001). */
+export type ShareCampaign = "event" | "restaurant" | "attraction" | "article" | "playground" | "trip";
+
+export const SHARE_UTM_SOURCE = "share";
+
+export const SHARE_PLATFORMS: readonly SharePlatform[] = [
+  "facebook",
+  "x",
+  "linkedin",
+  "whatsapp",
+  "email",
+  "sms",
+];
+
+export interface ShareTagInput {
+  medium: ShareMedium;
+  campaign: ShareCampaign;
+  /** The sharer's referral code; null or absent for a signed-out share. */
+  referralCode?: string | null;
+}
+
+/**
+ * The outgoing share link (WEB-SHARE-001): utm_source=share, utm_medium=<how
+ * it left>, utm_campaign=<what it is>, and ref=<code> when the sharer has one,
+ * so useReferralCapture credits them. Everything else in the query string and
+ * the hash is kept.
+ *
+ * Detail pages pass window.location.href, which still carries the ?ref and
+ * utm_* the visitor arrived with. Those are replaced, never forwarded: a
+ * signed-out visitor re-sharing a friend's link must not pass the friend's
+ * code on, and the new share is a new campaign visit. Only the outgoing link
+ * changes; the page's canonical URL is not touched.
+ *
+ * A url that does not parse is returned unchanged rather than dropped.
+ */
+export function tagShareUrl(url: string, { medium, campaign, referralCode }: ShareTagInput): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  const params = parsed.searchParams;
+  params.delete("ref");
+  params.delete("utm_source");
+  params.delete("utm_medium");
+  params.delete("utm_campaign");
+  params.delete("utm_term");
+  params.delete("utm_content");
+  params.set("utm_source", SHARE_UTM_SOURCE);
+  params.set("utm_medium", medium);
+  params.set("utm_campaign", campaign);
+  const code = normalizeReferralCode(referralCode);
+  if (code) params.set("ref", code);
+  return parsed.toString();
+}
 
 export interface ShareUrlInput {
   /** Subject line for email, e.g. "Jazz Night - Des Moines Events" */
@@ -18,6 +80,13 @@ export interface ShareUrlInput {
   /** "event" | "article" */
   noun: string;
   url: string;
+  /**
+   * When set, each platform's link carries its own utm_medium and this as
+   * utm_campaign (tagShareUrl). Absent, the url goes out as given.
+   */
+  campaign?: ShareCampaign;
+  /** The sharer's referral code, added as ref= when campaign is set. */
+  referralCode?: string | null;
 }
 
 export function buildShareUrls({
@@ -26,17 +95,21 @@ export function buildShareUrls({
   shareText,
   noun,
   url,
+  campaign,
+  referralCode,
 }: ShareUrlInput): Record<SharePlatform, string> {
-  const u = encodeURIComponent(url);
+  const link = (medium: SharePlatform) =>
+    campaign ? tagShareUrl(url, { medium, campaign, referralCode }) : url;
   const text = encodeURIComponent(shareText);
-  const emailBody = `${shareDescription}\n\nView ${noun}: ${url}`;
   return {
-    facebook: `https://www.facebook.com/sharer/sharer.php?u=${u}&quote=${text}`,
-    x: `https://twitter.com/intent/tweet?text=${text}&url=${u}`,
-    linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${u}`,
-    whatsapp: `https://wa.me/?text=${encodeURIComponent(`${shareText} ${url}`)}`,
-    email: `mailto:?subject=${encodeURIComponent(shareTitle)}&body=${encodeURIComponent(emailBody)}`,
-    sms: `sms:?body=${encodeURIComponent(`${shareText} ${url}`)}`,
+    facebook: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(link("facebook"))}&quote=${text}`,
+    x: `https://twitter.com/intent/tweet?text=${text}&url=${encodeURIComponent(link("x"))}`,
+    linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(link("linkedin"))}`,
+    whatsapp: `https://wa.me/?text=${encodeURIComponent(`${shareText} ${link("whatsapp")}`)}`,
+    email: `mailto:?subject=${encodeURIComponent(shareTitle)}&body=${encodeURIComponent(
+      `${shareDescription}\n\nView ${noun}: ${link("email")}`,
+    )}`,
+    sms: `sms:?body=${encodeURIComponent(`${shareText} ${link("sms")}`)}`,
   };
 }
 

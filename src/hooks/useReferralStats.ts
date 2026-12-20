@@ -22,28 +22,41 @@ export interface ReferralStats {
  * Until migration 20261107000105 is applied nothing moves a row there, so it
  * reads 0 and the card leaves that line out.
  */
+export function referralStatsQueryKey(userId: string | null) {
+  return ["referral-stats", userId] as const;
+}
+
+export const REFERRAL_STATS_STALE_TIME = 5 * 60 * 1000;
+
+/**
+ * The get_my_referral_stats read on its own, so the share dialog
+ * (useShareReferralCode, WEB-SHARE-001) can fetch the same code under the
+ * same query key without this hook's provider requirements.
+ */
+export async function fetchReferralStats(): Promise<ReferralStats | null> {
+  const { data, error } = await supabase.rpc("get_my_referral_stats");
+  if (error) {
+    log.warn("fetch", "Referral stats unavailable", { code: error.code, message: error.message });
+    return null;
+  }
+  const row = Array.isArray(data) ? data[0] : null;
+  if (!row?.referral_code) return null;
+  return {
+    referralCode: row.referral_code,
+    signedUp: Number(row.signed_up) || 0,
+    subscribed: Number(row.subscribed) || 0,
+  };
+}
+
 export function useReferralStats() {
   const { user } = useAuthState();
   const userId = user?.id ?? null;
 
   return useQuery({
-    queryKey: ["referral-stats", userId],
+    queryKey: referralStatsQueryKey(userId),
     enabled: !!userId,
-    staleTime: 5 * 60 * 1000,
+    staleTime: REFERRAL_STATS_STALE_TIME,
     retry: false,
-    queryFn: async (): Promise<ReferralStats | null> => {
-      const { data, error } = await supabase.rpc("get_my_referral_stats");
-      if (error) {
-        log.warn("fetch", "Referral stats unavailable", { code: error.code, message: error.message });
-        return null;
-      }
-      const row = Array.isArray(data) ? data[0] : null;
-      if (!row?.referral_code) return null;
-      return {
-        referralCode: row.referral_code,
-        signedUp: Number(row.signed_up) || 0,
-        subscribed: Number(row.subscribed) || 0,
-      };
-    },
+    queryFn: fetchReferralStats,
   });
 }

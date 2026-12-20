@@ -732,6 +732,8 @@ export default function RestaurantDetails() {
               <ShareDialog
                 title={restaurant.name}
                 itemName={restaurant.name}
+                campaign="restaurant"
+                itemId={restaurant.id}
                 description={
                   aboutText ||
                   `${restaurant.name}${restaurant.cuisine ? `, ${restaurant.cuisine}` : ""} in ${cityName}`

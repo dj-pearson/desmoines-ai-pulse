@@ -579,6 +579,7 @@ export default function EventDetails() {
                       <ShareDialog
                         title={event.title}
                         itemName={event.title}
+                        itemId={event.id}
                         description={
                           markdownToPlainText(event.enhanced_description || event.original_description) ||
                           `Check out ${event.title} in Des Moines`

@@ -966,6 +966,15 @@ export function useAuthState(): AuthState {
 }
 
 /**
+ * useAuthState without the provider requirement: undefined outside an
+ * AuthProvider. For leaf UI that is also rendered in isolation (the share
+ * dialog, WEB-SHARE-001) and has a sensible signed-out behaviour.
+ */
+export function useOptionalAuthState(): AuthState | undefined {
+  return useContext(AuthStateContext);
+}
+
+/**
  * Boolean auth flags only — consumers won't re-render on token-refresh ticks
  * that only change session/user. Prefer this in hot components (Header,
  * BottomNav, gates) that don't read the user/session objects. (WEB-PERF-005)
