@@ -4,6 +4,8 @@
  * _tests/error-policy.test.ts run offline.
  */
 
+import { isOpaqueKey } from "./supabaseKeys.ts";
+
 /**
  * The stored `source`. "edge" marks an error as server-side, which triage
  * treats as not user-facing, so only an internal caller (service role or the
@@ -67,15 +69,16 @@ export function resolveErrorUserId(
 }
 
 /**
- * Whether a bearer is worth asking auth.getUser about. An absent token and the
- * anon key (iOS sends it as the bearer) cannot name a user, so log-error skips
- * the auth round trip for them.
+ * Whether a bearer is worth asking auth.getUser about. An absent token, the
+ * anon key (shipped iOS builds send it as the bearer) and an sb_ key cannot
+ * name a user, so log-error skips the auth round trip for them.
  */
 export function shouldVerifyBearer(
   bearer: string | null | undefined,
   anonKey: string | null | undefined,
 ): boolean {
   if (!bearer) return false;
+  if (isOpaqueKey(bearer)) return false;
   if (anonKey && bearer === anonKey) return false;
   return true;
 }

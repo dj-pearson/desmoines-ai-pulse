@@ -17,6 +17,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
 import { runJob } from '../_shared/jobRunner.ts';
+import { serviceKey as resolveServiceKey, supabaseKeyHeaders } from '../_shared/supabaseKeys.ts';
 
 const TABLES = ['events', 'restaurants', 'attractions'] as const;
 const BATCH = 25;
@@ -49,7 +50,7 @@ Deno.serve(async (req) => {
   if (authFailure) return authFailure;
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(url, serviceKey);
 
   const job = await runJob('data-quality-heal', async (ctx) => {
@@ -109,7 +110,7 @@ Deno.serve(async (req) => {
           try {
             const res = await fetch(`${url}/functions/v1/geocode-location`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serviceKey}` },
+              headers: { 'Content-Type': 'application/json', ...supabaseKeyHeaders(serviceKey) },
               body: JSON.stringify({ location: locationText }),
             });
             const geo = res.ok ? await res.json() : null;
@@ -137,7 +138,7 @@ Deno.serve(async (req) => {
         try {
           const res = await fetch(`${url}/functions/v1/generate-seo-content`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serviceKey}` },
+            headers: { 'Content-Type': 'application/json', ...supabaseKeyHeaders(serviceKey) },
             body: JSON.stringify({ contentType: SEO_TYPE[table], batchSize: 20 }),
           });
           if (res.ok) stageCounts.seoBatches++;
@@ -149,7 +150,7 @@ Deno.serve(async (req) => {
         try {
           const res = await fetch(`${url}/functions/v1/backfill-images`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serviceKey}` },
+            headers: { 'Content-Type': 'application/json', ...supabaseKeyHeaders(serviceKey) },
             body: JSON.stringify({ contentType: table, limit: BATCH }),
           });
           if (res.ok) stageCounts.imageBatches++;

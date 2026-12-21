@@ -16,6 +16,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3';
 import { classifyCaller, expectedSecrets, isMachineCaller, presentedCredentials, timingSafeEqual } from "./callerKind.ts";
 import { highestRole, isFullAdmin } from './roles.ts';
 import { runtimeEnvironment } from './runtimeEnvironment.ts';
+import { serviceKey as resolveServiceKey } from './supabaseKeys.ts';
 
 // Re-exported: several functions import it from here and the implementation
 // moved to a module with no remote imports so it could be tested (WEB-BE-047).
@@ -211,7 +212,7 @@ export async function requireAdminOrApiKey(
   caller?: AdminCaller,
 ): Promise<Response | null> {
   // 1) Machine callers first: EDGE_FUNCTION_API_KEY (cron, CI, the hub) or
-  // SUPABASE_SERVICE_ROLE_KEY (pg_cron and other server-to-server callers).
+  // a service key, legacy or sb_secret_ (pg_cron and other server-to-server callers).
   //
   // WEB-BE-047 moved the three timing-safe comparisons that used to sit here
   // into _shared/callerKind.ts, because nothing outside this file could ask the
@@ -234,7 +235,7 @@ export async function requireAdminOrApiKey(
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const serviceKey = resolveServiceKey();
   if (!supabaseUrl || !serviceKey) {
     return new Response(
       JSON.stringify({ error: 'Server is not configured for JWT verification' }),

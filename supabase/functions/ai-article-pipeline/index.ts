@@ -24,6 +24,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
 import { runJob } from '../_shared/jobRunner.ts';
+import { serviceKey as resolveServiceKey, supabaseKeyHeaders } from '../_shared/supabaseKeys.ts';
 import { getAIConfig, getClaudeHeaders, getAnthropicApiKey, defaultModel, shapeClaudeRequest, extractClaudeText } from '../_shared/aiConfig.ts';
 import { publishBlockedReason, publishGuardProblem } from '../_shared/articlePublishGuard.ts';
 
@@ -88,7 +89,7 @@ Deno.serve(async (req) => {
   if (authFailure) return authFailure;
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(url, serviceKey);
 
   const job = await runJob('ai-article-pipeline', async (ctx) => {
@@ -145,7 +146,7 @@ Deno.serve(async (req) => {
     // --- 1) topic selection -------------------------------------------------
     const topicRes = await fetch(`${url}/functions/v1/suggest-article-topics`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serviceKey}` },
+      headers: { 'Content-Type': 'application/json', ...supabaseKeyHeaders(serviceKey) },
       body: JSON.stringify({ suggestionCount: 8, excludeExistingTopics: true }),
     });
     if (!topicRes.ok) throw new Error(`suggest-article-topics failed: ${topicRes.status}`);
@@ -172,7 +173,7 @@ Deno.serve(async (req) => {
     // --- 2) draft generation ------------------------------------------------
     const genRes = await fetch(`${url}/functions/v1/generate-article`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serviceKey}` },
+      headers: { 'Content-Type': 'application/json', ...supabaseKeyHeaders(serviceKey) },
       body: JSON.stringify({
         topic: chosen.title,
         category: chosen.category || 'General',

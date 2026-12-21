@@ -38,6 +38,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { checkRateLimitPersistent } from '../_shared/rateLimit.ts';
+import { isOpaqueKey } from '../_shared/supabaseKeys.ts';
 import {
   clampTrackingText,
   looksAutomated,
@@ -136,7 +137,7 @@ Deno.serve(async (req) => {
     let userId: string | null = null;
     const authHeader = req.headers.get('authorization');
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
-    if (token && token !== Deno.env.get('SUPABASE_ANON_KEY')) {
+    if (token && !isOpaqueKey(token) && token !== Deno.env.get('SUPABASE_ANON_KEY')) {
       // WEB-CI-032: `error` was discarded. A failed token read is not the
       // same thing as anonymous traffic, but it was recorded as if it were -
       // the impression lands with user_id null, so the per-account frequency

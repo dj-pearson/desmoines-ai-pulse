@@ -399,6 +399,106 @@ verify_jwt = false
 # chain links them, so a payload signed by any key with Apple's public root
 # appended passes. Fix the chain check before opening it to anonymous callers.
 
+# Called by pg_cron or by another function with a service key (WEB-SEC-112).
+# An sb_secret_ key is not a JWT: Supabase says to turn verify_jwt off for these
+# and authorize in code, which each one does (requireAdminOrApiKey or
+# isInternalRequest). verify_jwt was no gate here: the public anon key passes it.
+[functions.ai-article-pipeline]
+verify_jwt = false
+
+[functions.assemble-weekly-digest]
+verify_jwt = false
+
+[functions.auto-enrich-restaurants]
+verify_jwt = false
+
+[functions.backfill-all-coordinates]
+verify_jwt = false
+
+[functions.backfill-images]
+verify_jwt = false
+
+[functions.batch-enhance-events]
+verify_jwt = false
+
+[functions.bulk-update-restaurants]
+verify_jwt = false
+
+[functions.business-claims-health]
+verify_jwt = false
+
+[functions.business-pro-weekly-report]
+verify_jwt = false
+
+[functions.campaign-creative-review]
+verify_jwt = false
+
+[functions.data-quality-heal]
+verify_jwt = false
+
+[functions.dispatch-scheduled-newsletters]
+verify_jwt = false
+
+[functions.generate-weekend-guide]
+verify_jwt = false
+
+[functions.gsc-sync-data]
+verify_jwt = false
+
+[functions.job-health-watchdog]
+verify_jwt = false
+
+[functions.moderate-content]
+verify_jwt = false
+
+[functions.restaurant-verification-health]
+verify_jwt = false
+
+[functions.scrape-restaurant-menus]
+verify_jwt = false
+
+[functions.send-campaign-emails]
+verify_jwt = false
+
+[functions.send-event-reminders]
+verify_jwt = false
+
+[functions.send-weekly-digest]
+verify_jwt = false
+
+[functions.social-media-manager]
+verify_jwt = false
+
+[functions.subscription-lifecycle]
+verify_jwt = false
+
+[functions.subscription-reconcile]
+verify_jwt = false
+
+[functions.validate-source-urls]
+verify_jwt = false
+
+[functions.web-vitals-weekly]
+verify_jwt = false
+
+[functions.suggest-article-topics]
+verify_jwt = false
+
+[functions.generate-article]
+verify_jwt = false
+
+[functions.generate-pseo-page]
+verify_jwt = false
+
+[functions.seo-audit]
+verify_jwt = false
+
+[functions.send-seo-notification]
+verify_jwt = false
+
+[functions.notify-event-submission]
+verify_jwt = false
+
 # ---------------------------------------------------------------------------
 # Supabase Auth rules (WEB-AUTH-009). Before this block the password policy,
 # the redirect allow-list and the confirmation setting lived only in the

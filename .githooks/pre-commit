@@ -27,9 +27,9 @@ fi
 
 # 1c) (IOS-AUDIT-SEC-007) Block JWT/anon-key-shaped strings in staged additions.
 #     Matches a base64url JWT header.payload.signature (covers Supabase anon and
-#     service-role keys). .env.example placeholders use <...> and won't match.
+#     service-role keys) or an sb_publishable_/sb_secret_ key (WEB-SEC-112). .env.example placeholders use <...> and won't match.
 jwt_hits=$(git diff --cached -U0 --diff-filter=ACM | grep -E '^\+' \
-  | grep -E 'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}' || true)
+  | grep -E 'eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|sb_(publishable|secret)_[A-Za-z0-9_-]{20,}' || true)
 if [ -n "$jwt_hits" ]; then
   echo "❌ Refusing to commit: a JWT/anon-key-shaped string was found in staged changes."
   echo "   Supabase keys are injected at build time and must never be committed."

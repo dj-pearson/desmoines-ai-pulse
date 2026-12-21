@@ -430,6 +430,11 @@ jobs:
       # header), that the exemption is opt-in, and that the ORDER BY precedes
       # the limit.
       - run: deno test --allow-read supabase/functions/_tests/scraper-rate-limit.test.ts
+      # WEB-SEC-112. sb_secret_ keys are not JWTs and arrive on `apikey`, which
+      # nothing here read. Pins that both key formats are accepted, that the
+      # leaked legacy key can be refused, and that every pg_cron target has
+      # verify_jwt off plus a caller check of its own.
+      - run: deno test --allow-read --allow-env supabase/functions/_tests/supabase-key-formats.test.ts
       # WEB-BE-046. scrape-events was 2,234 lines of which 1,180 were
       # unreachable, and its handler read 60 days of events plus every future
       # one to print a log line. firecrawl-scraper called generateEventSEO

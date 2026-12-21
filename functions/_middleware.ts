@@ -19,6 +19,7 @@ import {
   resolveOpeningHoursSpecification,
 } from "../src/lib/restaurantHours";
 import { safeHttpUrl } from "../src/lib/safeUrl";
+import { supabaseKeyHeaders } from "../src/lib/supabaseKeyHeaders";
 import { restaurantReviewCount } from "../src/lib/googleFacts";
 import { isRestaurantPseoSlug } from "../src/pseo/restaurantAreaSlugs";
 import { isKnownPseoPath } from "../src/pseo/pseoPath";
@@ -181,7 +182,7 @@ const EVENT_SHELL_COLUMNS =
 /** Rows, or null when PostgREST refused the query (bad column, outage). */
 async function sbGet(base: string, anon: string, pathAndQuery: string): Promise<any[] | null> {
   const res = await fetch(`${base}/rest/v1/${pathAndQuery}`, {
-    headers: { apikey: anon, Authorization: `Bearer ${anon}` },
+    headers: { ...supabaseKeyHeaders(anon) },
   });
   if (!res.ok) return null;
   const json = await res.json();
@@ -249,7 +250,7 @@ async function removedRestaurantOutcome(base: string, anon: string, slug: string
   try {
     const res = await fetch(`${base}/rest/v1/rpc/get_removed_restaurant`, {
       method: "POST",
-      headers: { apikey: anon, Authorization: `Bearer ${anon}`, "Content-Type": "application/json" },
+      headers: { ...supabaseKeyHeaders(anon), "Content-Type": "application/json" },
       body: JSON.stringify({ p_ref: slug }),
     });
     if (!res.ok) return { kind: "not-found" };
@@ -1451,7 +1452,7 @@ export async function fetchSharedTripCard(
     // It, not the table, decides what of a plan is public.
     const res = await fetcher(`${base}/rest/v1/rpc/get_shared_trip`, {
       method: "POST",
-      headers: { apikey: anon, Authorization: `Bearer ${anon}`, "Content-Type": "application/json" },
+      headers: { ...supabaseKeyHeaders(anon), "Content-Type": "application/json" },
       body: JSON.stringify({ p_share_code: code }),
     });
     if (!res.ok) return "error";
@@ -1538,7 +1539,7 @@ export async function fetchSharePollTitle(
   try {
     const res = await fetcher(`${base}/rest/v1/rpc/get_share_poll`, {
       method: "POST",
-      headers: { apikey: anon, Authorization: `Bearer ${anon}`, "Content-Type": "application/json" },
+      headers: { ...supabaseKeyHeaders(anon), "Content-Type": "application/json" },
       body: JSON.stringify({ p_code: code }),
     });
     if (!res.ok) return "error";
