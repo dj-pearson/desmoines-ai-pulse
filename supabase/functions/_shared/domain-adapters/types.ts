@@ -55,6 +55,13 @@ export interface AdapterResult {
    * leave it out.
    */
   listing?: AdapterListingReport;
+  /**
+   * How many items came with a price, and which price fields the API sent
+   * (WEB-BE-084). All 733 SeatGeek rows stored by 2026-12-21 said "See website",
+   * and nothing recorded whether the API sent no prices or we read the wrong
+   * field. Callers copy it into the run ledger.
+   */
+  priceReport?: { events: number; withPrice: number; statsKeys: string[] };
 }
 
 /** Why a list walk ended. Same words the Python crawler's listingStop uses. */

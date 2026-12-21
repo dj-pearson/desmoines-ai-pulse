@@ -17,6 +17,8 @@ import { generateEventFingerprint, type ExistingEvent } from "./eventDedup.ts";
 
 export interface ExistingEventRow extends ExistingEvent {
   image_url: string | null;
+  /** Read so a price that appears on a later scrape can fill a missing one. */
+  price?: string | null;
 }
 
 const PAGE = 1000;
@@ -56,7 +58,7 @@ export async function loadExistingEvents(
   for (let offset = 0; ; ) {
     const { data, error } = await supabase
       .from("events")
-      .select("id, title, date, end_date, category, original_description, venue, source_url, image_url")
+      .select("id, title, date, end_date, category, original_description, venue, source_url, image_url, price")
       .or(runningOrInWindow(window))
       .order("id", { ascending: true })
       .range(offset, offset + PAGE - 1);

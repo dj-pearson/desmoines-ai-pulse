@@ -27,7 +27,8 @@ import {
   prepareContentForExtraction,
   SPORTS_CONTENT_BUDGET,
 } from "../_shared/htmlContentWindow.ts";
-import { resolveEventImage } from "../_shared/venueImage.ts";
+import { imageChoice, resolveEventImage } from "../_shared/venueImage.ts";
+import { fillMissingPrice } from "../_shared/eventPriceFill.ts";
 import { runJob } from "../_shared/jobRunner.ts";
 import {
   ExistingRowIndex,
@@ -628,6 +629,7 @@ serve(async (req) => {
     const tableName = tableMapping[category as keyof typeof tableMapping] || 'events';
     let insertedCount = 0;
     let updatedCount = 0;
+    const imageChoices = { venue_default: 0, source_image: 0, none: 0 };
     // WEB-BE-043: counted, not just skipped. Duplicates were the one outcome
     // this function never reported, and "extracted 40, inserted 0" reads as a
     // broken source when it may only mean the page has not changed.
@@ -995,6 +997,12 @@ serve(async (req) => {
                   }
                 }
 
+                // A show is often listed before its tickets are, so the first
+                // scrape stores "See website" and every later one landed here
+                // and dropped the price it carried (WEB-BE-084).
+                const filledPrice = fillMissingPrice(existingItem, transformedData);
+                if (filledPrice) updates.price = filledPrice;
+
                 // Upgrade source_url only when the new one is strictly better:
                 // 1. Old URL is a catchdesmoines list page (/events/) and new is a detail page
                 // 2. Old URL contains catchdesmoines.com and new is external
@@ -1078,6 +1086,8 @@ serve(async (req) => {
                   contentId,
                 );
               }
+
+              imageChoices[imageChoice(resolvedImage, transformedData.image_url)]++;
 
               // Events are queued and written in chunks after the loop, and
               // entered in the index now so a second copy later in this same
@@ -1171,6 +1181,9 @@ serve(async (req) => {
         // How far a paginated adapter read (WEB-BE-051): pages, why the walk
         // stopped, and the latest event day reached against the 90-day horizon.
         ...(adapterResult?.listing ? { listing: adapterResult.listing } : {}),
+        ...(adapterResult?.priceReport ? { priceReport: adapterResult.priceReport } : {}),
+        // Where each new row's image came from (WEB-BE-084).
+        images: imageChoices,
         // An unchanged page is left OUT of `sources`. It inserted nothing
         // because nothing changed, and counting it would start the
         // zero_inserted_streak alert (ingestionHealth.ts) on a healthy source.

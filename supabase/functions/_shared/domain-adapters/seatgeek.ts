@@ -26,12 +26,11 @@ interface SeatGeekVenue {
 }
 interface SeatGeekPerformer {
   name?: string;
-  image?: string;
 }
 interface SeatGeekTaxonomy {
   name?: string;
 }
-interface SeatGeekEvent {
+export interface SeatGeekEvent {
   id?: number;
   title?: string;
   short_title?: string;
@@ -54,7 +53,7 @@ interface SeatGeekEvent {
   venue?: SeatGeekVenue;
   performers?: SeatGeekPerformer[];
   taxonomies?: SeatGeekTaxonomy[];
-  stats?: { lowest_price?: number | null };
+  stats?: { lowest_price?: number | null; highest_price?: number | null } | null;
   description?: string;
 }
 interface SeatGeekResponse {
@@ -86,6 +85,8 @@ export const seatgeekAdapter: DomainAdapter = {
 
     const today = new Date().toISOString().slice(0, 10);
     const items: AdapterEvent[] = [];
+    const statsKeys = new Set<string>();
+    let withPrice = 0;
 
     for (let page = 1; page <= MAX_PAGES; page++) {
       const apiUrl =
@@ -116,18 +117,42 @@ export const seatgeekAdapter: DomainAdapter = {
       const events = data.events ?? [];
       for (const evt of events) {
         const item = toAdapterEvent(evt);
-        if (item) items.push(item);
+        if (!item) continue;
+        items.push(item);
+        for (const key of Object.keys(evt.stats ?? {})) statsKeys.add(key);
+        if (item.price !== UNKNOWN_PRICE) withPrice++;
       }
 
       if (events.length < PER_PAGE) break;
     }
 
-    console.log(`✅ [seatgeek] ${items.length} upcoming events near Des Moines`);
-    return { success: true, items, adapter: "seatgeek" };
+    const priceReport = { events: items.length, withPrice, statsKeys: [...statsKeys].sort() };
+    console.log(
+      `✅ [seatgeek] ${items.length} upcoming events near Des Moines, ${withPrice} with a price ` +
+        `(stats fields: ${priceReport.statsKeys.join(", ") || "none"})`,
+    );
+    return { success: true, items, adapter: "seatgeek", priceReport };
   },
 };
 
-function toAdapterEvent(evt: SeatGeekEvent): AdapterEvent | null {
+const UNKNOWN_PRICE = "See website";
+
+const usd = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+const isAmount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
+
+/**
+ * "$35 - $120", "From $35", or "See website" when SeatGeek gave no amount.
+ *
+ * A zero is "no listings", not a free show, so it is treated as unknown.
+ */
+export function seatgeekPrice(stats: SeatGeekEvent["stats"]): string {
+  const low = stats?.lowest_price;
+  const high = stats?.highest_price;
+  if (!isAmount(low)) return UNKNOWN_PRICE;
+  return isAmount(high) && high > low ? `${usd(low)} - ${usd(high)}` : `From ${usd(low)}`;
+}
+
+export function toAdapterEvent(evt: SeatGeekEvent): AdapterEvent | null {
   if (!evt.title || !evt.datetime_local) return null;
 
   // WEB-BE-038. date_tbd means SeatGeek does not know WHEN, at all. Its
@@ -143,11 +168,6 @@ function toAdapterEvent(evt: SeatGeekEvent): AdapterEvent | null {
   const date = normalizeLocalDateTime(evt.datetime_local);
   if (!date) return null;
 
-  const price =
-    typeof evt.stats?.lowest_price === "number"
-      ? `From $${evt.stats.lowest_price}`
-      : "See website";
-
   return {
     title: evt.title,
     description: buildDescription(evt),
@@ -159,9 +179,13 @@ function toAdapterEvent(evt: SeatGeekEvent): AdapterEvent | null {
     location: `${city}, ${state}`,
     venue,
     category: mapCategory(evt),
-    price,
+    price: seatgeekPrice(evt.stats),
     source_url: evt.url,
-    image_url: evt.performers?.[0]?.image ?? null,
+    // performers[].image is deliberately not passed on. SeatGeek's API terms
+    // bar storing its materials, and an image_url here gets copied into our
+    // Storage. The venue's own default image fills the gap; see
+    // mayStoreSourceImage in ../venueImage.ts.
+    image_url: null,
   };
 }
 

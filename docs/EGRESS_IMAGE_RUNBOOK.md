@@ -58,8 +58,18 @@ that declare a single `venue`. Eleven sources, eight distinct venues:
 | Civic Center of Greater Des Moines | dmsymphony.org |
 | Horizon Events Center | horizoneventscenter.com |
 
-Aggregators (Catch Des Moines, SeatGeek, Eventbrite) declare no venue and are
-deliberately untouched. Their events genuinely each have their own artwork.
+Aggregators (Catch Des Moines, SeatGeek, Eventbrite) declare no venue, but their
+events take the default of the venue they name when that venue has one.
+
+SeatGeek's own artwork is never stored (WEB-BE-084): its API terms bar
+systematically storing SeatGeek materials, so for those events the venue default
+is the only automatic image. On 2026-12-21, 195 of 204 upcoming SeatGeek events
+had none and no `known_venues` row had an `image_url`. The venues worth filling
+first, by imageless SeatGeek events: Wells Fargo Arena 34, Civic Center 30,
+Knapp Center 18, Funny Bone Comedy Club 17, xBk Live 13, Hoyt Sherman Place 12,
+Vibrant Music Hall 7, Wooly's 6. The Venue pages admin form has the field too.
+`backfill-images` fills existing rows within a week of the image being set (it
+skips a row for seven days after a failed attempt).
 
 Match is on `known_venues.name` **or any entry in `known_venues.aliases`**,
 lowercased and trimmed. Confirm the row exists under the name above before

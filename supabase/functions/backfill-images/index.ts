@@ -15,7 +15,7 @@ import {
   scrapeImageFromWebsite,
   getCategoryDefaultImage,
 } from "../_shared/imageFallbacks.ts";
-import { resolveEventImage } from "../_shared/venueImage.ts";
+import { mayStoreSourceImage, resolveEventImage } from "../_shared/venueImage.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -403,7 +403,8 @@ Deno.serve(async (req) => {
       }
 
       // 1) source_url scrape (primary)
-      if (pageUrl) {
+      //    Skipped for a source whose terms bar storing its images (SeatGeek).
+      if (pageUrl && mayStoreSourceImage(pageUrl)) {
         rawImageUrl = await scrapeImageUrl(pageUrl);
         if (rawImageUrl) source = "source_url";
       }
