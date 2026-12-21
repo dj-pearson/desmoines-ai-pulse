@@ -9803,6 +9803,42 @@ export type Database = {
         }
         Relationships: []
       }
+      share_events: {
+        Row: {
+          created_at: string
+          dedupe_key: string
+          id: string
+          platform: string
+          share_day: string
+          source_hash: string | null
+          target_id: string
+          target_type: string
+          user_id: string | null
+        }
+        Insert: {
+          created_at?: string
+          dedupe_key: string
+          id?: string
+          platform: string
+          share_day?: string
+          source_hash?: string | null
+          target_id: string
+          target_type: string
+          user_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          dedupe_key?: string
+          id?: string
+          platform?: string
+          share_day?: string
+          source_hash?: string | null
+          target_id?: string
+          target_type?: string
+          user_id?: string | null
+        }
+        Relationships: []
+      }
       site_health_metrics: {
         Row: {
           affected_urls: number | null
@@ -14206,6 +14242,10 @@ export type Database = {
         }[]
       }
       get_share_analytics: { Args: { p_days?: number }; Returns: Json }
+      get_share_count: {
+        Args: { p_target_id: string; p_target_type: string }
+        Returns: number
+      }
       get_surprise_pick: {
         Args: { p_user_lat?: number; p_user_lon?: number }
         Returns: {
@@ -14546,6 +14586,15 @@ export type Database = {
           p_user_agent: string
         }
         Returns: undefined
+      }
+      record_share: {
+        Args: {
+          p_client_token?: string
+          p_platform: string
+          p_target_id: string
+          p_target_type: string
+        }
+        Returns: boolean
       }
       refresh_cron_health_snapshot: {
         Args: { window_hours?: number }

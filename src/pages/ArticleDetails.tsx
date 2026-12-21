@@ -349,6 +349,8 @@ const ArticleDetails: React.FC = () => {
                     kind="article"
                     title={article.title}
                     itemName={article.title}
+                    itemId={article.id}
+                    shareTarget={{ type: "article", id: article.id }}
                     description={article.excerpt || article.title}
                     url={canonicalUrl}
                     trigger={
@@ -429,6 +431,8 @@ const ArticleDetails: React.FC = () => {
                     kind="article"
                     title={article.title}
                     itemName={article.title}
+                    itemId={article.id}
+                    shareTarget={{ type: "article", id: article.id }}
                     description={article.excerpt || article.title}
                     url={canonicalUrl}
                     trigger={

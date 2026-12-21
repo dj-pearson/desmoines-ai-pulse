@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
 import { lazyOrNothing } from "@/lib/lazyOrNothing";
 import type { ShareDialogPanelProps } from "@/components/ShareDialogPanel";
+import type { ShareTarget } from "@/lib/shareTracking";
 import type { ShareCampaign } from "@/lib/shareLinks";
 
 /**
@@ -43,6 +44,11 @@ interface ShareDialogProps {
    */
   itemName?: string;
   /**
+   * What is being shared, for the server-side share count (WEB-SHARE-007).
+   * Omitted: nothing is recorded.
+   */
+  shareTarget?: ShareTarget;
+  /**
    * utm_campaign on the outgoing link (WEB-SHARE-001). Defaults to kind, so
    * restaurant, attraction and playground pages pass their own.
    */
@@ -71,6 +77,7 @@ export default function ShareDialog({
   onShare,
   kind = "event",
   itemName,
+  shareTarget,
   campaign,
   itemId,
   open,
@@ -140,6 +147,7 @@ export default function ShareDialog({
             campaign={campaign ?? kind}
             itemId={itemId}
             onShare={onShare}
+            shareTarget={shareTarget}
             returnFocusTo={triggerRef}
           />
         </Suspense>

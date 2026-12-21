@@ -4,6 +4,7 @@ import { OptimizedImage } from "@/components/OptimizedImage";
 import { Helmet } from "react-helmet-async";
 import { useEventBySlug } from "@/hooks/useEventBySlug";
 import ShareDialog from "@/components/ShareDialog";
+import { ShareCountNote } from "@/components/ShareCountNote";
 import { AskWhosInButton } from "@/components/AskWhosInButton";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -587,7 +588,9 @@ export default function EventDetails() {
                         }
                         url={eventUrl}
                         onShare={trackShare}
+                        shareTarget={{ type: "event", id: event.id }}
                       />
+                      <ShareCountNote target={{ type: "event", id: event.id }} />
                       {isUpcoming && (
                         // WEB-SHARE-006: signed-in only; renders nothing signed out.
                         <AskWhosInButton

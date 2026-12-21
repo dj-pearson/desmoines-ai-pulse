@@ -415,6 +415,7 @@ function SocialEventCardComponent({
               title={event.title}
               itemName={event.title}
               itemId={event.id}
+              shareTarget={{ type: "event", id: event.id }}
               description={
                 markdownToPlainText(event.enhanced_description || event.original_description) ||
                 `Check out ${event.title} in Des Moines`

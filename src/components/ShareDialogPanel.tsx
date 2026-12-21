@@ -30,6 +30,7 @@ import {
   type SharePlatform,
 } from '@/lib/shareLinks';
 import type { ShareKind } from "@/components/ShareDialog";
+import { recordShare, type ShareTarget } from "@/lib/shareTracking";
 
 /**
  * The share dialog's body: platform buttons, native share and copy link.
@@ -77,6 +78,8 @@ export interface ShareDialogPanelProps {
   /** Id of the shared row, for the share analytics event. */
   itemId?: string;
   onShare?: () => void;
+  /** Recorded server-side on every platform click and copy (WEB-SHARE-007). */
+  shareTarget?: ShareTarget;
   /** Where focus goes on close; the panel has no Radix DialogTrigger to return to. */
   returnFocusTo: React.RefObject<HTMLElement>;
 }
@@ -97,6 +100,7 @@ export function ShareDialogPanel({
   campaign = kind,
   itemId,
   onShare,
+  shareTarget,
   returnFocusTo,
 }: ShareDialogPanelProps) {
   const copy = SHARE_COPY[kind];
@@ -122,7 +126,12 @@ export function ShareDialogPanel({
     referralCode,
   });
   const taggedUrl = (medium: ShareMedium) => tagShareUrl(url, { medium, campaign, referralCode });
-  const track = (medium: ShareMedium) => trackSocialShare(medium, { kind: campaign, id: itemId });
+  // Analytics event plus the server-side share count (WEB-SHARE-007).
+  // recordShare never throws and the share does not wait for it.
+  const track = (medium: ShareMedium) => {
+    trackSocialShare(medium, { kind: campaign, id: itemId });
+    void recordShare(shareTarget, medium);
+  };
 
   const shareOptions: ShareOption[] = [
     {

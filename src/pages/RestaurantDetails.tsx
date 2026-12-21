@@ -16,6 +16,7 @@ import { ogImageUrl } from "@/lib/ogImage";
 import { AIWriteup } from "@/components/AIWriteup";
 import { RestaurantStatus } from "@/components/RestaurantStatus";
 import ShareDialog from "@/components/ShareDialog";
+import { ShareCountNote } from "@/components/ShareCountNote";
 import { FAQSection } from "@/components/FAQSection";
 import { BackToTop } from "@/components/BackToTop";
 import { BreadcrumbListSchema } from "@/components/schema/BreadcrumbListSchema";
@@ -740,6 +741,7 @@ export default function RestaurantDetails() {
                 }
                 url={typeof window !== 'undefined' ? window.location.href : ''}
                 onShare={trackShare}
+                shareTarget={{ type: "restaurant", id: restaurant.id }}
                 trigger={
                   <Button variant="outline" size="sm" className="min-h-11 rounded-xl">
                     <SpriteIcon name="share-2" className="h-4 w-4 mr-1.5" />
@@ -747,6 +749,7 @@ export default function RestaurantDetails() {
                   </Button>
                 }
               />
+              <ShareCountNote target={{ type: "restaurant", id: restaurant.id }} />
               <FavoriteButton
                 contentType="restaurant"
                 contentId={restaurant.id}

@@ -14,6 +14,7 @@ import { LazyLocationMap } from "@/components/LazyLocationMap";
 import { getDirectionsUrl } from "@/lib/directions";
 import { OpenStatusChip } from "@/components/OpenStatusChip";
 import ShareDialog from "@/components/ShareDialog";
+import { ShareCountNote } from "@/components/ShareCountNote";
 import { FAQSection } from "@/components/FAQSection";
 import { DeferredWidget } from "@/components/DeferredWidget";
 import { ClaimListingCta } from "@/components/business/ClaimListingCta";
@@ -478,6 +479,7 @@ export default function AttractionDetails() {
                 description={attraction.description || `${attraction.name}, a ${typeLabel} in the ${BRAND.city} area`}
                 url={typeof window !== "undefined" ? window.location.href : ""}
                 onShare={trackShare}
+                shareTarget={{ type: "attraction", id: attraction.id }}
                 trigger={
                   <Button variant="outline" size="sm" className="rounded-xl">
                     <SpriteIcon name="share-2" className="h-4 w-4 mr-1.5" />
@@ -485,6 +487,7 @@ export default function AttractionDetails() {
                   </Button>
                 }
               />
+              <ShareCountNote target={{ type: "attraction", id: attraction.id }} />
               <FavoriteButton
                 contentType="attraction"
                 contentId={attraction.id}
