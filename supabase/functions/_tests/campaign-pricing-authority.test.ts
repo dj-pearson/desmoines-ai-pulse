@@ -13,6 +13,7 @@
  * the same number. This pins all three.
  */
 
+import { settleCheckoutClaim } from '../_shared/checkoutClaim.ts';
 import { assert, assertFalse } from 'jsr:@std/assert@1';
 
 const REPO = new URL('../../../', import.meta.url);
@@ -212,7 +213,18 @@ Deno.test('a retry reuses an open session and never opens a second payable one',
     /claim\.eq\("stripe_session_id", previousSessionId\)\s*:\s*claim\.is\("stripe_session_id", null\)/.test(src),
     'the session is recorded with a compare-and-set',
   );
-  assert(/sessions\.expire\(session\.id\)/.test(src), 'the loser withdraws its session');
+  // The expire moved into settleCheckoutClaim (WEB-ADS-053), so run it.
+  assert(/settleCheckoutClaim\(\{[\s\S]{0,400}stripe\.checkout\.sessions\.expire\(/.test(src), 'the function hands it the real expire');
+  const expired: string[] = [];
+  const settle = (claimedRows: unknown[]) =>
+    settleCheckoutClaim({
+      claimError: null,
+      claimedRows,
+      sessionId: 'cs_loser',
+      expireSession: (id) => Promise.resolve(expired.push(id)),
+    });
+  assert(await settle([{ id: 'c1' }]) === 'recorded' && expired.length === 0, 'the winner keeps its session');
+  assert(await settle([]) === 'lost' && expired.join() === 'cs_loser', 'the loser withdraws its session');
   assert(
     src.indexOf('previous.status === "open"') < src.indexOf('stripe.checkout.sessions.create('),
     'the open session is checked before a new one is created',

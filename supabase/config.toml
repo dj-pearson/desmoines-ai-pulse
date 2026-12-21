@@ -584,3 +584,7 @@ content_path = "./supabase/templates/email_change.html"
 [auth.email.template.magic_link]
 subject = "Your Des Moines Insider sign-in link"
 content_path = "./supabase/templates/magic_link.html"
+
+# Weekly pg_cron target; requireAdminOrApiKey checks the caller in code.
+[functions.restaurant-discovery]
+verify_jwt = false

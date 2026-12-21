@@ -97,12 +97,11 @@ jobs:
     outputs:
       reason: ${{ steps.freshness.outputs.reason }}
     steps:
-      # Released code, for the same reason as the indexnow job below. The
-      # script has no dependencies, so there is no install.
+      # Deliberately not ref: main. This job only reads a public page, and the
+      # script has to match this file, which a scheduled run takes from develop.
+      # It has no dependencies, so there is no install.
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: main
 
       - name: Set up Node
         uses: actions/setup-node@v4

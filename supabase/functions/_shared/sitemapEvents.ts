@@ -51,6 +51,8 @@ function isRunningEvent(row: SitemapEventRow): boolean {
   if (!row.end_date || !Number.isFinite(Date.parse(row.end_date))) return false;
   if (centralCalendarDate(row.end_date) <= centralCalendarDate(row.date!)) return false;
   const spanDays = (Date.parse(row.end_date) - Date.parse(row.date!)) / 86_400_000;
+  // A show that ends after midnight is one night, not a run.
+  if (spanDays <= 0.5) return false;
   // Asked as if the span were past the free allowance, so the series words
   // decide even for a short one. See the header.
   const judgedSpan = Math.max(spanDays, END_DATE_RULE.maxSpanDays + 1);

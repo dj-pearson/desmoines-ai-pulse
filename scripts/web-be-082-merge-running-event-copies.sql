@@ -20,9 +20,13 @@
 -- A KEEPER MUST PASS THE WEB-BE-079 RULE (eventEndDateRule.json version 2,
 -- pg_temp.keeps_end_date below, the same function as in the 079 script): a
 -- weekly trivia night still carrying its 2028 series end would otherwise
--- swallow every weekly occurrence. With this guard the order of the two
--- scripts does not matter. Simulated on anon reads 2026-12-19: 165 copies
--- across 50 events with the guard (and after the 079 repair), 498 without.
+-- swallow every weekly occurrence. The span is passed as at least 15 days so
+-- the series words decide for short spans too, as isRunningEvent does in
+-- supabase/functions/_shared/sitemapEvents.ts: without that, the second-to-last
+-- week of a series counts as running until the last one and would absorb it.
+-- (Simulated 2026-12-21: 8 separate performances would have been merged away.)
+-- An event that only runs past midnight (12 hours or less) is one night, not a
+-- run. RUN THE 079 REPAIR FIRST: the counts differ depending on the order.
 --
 -- HOW. Each copy goes through public.merge_duplicate_content('event', keeper,
 -- copy, ...), the existing admin merge: it repoints saves and other child rows
@@ -62,7 +66,8 @@ keepers AS (
   SELECT DISTINCT ON (t, v) id, t, v, start_day, end_day
   FROM base
   WHERE end_day > start_day
-    AND pg_temp.keeps_end_date(end_day - start_day, title, category, description)
+    AND end_date - date > interval '12 hours'
+    AND pg_temp.keeps_end_date(greatest(end_day - start_day, 15), title, category, description)
   ORDER BY t, v, date, id
 ),
 copies AS (
@@ -87,7 +92,8 @@ keepers AS (
   SELECT DISTINCT ON (t, v) id, t, v, start_day, end_day
   FROM base
   WHERE end_day > start_day
-    AND pg_temp.keeps_end_date(end_day - start_day, title, category, description)
+    AND end_date - date > interval '12 hours'
+    AND pg_temp.keeps_end_date(greatest(end_day - start_day, 15), title, category, description)
   ORDER BY t, v, date, id
 )
 SELECT k.id AS keeper_id, min(b.title) AS title, min(b.venue) AS venue,
@@ -109,7 +115,7 @@ LIMIT 40;
 -- BEGIN
 --   FOR r IN
 --     WITH base AS (
---       SELECT id, title, category, date, event_local_date AS start_day,
+--       SELECT id, title, category, date, end_date, event_local_date AS start_day,
 --              (end_date AT TIME ZONE 'America/Chicago')::date AS end_day,
 --              lower(btrim(title)) AS t, lower(btrim(venue)) AS v, original_description AS description
 --       FROM public.events
@@ -119,7 +125,8 @@ LIMIT 40;
 --       SELECT DISTINCT ON (t, v) id, t, v, start_day, end_day
 --       FROM base
 --       WHERE end_day > start_day
---         AND pg_temp.keeps_end_date(end_day - start_day, title, category, description)
+--         AND end_date - date > interval '12 hours'
+--         AND pg_temp.keeps_end_date(greatest(end_day - start_day, 15), title, category, description)
 --       ORDER BY t, v, date, id
 --     )
 --     SELECT b.id AS copy_id, k.id AS keeper_id

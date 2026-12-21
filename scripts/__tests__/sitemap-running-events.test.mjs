@@ -60,6 +60,8 @@ const nights = [2, 3, 4].map((d, i) => row(`n${i}`, 'The Nutcracker', d));
 check('a three-night show keeps three URLs', keptIds(nights), ['n0', 'n1', 'n2']);
 check('also when each night ends the same evening',
   keptIds(nights.map((n, i) => ({ ...n, end_date: at(2 + i, 3) }))), ['n0', 'n1', 'n2']);
+check('and when each night ends after midnight',
+  keptIds([2, 3, 4].map((d, i) => row(`l${i}`, 'Late Show', d, null, { date: at(d, 9), end_date: at(d, 13.5) }))), ['l0', 'l1', 'l2']);
 const weekly = (end) => [0, 7, 14, 21].map((d, i) =>
   row(`w${i}`, 'Pub Quiz', d, end, { original_description: 'Recurring weekly on Tuesday' }));
 check('a weekly series carrying its series end keeps every week', keptIds(weekly(700)), ['w0', 'w1', 'w2', 'w3']);
