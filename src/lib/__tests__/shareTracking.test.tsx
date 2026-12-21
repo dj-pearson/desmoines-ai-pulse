@@ -25,6 +25,7 @@ const {
   SHARE_COUNT_DISPLAY_MIN,
 } = await import("@/lib/shareTracking");
 const { ShareCountNote } = await import("@/components/ShareCountNote");
+const { resetFirstInteractionForTests } = await import("@/hooks/useFirstInteraction");
 const { ShareDialogPanel } = await import("@/components/ShareDialogPanel");
 
 function withClient(node: ReactNode) {
@@ -110,9 +111,26 @@ describe("fetchShareCount", () => {
 });
 
 describe("ShareCountNote", () => {
+  // The count is not part of the first view; each test below interacts first,
+  // except the one that checks nothing is read before an interaction.
+  beforeEach(() => {
+    resetFirstInteractionForTests();
+  });
+
+  it("reads nothing until the visitor scrolls, then reads the count", async () => {
+    rpc.mockResolvedValue({ data: 5, error: null });
+    render(withClient(createElement(ShareCountNote, { target: { type: "event", id: "e9" } })));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(rpc).not.toHaveBeenCalledWith("get_share_count", expect.anything());
+    fireEvent.scroll(window);
+    expect(await screen.findByText("Shared 5 times")).toBeInTheDocument();
+    expect(rpc).toHaveBeenCalledWith("get_share_count", { p_target_type: "event", p_target_id: "e9" });
+  });
+
   it("shows the count at the threshold", async () => {
     rpc.mockResolvedValue({ data: 5, error: null });
     render(withClient(createElement(ShareCountNote, { target: { type: "restaurant", id: "r1" } })));
+    fireEvent.keyDown(window, { key: "Tab" });
     expect(await screen.findByText("Shared 5 times")).toBeInTheDocument();
     expect(rpc).toHaveBeenCalledWith("get_share_count", { p_target_type: "restaurant", p_target_id: "r1" });
   });
@@ -122,6 +140,7 @@ describe("ShareCountNote", () => {
     const { container } = render(
       withClient(createElement(ShareCountNote, { target: { type: "event", id: "e1" } })),
     );
+    fireEvent.pointerDown(window);
     await waitFor(() => expect(rpc).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 0));
     expect(container).toBeEmptyDOMElement();
@@ -132,6 +151,7 @@ describe("ShareCountNote", () => {
     const { container } = render(
       withClient(createElement(ShareCountNote, { target: { type: "attraction", id: "a1" } })),
     );
+    fireEvent.scroll(window);
     await waitFor(() => expect(rpc).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 0));
     expect(container).toBeEmptyDOMElement();
