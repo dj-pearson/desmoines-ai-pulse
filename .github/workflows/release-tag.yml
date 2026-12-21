@@ -10,11 +10,12 @@
 # publishes a GitHub Release. Nobody tags by hand and nobody edits a version
 # file.
 #
-# The version is the first X.Y.Z in the PR title ("Release v1.4.0", which is
-# what `npm run release` prints), or the latest v* tag with its patch bumped
-# when the title has none. A hotfix titled without a version is therefore a
-# patch release. With no v* tag yet and no version in the title the job
-# refuses, so the first release always names its version.
+# The version comes from releaseVersionFor() in scripts/lib/release.mjs, which
+# release-title.yml runs on the PR before it merges: "Release vX.Y.Z" for
+# develop and release/*, and a patch bump of the latest v* tag for a hotfix that
+# names none. This file used to carry its own regex, /\b(\d+)\.(\d+)\.(\d+)\b/.
+# There is no word boundary between "v" and a digit, so it could not read the
+# title `npm run release` prints: PR #505, "Release v1.1.3", merged untagged.
 #
 # TWO THINGS DIFFER FROM GRADETHREAD, both on purpose:
 #
@@ -28,8 +29,8 @@
 #      body is built from the commits by scripts/release.mjs.
 #
 # Safe to re-run: a commit that already has a v* tag reuses it, and an existing
-# Release is kept. A title asking for a version at or below the latest tag
-# fails the job and names the manual fix.
+# Release is kept. A title that can't be tagged fails the job and names one that
+# can: retitle the merged PR and re-run, because the title is read live.
 
 name: Release tag
 
@@ -55,10 +56,17 @@ jobs:
       contents: write
       pull-requests: read
     steps:
+      # The pushed commit, for scripts/lib/release.mjs. It is the commit this
+      # YAML came from, so the two are always the same version.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/lib
+          persist-credentials: false
       - name: Tag vX.Y.Z and publish the Release
         uses: actions/github-script@v7
         with:
           script: |
+            const { releaseVersionFor } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/lib/release.mjs`);
             const { owner, repo } = context.repo;
             const sha = context.sha;
 
@@ -72,17 +80,13 @@ jobs:
               return;
             }
             const head = pr.head.ref;
-            const isRelease = head === 'develop' || head.startsWith('release/') || head.startsWith('hotfix/');
-            if (!isRelease) {
+            const tags = (await github.paginate(github.rest.repos.listTags, { owner, repo, per_page: 100 }))
+              .filter((t) => /^v\d+\.\d+\.\d+$/.test(t.name));
+            const version = releaseVersionFor({ title: pr.title, head, tags: tags.map((t) => t.name) });
+            if (!version.release) {
               core.notice(`PR #${pr.number} came from ${head}, not develop, release/* or hotfix/*; no release.`);
               return;
             }
-
-            const semver = /^v(\d+)\.(\d+)\.(\d+)$/;
-            const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-            const parse = (name) => name.match(semver).slice(1, 4).map(Number);
-            const tags = (await github.paginate(github.rest.repos.listTags, { owner, repo, per_page: 100 }))
-              .filter((t) => semver.test(t.name));
 
             let tag;
             const existing = tags.find((t) => t.commit.sha === sha);
@@ -90,25 +94,15 @@ jobs:
               tag = existing.name;
               core.notice(`${sha.slice(0, 8)} is already tagged ${tag}; reusing it.`);
             } else {
-              const latest = tags.map((t) => parse(t.name)).sort(cmp).at(-1);
-              const m = pr.title.match(/\b(\d+)\.(\d+)\.(\d+)\b/);
-              if (!m && !latest) {
+              if (version.error) {
                 core.setFailed(
-                  `PR #${pr.number}'s title has no version and the repo has no v* tag to bump. ` +
-                  `Retitle it "Release vX.Y.Z" and re-run this job, or tag by hand: ` +
+                  `Nothing was tagged for PR #${pr.number}: ${version.error}. ` +
+                  `Retitle it to "${version.retitle}" and re-run this job, or tag by hand: ` +
                   `git tag -a vX.Y.Z ${sha} -m "<notes>" && git push origin vX.Y.Z.`
                 );
                 return;
               }
-              const next = m ? m.slice(1, 4).map(Number) : [latest[0], latest[1], latest[2] + 1];
-              tag = `v${next.join('.')}`;
-              if (latest && cmp(next, latest) <= 0) {
-                core.setFailed(
-                  `PR #${pr.number}'s title asks for ${tag}, which is not above the latest tag v${latest.join('.')}. ` +
-                  `Nothing was tagged. Tag by hand: git tag -a vX.Y.Z ${sha} -m "<notes>" && git push origin vX.Y.Z.`
-                );
-                return;
-              }
+              tag = version.tag;
 
               const tagObj = await github.rest.git.createTag({
                 owner, repo, tag, message: `${pr.title} (#${pr.number})`, object: sha, type: 'commit',
