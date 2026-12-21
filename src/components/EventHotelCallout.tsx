@@ -122,6 +122,9 @@ function HotelMiniCard({ hotel, distance, notes }: { hotel: Hotel; distance?: nu
                   <span className="sr-only"> (opens in a new tab)</span>
                 </a>
               )}
+              {booking?.isAffiliate && (
+                <span className="text-[11px] text-muted-foreground">Affiliate link</span>
+              )}
             </div>
           </div>
         </div>

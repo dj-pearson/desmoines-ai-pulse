@@ -105,6 +105,37 @@ describe("resolveBooking names the host, not the network (pass 2 item 2)", () =>
   });
 });
 
+describe("impact.com links (WEB-FEAT-021)", () => {
+  const tracked = `https://hilton.ijrn.net/c/1/2/3?subId1=stay&u=${encodeURIComponent(HILTON)}`;
+
+  it("names the brand site a deep link lands on", () => {
+    expect(resolveBooking({ affiliate_url: tracked, affiliate_provider: "hilton.com" })).toMatchObject({
+      href: tracked,
+      isAffiliate: true,
+      label: "Book on hilton.com",
+    });
+  });
+
+  it.each(["https://hilton.ijrn.net/bkbJvP", "https://hilton.ijrn.net/c/1/2/3"])(
+    "sends the guest to the hotel, not the brand page %s opens",
+    (affiliate_url) => {
+      expect(resolveBooking({ affiliate_url, website: HILTON })).toMatchObject({ href: HILTON, isAffiliate: false });
+    },
+  );
+
+  it("keeps a short link made for one hotel, named by the hotel's site", () => {
+    const b = resolveBooking({ affiliate_url: "https://hilton.ijrn.net/perHotel", website: HILTON });
+    expect(b).toMatchObject({ isAffiliate: true, label: "Book on hilton.com" });
+  });
+
+  it("leaves an independent hotel on its own website", () => {
+    expect(resolveBooking({ affiliate_url: null, website: "https://www.desluxhotel.com/" })).toMatchObject({
+      href: "https://www.desluxhotel.com/",
+      isAffiliate: false,
+    });
+  });
+});
+
 describe("hotelClassStars", () => {
   it("prints only a curated class", () => {
     expect(hotelClassStars({ star_rating: 4, google_place_id: null })).toBe(4);

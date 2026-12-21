@@ -239,13 +239,13 @@ test.describe('/stay/:slug hotel detail', () => {
   });
 
   test('an affiliate link names the site it lands on and is disclosed', async ({ page }) => {
-    // The shape generate-hotel-affiliate-urls writes for Hilton: an Awin
-    // redirect with the brand URL in ued, and the network in affiliate_provider.
+    // The shape generate-hotel-affiliate-urls writes for Hilton: an impact.com
+    // link with the hotel's page in u, and the brand's site in affiliate_provider.
     const hilton = 'https://www.hilton.com/en/hotels/dsmfsgi-fixture/';
     await installHotels(page, [
       hotel(5, {
-        affiliate_url: `https://www.awin1.com/cread.php?awinmid=1&awinaffid=2&clickref=desmoines-insider&ued=${encodeURIComponent(hilton)}`,
-        affiliate_provider: 'Awin',
+        affiliate_url: `https://hilton.ijrn.net/c/1/2/3?subId1=stay&u=${encodeURIComponent(hilton)}`,
+        affiliate_provider: 'hilton.com',
       }),
     ]);
     await page.goto('/stay/stay-fixture-hotel-5');
@@ -254,7 +254,13 @@ test.describe('/stay/:slug hotel detail', () => {
     await expect(book).toBeVisible();
     await expect(book).toHaveAttribute('rel', /sponsored/);
     await expect(page.getByText(/Affiliate link: we may earn a commission/)).toBeVisible();
-    await expect(page.getByText(/Book via Awin|Commission Junction/)).toHaveCount(0);
+    await expect(page.getByText(/Book via|Impact|ijrn/)).toHaveCount(0);
+    // The phone bar repeats the link, so it repeats the note.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const bar = page.getByRole('toolbar', { name: 'Quick actions' });
+    await expect(bar.getByRole('link', { name: /^Book on hilton\.com/ })).toBeVisible();
+    await expect(bar.getByText('Affiliate link', { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 720 });
     // The hotel's own site is still offered, and is not marked sponsored.
     const site = page.getByRole('link', { name: 'Visit Website' });
     await expect(site).toHaveAttribute('href', 'https://hotel.example.com/');

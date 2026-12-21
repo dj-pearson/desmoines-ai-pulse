@@ -1,19 +1,15 @@
 import { Link } from "react-router-dom";
 import SEOHead from "@/components/SEOHead";
 import { STATIC_PAGE_META } from "@/lib/staticPageMeta";
+import { HOTEL_AFFILIATE_PROGRAMMES } from "../../supabase/functions/_shared/hotelAffiliates.ts";
 
 /**
- * The hotel programmes generate-hotel-affiliate-urls actually wraps
- * (BRAND_CONFIGS in supabase/functions/generate-hotel-affiliate-urls). The
- * first version of this page named Booking.com, Hotels.com, TripAdvisor and
- * "direct hotel partnerships", none of which any code links to
- * (plan-stay-pass2 WP2 item 6). Keep this list in step with BRAND_CONFIGS.
+ * The programmes a booking link can go through, read from the list the links
+ * are built from, so this page can't name one that doesn't exist.
  */
-const HOTEL_PROGRAMMES: Array<{ brands: string; network: string }> = [
-  { brands: "Marriott", network: "Partnerize" },
-  { brands: "Hilton and Hyatt", network: "Awin" },
-  { brands: "IHG, Choice, Wyndham and Best Western", network: "CJ (Commission Junction)" },
-];
+const HOTEL_BRANDS = HOTEL_AFFILIATE_PROGRAMMES.map((p) => p.name)
+  .join(", ")
+  .replace(/, ([^,]+)$/, " or $1");
 
 export default function AffiliateDisclosure() {
 
@@ -32,7 +28,7 @@ export default function AffiliateDisclosure() {
 
           <div className="prose prose-sm max-w-none space-y-6 text-muted-foreground">
             <p className="text-base">
-              <strong className="text-foreground">Last updated:</strong> September 2026
+              <strong className="text-foreground">Last updated:</strong> December 2026
             </p>
 
             <section>
@@ -64,16 +60,11 @@ export default function AffiliateDisclosure() {
                 Our Affiliate Partners
               </h2>
               <p>
-                On hotel pages, a booking link for these brands can be an affiliate link. It goes
-                through the brand&apos;s affiliate network and lands on the brand&apos;s own site:
+                On hotel pages, a booking link for a{" "}
+                <strong className="text-foreground">{HOTEL_BRANDS}</strong> hotel can be an affiliate
+                link. It goes through the Impact network and lands on that hotel&apos;s page on the
+                brand&apos;s own site.
               </p>
-              <ul className="list-disc pl-6 space-y-2 mt-2">
-                {HOTEL_PROGRAMMES.map((p) => (
-                  <li key={p.network}>
-                    <strong className="text-foreground">{p.brands}</strong>, through {p.network}
-                  </li>
-                ))}
-              </ul>
               <p className="mt-3">
                 A hotel outside these brands gets a plain link to its own website, and we earn
                 nothing from it. Some banner ads on the site are also affiliate links.

@@ -1,7 +1,9 @@
 /**
  * Static registry for affiliate ad partners.
- * Maps brands to their creative assets and affiliate tracking URLs.
+ * Maps brands to their creative assets. The tracking links come from
+ * supabase/functions/_shared/hotelAffiliates.ts, the one list of programmes.
  */
+import { HOTEL_AFFILIATE_PROGRAMMES } from '../../supabase/functions/_shared/hotelAffiliates.ts';
 
 export type AffiliateAdSize = '728x90' | '300x250' | '160x600';
 
@@ -9,7 +11,9 @@ export interface AffiliatePartner {
   id: string;
   name: string;
   affiliateUrl: string;
-  assets: Record<AffiliateAdSize, string>;
+  /** Null for a brand that has sent no banner creative (Choice, Hilton). */
+  assets: Record<AffiliateAdSize, string> | null;
+  /** The banner switch. It does not affect booking links on hotel pages. */
   isActive: boolean;
 }
 
@@ -25,46 +29,32 @@ export const AFFILIATE_PLACEMENT_SIZE_MAP: Record<AffiliatePlacement, AffiliateA
   featured_spot: '300x250',
 };
 
-export const AFFILIATE_PARTNERS: AffiliatePartner[] = [
-  {
-    id: 'hyatt',
-    name: 'Hyatt',
-    affiliateUrl: 'https://hyatt.jewn.net/DWyqGG',
-    assets: {
-      '728x90': '/ads/affiliates/hyatt/728x90.jpeg',
-      '300x250': '/ads/affiliates/hyatt/300x250.jpeg',
-      '160x600': '/ads/affiliates/hyatt/160x600.jpeg',
-    },
-    isActive: true,
-  },
-  {
-    id: 'ihg',
-    name: 'IHG',
-    affiliateUrl: 'https://ihg.hmxg.net/5kaEq9',
-    assets: {
-      '728x90': '/ads/affiliates/ihg/728x90.jpeg',
-      '300x250': '/ads/affiliates/ihg/300x250.jpeg',
-      '160x600': '/ads/affiliates/ihg/160x600.jpeg',
-    },
-    isActive: true,
-  },
-  {
-    id: 'marriott',
-    name: 'Marriott',
-    affiliateUrl: 'https://marriott.pxf.io/en1QGZ',
-    assets: {
-      '728x90': '/ads/affiliates/marriott/728x90.jpeg',
-      '300x250': '/ads/affiliates/marriott/300x250.jpeg',
-      '160x600': '/ads/affiliates/marriott/160x600.jpeg',
-    },
-    isActive: true,
-  },
-];
+/** Brands with creative under public/ads/affiliates/<id>/. */
+const BRANDS_WITH_BANNERS: ReadonlySet<string> = new Set(['hyatt', 'ihg', 'marriott']);
+
+function bannerAssets(id: string): Record<AffiliateAdSize, string> {
+  return {
+    '728x90': `/ads/affiliates/${id}/728x90.jpeg`,
+    '300x250': `/ads/affiliates/${id}/300x250.jpeg`,
+    '160x600': `/ads/affiliates/${id}/160x600.jpeg`,
+  };
+}
+
+export const AFFILIATE_PARTNERS: AffiliatePartner[] = HOTEL_AFFILIATE_PROGRAMMES.map((p) => {
+  const hasBanners = BRANDS_WITH_BANNERS.has(p.id);
+  return {
+    id: p.id,
+    name: p.name,
+    affiliateUrl: p.brandLink,
+    assets: hasBanners ? bannerAssets(p.id) : null,
+    isActive: hasBanners,
+  };
+});
 
 /**
- * Returns only partners flagged as active. `isActive` above is the only
+ * Returns only partners flagged as active that have a banner to show. `isActive` above is the only
  * switch: the admin page shows it read-only (plan WP6).
  */
 export function getActiveAffiliatePartners(): AffiliatePartner[] {
-  return AFFILIATE_PARTNERS.filter((p) => p.isActive);
+  return AFFILIATE_PARTNERS.filter((p) => p.isActive && p.assets !== null);
 }

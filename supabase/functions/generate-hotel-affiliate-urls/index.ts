@@ -1,6 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
+import {
+  HOTEL_AFFILIATE_PROGRAMMES,
+  hotelAffiliateUrl,
+  isImpactTrackingLink,
+} from "../_shared/hotelAffiliates.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -9,112 +14,12 @@ const corsHeaders = {
 };
 
 /**
- * Affiliate network configurations by hotel brand parent company.
+ * Writes hotels.affiliate_url: impact.com links that open the hotel's own page.
  *
- * Networks:
- *   - Marriott: Partnerize (prf.hn)
- *   - Hilton: Awin (awin1.com)
- *   - IHG: CJ Affiliate (anrdoezrs.net)
- *   - Hyatt: Awin (awin1.com)
- *   - Choice: CJ Affiliate (anrdoezrs.net)
- *   - Wyndham: CJ Affiliate (anrdoezrs.net)
- *   - Best Western: CJ Affiliate (anrdoezrs.net)
- *
- * Environment variables (set via `supabase secrets set`):
- *   MARRIOTT_PARTNERIZE_CAMREF   - Partnerize campaign reference
- *   HILTON_AWIN_AFF_ID           - Awin affiliate ID
- *   HILTON_AWIN_MID              - Hilton's Awin merchant ID
- *   IHG_CJ_PID                   - CJ publisher ID
- *   IHG_CJ_AID                   - IHG's CJ advertiser link ID
- *   HYATT_AWIN_AFF_ID            - Awin affiliate ID for Hyatt
- *   HYATT_AWIN_MID               - Hyatt's Awin merchant ID
- *   CHOICE_CJ_PID                - CJ publisher ID for Choice
- *   CHOICE_CJ_AID                - Choice Hotels' CJ advertiser link ID
- *   WYNDHAM_CJ_PID               - CJ publisher ID for Wyndham
- *   WYNDHAM_CJ_AID               - Wyndham's CJ advertiser link ID
- *   BESTWESTERN_CJ_PID           - CJ publisher ID for Best Western
- *   BESTWESTERN_CJ_AID           - Best Western's CJ advertiser link ID
+ * Brands, link format and secret names are in _shared/hotelAffiliates.ts. A
+ * brand whose HOTEL_IMPACT_LINK_* secret is missing is skipped, so with no
+ * secrets this writes nothing.
  */
-
-interface AffiliateConfig {
-  network: "partnerize" | "awin" | "cj";
-  envKeys: {
-    id: string;
-    mid?: string;
-  };
-}
-
-const BRAND_CONFIGS: Record<string, AffiliateConfig> = {
-  Marriott: {
-    network: "partnerize",
-    envKeys: { id: "MARRIOTT_PARTNERIZE_CAMREF" },
-  },
-  Hilton: {
-    network: "awin",
-    envKeys: { id: "HILTON_AWIN_AFF_ID", mid: "HILTON_AWIN_MID" },
-  },
-  IHG: {
-    network: "cj",
-    envKeys: { id: "IHG_CJ_PID", mid: "IHG_CJ_AID" },
-  },
-  Hyatt: {
-    network: "awin",
-    envKeys: { id: "HYATT_AWIN_AFF_ID", mid: "HYATT_AWIN_MID" },
-  },
-  Choice: {
-    network: "cj",
-    envKeys: { id: "CHOICE_CJ_PID", mid: "CHOICE_CJ_AID" },
-  },
-  Wyndham: {
-    network: "cj",
-    envKeys: { id: "WYNDHAM_CJ_PID", mid: "WYNDHAM_CJ_AID" },
-  },
-  "Best Western": {
-    network: "cj",
-    envKeys: { id: "BESTWESTERN_CJ_PID", mid: "BESTWESTERN_CJ_AID" },
-  },
-};
-
-/**
- * Generate an affiliate-wrapped URL for a given brand and destination URL.
- */
-function generateAffiliateUrl(
-  brandParent: string,
-  destinationUrl: string,
-  subTracking?: string
-): string | null {
-  const config = BRAND_CONFIGS[brandParent];
-  if (!config) return null;
-
-  const affiliateId = Deno.env.get(config.envKeys.id);
-  if (!affiliateId) return null;
-
-  const trackingRef = subTracking || "desmoines-insider";
-
-  switch (config.network) {
-    case "partnerize": {
-      // Marriott: https://prf.hn/click/camref:{CAMREF}/pubref:{REF}/destination:{URL}
-      return `https://prf.hn/click/camref:${affiliateId}/pubref:${trackingRef}/destination:${destinationUrl}`;
-    }
-    case "awin": {
-      // Hilton/Hyatt: https://www.awin1.com/cread.php?awinmid={MID}&awinaffid={AFF_ID}&clickref={REF}&ued={ENCODED_URL}
-      const merchantId = Deno.env.get(config.envKeys.mid!);
-      if (!merchantId) return null;
-      const encoded = encodeURIComponent(destinationUrl);
-      return `https://www.awin1.com/cread.php?awinmid=${merchantId}&awinaffid=${affiliateId}&clickref=${trackingRef}&ued=${encoded}`;
-    }
-    case "cj": {
-      // IHG/Choice/Wyndham/BW: https://www.anrdoezrs.net/click-{PID}-{AID}?sid={REF}&url={ENCODED_URL}
-      const advertiserId = Deno.env.get(config.envKeys.mid!);
-      if (!advertiserId) return null;
-      const encoded = encodeURIComponent(destinationUrl);
-      return `https://www.anrdoezrs.net/click-${affiliateId}-${advertiserId}?sid=${trackingRef}&url=${encoded}`;
-    }
-    default:
-      return null;
-  }
-}
-
 serve(async (req) => {
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
@@ -198,28 +103,18 @@ serve(async (req) => {
     }> = [];
 
     for (const hotel of hotels) {
-      const affiliateUrl = generateAffiliateUrl(
-        hotel.brand_parent,
-        hotel.website
+      const link = hotelAffiliateUrl(
+        hotel,
+        (name) => Deno.env.get(name),
       );
 
-      if (affiliateUrl) {
-        // Determine the affiliate provider name
-        const config = BRAND_CONFIGS[hotel.brand_parent];
-        const providerMap: Record<string, string> = {
-          partnerize: "Partnerize",
-          awin: "Awin",
-          cj: "Commission Junction",
-        };
-        const affiliateProvider = config
-          ? providerMap[config.network]
-          : hotel.brand_parent;
-
+      if (link.url !== null) {
+        const affiliateUrl = link.url;
         const { error: updateError } = await supabase
           .from("hotels")
           .update({
             affiliate_url: affiliateUrl,
-            affiliate_provider: affiliateProvider,
+            affiliate_provider: link.provider,
             // Tracking column added by 20260520000001 — used by the admin
             // HotelManager "Last regen" column.
             affiliate_url_updated_at: new Date().toISOString(),
@@ -251,7 +146,7 @@ serve(async (req) => {
           name: hotel.name,
           brand_parent: hotel.brand_parent,
           affiliate_url: null,
-          status: "skipped - no affiliate credentials configured",
+          status: `skipped - ${link.reason}`,
         });
         skipped++;
       }
@@ -264,14 +159,12 @@ serve(async (req) => {
         updated,
         skipped,
         results,
-        configured_brands: Object.keys(BRAND_CONFIGS).filter((brand) => {
-          const config = BRAND_CONFIGS[brand];
-          return !!Deno.env.get(config.envKeys.id);
-        }),
-        unconfigured_brands: Object.keys(BRAND_CONFIGS).filter((brand) => {
-          const config = BRAND_CONFIGS[brand];
-          return !Deno.env.get(config.envKeys.id);
-        }),
+        configured_brands: HOTEL_AFFILIATE_PROGRAMMES
+          .filter((p) => isImpactTrackingLink(Deno.env.get(p.trackingLinkEnv)))
+          .map((p) => p.name),
+        unconfigured_brands: HOTEL_AFFILIATE_PROGRAMMES
+          .filter((p) => !isImpactTrackingLink(Deno.env.get(p.trackingLinkEnv)))
+          .map((p) => p.name),
       }),
       {
         headers: { ...corsHeaders, "Content-Type": "application/json" },

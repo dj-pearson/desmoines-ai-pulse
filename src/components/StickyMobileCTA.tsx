@@ -32,6 +32,8 @@ interface StickyMobileCTAProps {
   variant: "event" | "restaurant" | "attraction" | "playground" | "hotel";
   primaryAction?: CTAAction;
   secondaryAction?: CTAAction;
+  /** One line under the buttons, e.g. "Affiliate link" for a paid one. */
+  note?: string;
 }
 
 const iconMap = {
@@ -70,6 +72,7 @@ function useStickyCtaFlag(shown: boolean) {
 export function StickyMobileCTA({
   primaryAction,
   secondaryAction,
+  note,
 }: StickyMobileCTAProps) {
   const shown = Boolean(primaryAction || secondaryAction);
   useStickyCtaFlag(shown);
@@ -132,6 +135,9 @@ export function StickyMobileCTA({
         {primaryAction && renderButton(primaryAction, true)}
         {secondaryAction && renderButton(secondaryAction, false)}
       </div>
+      {note && (
+        <p className="mx-auto mt-1 max-w-lg text-[11px] leading-none text-muted-foreground">{note}</p>
+      )}
     </div>
   );
 }

@@ -530,6 +530,7 @@ export default function HotelDetails() {
 
       <StickyMobileCTA
         variant="hotel"
+        note={booking?.isAffiliate ? "Affiliate link" : undefined}
         primaryAction={
           booking
             ? {
