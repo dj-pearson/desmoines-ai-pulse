@@ -63,7 +63,8 @@ export interface ModelPrice {
 
 /**
  * Published list prices, USD per 1M tokens, checked 2026-08-27; the 5.5 rows
- * added 2026-10-12 (Haiku 5.5 is tiered on prompt length).
+ * added 2026-10-12 (Haiku 5.5 is tiered on prompt length); the 5.6 rows added
+ * 2026-12-21 at their predecessors' prices, not yet checked.
  *
  * Matched longest-prefix-first against the model id, so a dated id
  * (claude-haiku-4-5-20251001) hits the same row as the alias. Order matters:
@@ -76,11 +77,15 @@ export interface ModelPrice {
 const MODEL_PRICES: Array<[prefix: string, price: ModelPrice]> = [
   ["claude-fable-5", { inPerM: 10, outPerM: 50 }],
   // Before "claude-opus-5": Opus 5.5 is cheaper than Opus 5.
+  // Price unverified 2026-12-21: Opus 5.6 copies Opus 5.5 until checked.
+  ["claude-opus-5-6", { inPerM: 4, outPerM: 20 }],
   ["claude-opus-5-5", { inPerM: 4, outPerM: 20 }],
   ["claude-opus-5", { inPerM: 5, outPerM: 25 }],
   ["claude-opus-4-8", { inPerM: 5, outPerM: 25 }],
   ["claude-opus-4-7", { inPerM: 5, outPerM: 25 }],
   ["claude-opus-4-6", { inPerM: 5, outPerM: 25 }],
+  // Price unverified 2026-12-21: Sonnet 5.6 copies Sonnet 5.5 until checked.
+  ["claude-sonnet-5-6", { inPerM: 2, outPerM: 10 }],
   ["claude-sonnet-5-5", { inPerM: 2, outPerM: 10 }],
   ["claude-sonnet-5", { inPerM: 2, outPerM: 10 }],
   ["claude-sonnet-4-6", { inPerM: 3, outPerM: 15 }],

@@ -179,8 +179,10 @@ CENTRAL_TZ = ZoneInfo("America/Chicago")
 # 19:00 Central on 2026-10-01 and the site printed "7:00 PM" on every one.
 NO_TIME_MARKER = "19:31:58"
 
-# Claude Sonnet 5.5
-CLAUDE_MODEL = "claude-sonnet-5-5"
+# Claude Sonnet 5.6. It always thinks (adaptive) and the thinking spends from
+# max_tokens, so the reply can start with a thinking block: read the text block
+# by type, never content[0]. No temperature, no prefill.
+CLAUDE_MODEL = "claude-sonnet-5-6"
 
 # Event detail links on the listing page: /event/<slug>/<id>. Used both to build
 # the extraction window and to tell "the listing did not render" apart from
@@ -827,13 +829,22 @@ Return ONLY the JSON array. No other text."""
         try:
             message = self.anthropic_client.messages.create(
                 model=CLAUDE_MODEL,
-                max_tokens=8000,
+                max_tokens=16000,
                 messages=[
                     {"role": "user", "content": prompt}
                 ]
             )
 
-            response_text = message.content[0].text.strip()
+            if message.stop_reason == "refusal":
+                self.extraction_errors += 1
+                logger.error("Claude refused the extraction request")
+                return []
+            text_blocks = [b.text for b in message.content if getattr(b, "type", None) == "text"]
+            if not text_blocks:
+                self.extraction_errors += 1
+                logger.error(f"Claude returned no text block (stop_reason={message.stop_reason})")
+                return []
+            response_text = "".join(text_blocks).strip()
 
             # Extract JSON array from response
             json_match = re.search(r'\[[\s\S]*\]', response_text)

@@ -197,7 +197,7 @@ export function AIConfigurationManager() {
                         <Label htmlFor="model_id">Model ID</Label>
                         <Input
                           id="model_id"
-                          placeholder="claude-sonnet-5-5"
+                          placeholder="claude-sonnet-5-6"
                           value={newModel.model_id}
                           onChange={(e) => setNewModel({ ...newModel, model_id: e.target.value })}
                         />
@@ -206,7 +206,7 @@ export function AIConfigurationManager() {
                         <Label htmlFor="model_name">Display Name</Label>
                         <Input
                           id="model_name"
-                          placeholder="Claude Sonnet 4.5"
+                          placeholder="Claude Sonnet 5.6"
                           value={newModel.model_name}
                           onChange={(e) => setNewModel({ ...newModel, model_name: e.target.value })}
                         />

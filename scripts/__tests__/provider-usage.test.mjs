@@ -49,6 +49,10 @@ check('haiku 5.5 above 100k bills the whole request at the upper tier',
 check('haiku 5.5 tier counts cached prompt tokens',
   near(anthropicCostUsd('claude-haiku-5-5', { input_tokens: 10, cache_read_input_tokens: 200_000 }), (10 / 1e6) * 0.5 + 0.2 * 0.5 * 0.1));
 
+console.log('\nthe 5.6 models (unverified prices, copied from 5.5)');
+check('sonnet 5.6', priceForModel('claude-sonnet-5-6').inPerM === 2 && priceForModel('claude-sonnet-5-6').outPerM === 10);
+check('opus 5.6 is not priced as opus 5', priceForModel('claude-opus-5-6').inPerM === 4 && priceForModel('claude-opus-5-6').outPerM === 20);
+
 console.log('\nprefix order');
 // "claude-opus-4-8" must be tested before any shorter opus prefix, or a 4.8 id
 // would price as whatever the shorter row says.
