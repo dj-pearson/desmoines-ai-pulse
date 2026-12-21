@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
+import { collapseRunningEvents } from "../_shared/sitemapEvents.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -140,38 +141,47 @@ serve(async (req) => {
     // Generate events sitemap
     const eventsUrls: SitemapUrl[] = [];
     try {
-      const { data: events, error } = await supabase
-        .from("events")
-        .select("id, title, date, updated_at, created_at, event_start_utc")
-      // THE SAME FOUR PREDICATES AS scripts/generate-dynamic-sitemaps.ts, which
-      // writes the same file at build time; sitemap-event-filters.test.mjs
-      // holds all three writers to them. This one filtered `date >= today`, which
-      // dropped a festival or exhibit still running, and had no is_merged filter.
-        .or(`date.gte.${SITEMAP_EVENT_CUTOFF},end_date.gte.${SITEMAP_EVENT_CUTOFF}`)
-        .neq("is_merged", true)
-        .neq("is_hidden", true) // Exclude soft-hidden stale events (WEB-AUTO-006)
-        // WEB-BE-034: and the other unpublish switch. Without it an archived
-        // event stayed in sitemap-events.xml and kept being crawled.
-        .is("archived_at", null)
-        .order("date", { ascending: true })
-        .limit(1000);
-
-      if (!error && events) {
-        console.log(`📅 Processing ${events.length} events`);
-        events.forEach((event) => {
-          const slug = createSlug(event.title, event);
-          const lastmod = event.updated_at || event.created_at || currentDate;
-          const eventDate = new Date(event.date || event.event_start_utc);
-          const isUpcoming = eventDate > new Date();
-          
-          eventsUrls.push({
-            loc: `${baseUrl}/events/${slug}`,
-            lastmod: lastmod.split("T")[0],
-            changefreq: isUpcoming ? "weekly" : "monthly",
-            priority: isUpcoming ? 0.8 : 0.6,
-          });
-        });
+      // Paged: one response stops at max-rows (1000), and the window passed that.
+      const PAGE = 1000;
+      const rows: any[] = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await supabase
+          .from("events")
+          .select("id, title, venue, category, original_description, date, end_date, updated_at, created_at, event_start_utc")
+          // THE SAME FOUR PREDICATES AS scripts/generate-dynamic-sitemaps.ts, which
+          // writes the same file at build time; sitemap-event-filters.test.mjs
+          // holds all three writers to them. This one filtered `date >= today`, which
+          // dropped a festival or exhibit still running, and had no is_merged filter.
+          .or(`date.gte.${SITEMAP_EVENT_CUTOFF},end_date.gte.${SITEMAP_EVENT_CUTOFF}`)
+          .neq("is_merged", true)
+          .neq("is_hidden", true) // Exclude soft-hidden stale events (WEB-AUTO-006)
+          // WEB-BE-034: and the other unpublish switch. Without it an archived
+          // event stayed in sitemap-events.xml and kept being crawled.
+          .is("archived_at", null)
+          .order("date", { ascending: true })
+          .order("id")
+          .range(from, from + PAGE - 1);
+        if (error) throw error;
+        rows.push(...(data ?? []));
+        if ((data ?? []).length < PAGE) break;
       }
+
+      // WEB-SEO-081: one URL per running event, the rule all three writers share.
+      const events = collapseRunningEvents(rows).kept;
+      console.log(`📅 Processing ${events.length} of ${rows.length} events`);
+      events.forEach((event) => {
+        const slug = createSlug(event.title, event);
+        const lastmod = event.updated_at || event.created_at || currentDate;
+        const eventDate = new Date(event.date || event.event_start_utc);
+        const isUpcoming = eventDate > new Date();
+
+        eventsUrls.push({
+          loc: `${baseUrl}/events/${slug}`,
+          lastmod: lastmod.split("T")[0],
+          changefreq: isUpcoming ? "weekly" : "monthly",
+          priority: isUpcoming ? 0.8 : 0.6,
+        });
+      });
     } catch (error) {
       console.error("Error fetching events:", error);
     }

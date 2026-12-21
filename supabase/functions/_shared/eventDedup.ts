@@ -356,11 +356,7 @@ export function isDuplicateEvent(
   //    2028 series end, and taking that at its word would drop every later
   //    occurrence as a copy of the first.
   for (const existing of existingEvents) {
-    if (
-      coversDay(existing, newEvent.date) &&
-      endIsTheEvents(existing) &&
-      sameEventIdentity(newEvent, existing)
-    ) {
+    if (isCoveredByRunningEvent(newEvent, existing)) {
       return {
         isDuplicate: true,
         reason: "covered_by_running_event",
@@ -370,6 +366,15 @@ export function isDuplicateEvent(
   }
 
   return { isDuplicate: false };
+}
+
+/** Tier 5's test for one pair. Also the sitemap rule (sitemapEvents.ts). */
+export function isCoveredByRunningEvent(newEvent: DedupEvent, existing: ExistingEvent): boolean {
+  return (
+    coversDay(existing, newEvent.date) &&
+    endIsTheEvents(existing) &&
+    sameEventIdentity(newEvent, existing)
+  );
 }
 
 /** True when `existing` runs over more than one Central day and `instant`'s

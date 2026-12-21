@@ -57,6 +57,15 @@ for (const file of WRITERS) {
   const query = tableQuery(readFileSync(file, 'utf8'), 'events');
   check(`${file}: has an events query`, query.length > 0);
   for (const [name, re] of PREDICATES) check(`${file}: ${name}`, re.test(query));
+  // WEB-SEO-081: one URL per running event. The rule itself is tested in
+  // sitemap-running-events.test.mjs; this holds every writer to calling it with
+  // the columns it reads, over every page of the window.
+  const code = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  check(`${file}: writes the rows collapseRunningEvents keeps`, /collapseRunningEvents\(/.test(code) && /\bkept\b[^;]*;/.test(code));
+  for (const column of ['venue', 'end_date', 'category', 'original_description']) {
+    check(`${file}: selects ${column} for that rule`, new RegExp(`\\.select\\(\\s*["'][^"']*\\b${column}\\b`).test(query));
+  }
+  check(`${file}: pages past PostgREST's 1000-row cap`, /\.range\(/.test(query) && !/\.limit\(/.test(query));
   check(`${file}: no bare date >= today cutoff`, !/\.gte\(["']date["']/.test(query));
 }
 

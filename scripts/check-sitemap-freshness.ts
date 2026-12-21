@@ -42,6 +42,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createEventSlug } from './lib/sitemapSlugs';
+import { collapseRunningEvents, type SitemapEventRow } from '../supabase/functions/_shared/sitemapEvents.ts';
 
 /** Matches GRACE_DAYS in generate-dynamic-sitemaps.ts. */
 const GRACE_DAYS = 7;
@@ -82,11 +83,14 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
 const HEADERS = { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` };
 
 async function fetchAllEvents(cutoff: string) {
-  const rows: Array<{ title: string; date: string | null; event_start_utc: string | null; created_at: string | null }> = [];
+  const rows: Array<SitemapEventRow & { event_start_utc: string | null; created_at: string | null }> = [];
   for (let offset = 0; ; offset += PAGE) {
     const url =
-      `${SUPABASE_URL}/rest/v1/events?select=title,date,event_start_utc,created_at` +
-      `&date=gte.${cutoff}&order=date.desc&limit=${PAGE}&offset=${offset}`;
+      `${SUPABASE_URL}/rest/v1/events?select=id,title,venue,category,original_description,date,end_date,event_start_utc,created_at` +
+      // The generator's own filter, or every still-running event reads as
+      // "advertised, no longer in the window".
+      `&or=(date.gte.${cutoff},end_date.gte.${cutoff})&is_merged=not.is.true&is_hidden=not.is.true&archived_at=is.null` +
+      `&order=date.desc,id&limit=${PAGE}&offset=${offset}`;
     const res = await fetch(url, { headers: HEADERS });
     if (!res.ok) throw new Error(`events: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
     const page = await res.json();
@@ -128,9 +132,12 @@ async function main() {
   const now = Date.now();
   const cutoff = new Date(now - GRACE_DAYS * DAY_MS).toISOString().split('T')[0];
 
-  const [events, eventsSitemap] = await Promise.all([fetchAllEvents(cutoff), fetchSitemap('sitemap-events.xml')]);
+  const [rows, eventsSitemap] = await Promise.all([fetchAllEvents(cutoff), fetchSitemap('sitemap-events.xml')]);
+  // WEB-SEO-081: a running event's daily copies are left out on purpose, so
+  // they must not be reported as waiting to be discovered.
+  const events = collapseRunningEvents(rows).kept;
 
-  console.log(`[sitemap-freshness] ${SITE} against ${events.length} event(s) dated on or after ${cutoff}.`);
+  console.log(`[sitemap-freshness] ${SITE} against ${events.length} event(s) starting or running on or after ${cutoff}.`);
 
   if (!eventsSitemap.ok) {
     console.log(`\n⚠️ ${SITE}/sitemap-events.xml returned HTTP ${eventsSitemap.status}. Nothing to compare.`);

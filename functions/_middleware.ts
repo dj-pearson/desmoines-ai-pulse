@@ -620,13 +620,24 @@ export type EntityShellRewrite =
   | { selector: string; setInnerHtml: string }
   | { selector: string; remove: true };
 
-// The client adds noindex to an event 30 days after it starts
-// (EnhancedEventSEO.tsx); the shell now says the same thing to a crawler that
+// The client adds noindex to an event 30 days after it ENDS (isStaleEvent in
+// src/lib/eventMeta.ts); the shell now says the same thing to a crawler that
 // never runs the client. touch-a-truck-2026-05-22 was index,follow in September.
 const LONG_PAST_MS = 30 * 24 * 60 * 60 * 1000;
 
-export function isLongPastEvent(startDate: string | null | undefined, now: Date = new Date()): boolean {
-  const t = startDate ? Date.parse(startDate) : NaN;
+/**
+ * Measured from the end when the row has one after its start. From the start, a
+ * six-week exhibit went noindex on day 31 while still open, and its first day
+ * is the one URL the sitemap submits for it (WEB-SEO-081).
+ */
+export function isLongPastEvent(
+  startDate: string | null | undefined,
+  now: Date = new Date(),
+  endDate?: string | null,
+): boolean {
+  const start = startDate ? Date.parse(startDate) : NaN;
+  const end = endDate ? Date.parse(endDate) : NaN;
+  const t = end > start ? end : start;
   return Number.isFinite(t) && now.getTime() - t > LONG_PAST_MS;
 }
 
@@ -998,7 +1009,7 @@ export function entityShellRewrites(opts: {
     { selector: "head", appendHtml: jsonLdScript(node) },
   ];
 
-  if (type === "event" && isLongPastEvent(entity.startDate, now)) {
+  if (type === "event" && isLongPastEvent(entity.startDate, now, entity.row?.end_date)) {
     rules.push({ selector: 'meta[name="robots"]', setAttribute: "content", to: "noindex, follow" });
   }
   const restaurantRobots =
@@ -1064,7 +1075,7 @@ function entityShell(
   };
   // The header, not only the meta tag: the prerendered homepage carries a
   // robots meta, but a shell built without one would otherwise say nothing.
-  if (opts.type === "event" && isLongPastEvent(opts.entity.startDate)) headers["X-Robots-Tag"] = "noindex";
+  if (opts.type === "event" && isLongPastEvent(opts.entity.startDate, new Date(), opts.entity.row?.end_date)) headers["X-Robots-Tag"] = "noindex";
   const restaurantRobots =
     opts.type === "restaurant"
       ? opts.entity.removed ? "noindex, follow" : restaurantShellRobots(opts.entity.row)
