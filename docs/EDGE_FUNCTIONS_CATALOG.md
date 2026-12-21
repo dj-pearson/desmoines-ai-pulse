@@ -71,6 +71,7 @@ Functions for crawling websites and extracting data.
 | `firecrawl-scraper` | Advanced web scraping using Firecrawl API for complex sites | Firecrawl API |
 | `restaurant-opening-scraper` | Scrapes news sources for new restaurant opening announcements | Custom Parser |
 | `scrape-events` | Orchestrates event scraping from configured sources with AI extraction | Multi-source |
+| `restaurant-discovery` | Weekly metro-wide Places search; writes unlisted restaurants to the `restaurant_candidates` review queue | Google Places |
 | `search-new-restaurants` | Searches for and discovers new restaurant listings from various sources | Multi-source |
 
 ---

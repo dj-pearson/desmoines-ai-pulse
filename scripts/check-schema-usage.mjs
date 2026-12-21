@@ -346,6 +346,9 @@ const PENDING_MIGRATIONS = [
   { rpc: 'get_share_poll_trip', migration: '20261220000060' },
   // restaurants.business_status (20260919000009) was here. SEO-054 confirmed it
   // and hours_json in production on 2026-10-01 and added both to types.ts.
+  // The review queue restaurant-discovery fills (WEB-BE-088). Until it is
+  // applied the function's first read fails and it stops before any paid call.
+  { table: 'restaurant_candidates', migration: '20261221080010' },
 ];
 
 const isPending = (table, column) =>

@@ -868,3 +868,7 @@ jobs:
       # A second location of a listed restaurant is offered with the listing it
       # shares a name with, instead of being dropped as "existing".
       - run: deno test --allow-read supabase/functions/_tests/search-new-restaurants-locations.test.ts
+      # WEB-BE-088. The weekly discovery sweep stays inside its request cap and
+      # proposes only unlisted, unblocked places; the opening scraper still
+      # recognises a row whose location enrichment rewrote to a street address.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-discovery.test.ts

@@ -7,6 +7,7 @@ import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { checkRateLimitPersistent } from "../_shared/rateLimit.ts";
 import { buildDoNotIngestList, isDoNotIngest, loadDoNotIngest } from "../_shared/restaurantDoNotIngest.ts";
+import { isExcludedChain } from "../_shared/restaurantChains.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -262,33 +263,6 @@ serve(async (req) => {
 
     // Filter out fast food chains and already existing restaurants
     const filteredRestaurants = placesData.places.filter((place: any) => {
-      // Skip fast food chains (common chain indicators)
-      const fastFoodChains = [
-        "mcdonald",
-        "burger king",
-        "kfc",
-        "taco bell",
-        "subway",
-        "pizza hut",
-        "domino",
-        "papa john",
-        "wendys",
-        "arbys",
-        "dairy queen",
-        "sonic",
-        "popeyes",
-        "chipotle",
-        "panera",
-        "jimmy john",
-        "starbucks",
-        "dunkin",
-        "casey's",
-        "kwik trip",
-        "hy-vee",
-        "walmart",
-        "target",
-      ];
-
       const nameLower = (
         place.displayName?.text ||
         place.displayName ||
@@ -296,7 +270,7 @@ serve(async (req) => {
         ""
       ).toLowerCase();
 
-      const isChain = fastFoodChains.some((chain) => nameLower.includes(chain));
+      const isChain = isExcludedChain(nameLower);
 
       // Only include actual restaurants (not just food)
       const isRestaurant = place.types?.includes("restaurant") || false;

@@ -46,6 +46,7 @@ const EXPECTED_MAX_AGE_HOURS: Record<string, number> = {
   'restaurant-place-lookup': 48,        // daily -> 2 days (WEB-BE-064)
   'subscription-reconcile': 48,         // daily -> 2 days (WEB-BE-062)
   'dedupe-content': 24 * 14,           // weekly (Mon 03:15) -> 2 weeks (WEB-BE-075)
+  'restaurant-discovery': 24 * 15,     // weekly (Wed 12:37) -> 2 weeks (WEB-BE-088)
   // Hourly slices on Tuesdays (WEB-BE-071). A slice with a failed restaurant
   // is 'partial', not 'success', so the window is two full weeks of slices.
   'menu-refresh-weekly': 24 * 14,
