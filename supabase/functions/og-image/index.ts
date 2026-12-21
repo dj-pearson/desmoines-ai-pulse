@@ -30,7 +30,7 @@
  * record screenshots in the PR/progress notes.
  */
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Resvg, initWasm } from "https://esm.sh/@resvg/resvg-wasm@2.6.2";
 // resvg only emits PNG, which is the wrong container for a card that is mostly
 // photograph. imagescript is pure TS (no wasm to initialise) and only has to
@@ -178,7 +178,7 @@ interface Card {
   cacheControl?: string;
 }
 
-async function loadCard(supabase: ReturnType<typeof createClient>, type: string, id: string): Promise<Card | null> {
+async function loadCard(supabase: SupabaseClient<any>, type: string, id: string): Promise<Card | null> {
   const central = (d: string) => {
     try {
       return new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short", month: "short", day: "numeric" }).format(new Date(d));
