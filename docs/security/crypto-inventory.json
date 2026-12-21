@@ -255,9 +255,10 @@
         "supabase/migrations/20260918000002_newsletter_double_optin.sql",
         "supabase/migrations/20261108000037_newsletter_confirm_lifts_unsubscribe_suppression.sql",
         "supabase/migrations/20260902000013_deal_redemptions_and_insert_policy.sql",
-        "supabase/migrations/20261121000030_restaurant_closure_reports.sql"
+        "supabase/migrations/20261121000030_restaurant_closure_reports.sql",
+        "supabase/migrations/20261220000030_share_events.sql"
       ],
-      "purpose": "Hash user ids and emails for consent records, analytics, crash reports and Play ownership; deal and closure reports add a salt",
+      "purpose": "Hash user ids and emails for consent records, analytics, crash reports and Play ownership; deal and closure reports add a salt; share_events hashes salt|client IP for its per-source hourly cap",
       "controller": "us",
       "quantum": "Adequate; unsalted hashes of emails are reversible by dictionary today, which is a classical privacy limit, not a quantum one",
       "trigger": "None for PQC"
