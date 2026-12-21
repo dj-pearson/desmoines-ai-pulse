@@ -5,6 +5,8 @@ import { Helmet } from "react-helmet-async";
 import { useEventBySlug } from "@/hooks/useEventBySlug";
 import ShareDialog from "@/components/ShareDialog";
 import { AskWhosInButton } from "@/components/AskWhosInButton";
+import { SharePrompt } from "@/components/SharePrompt";
+import { sharePromptKey } from "@/lib/sharePrompt";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -598,6 +600,20 @@ export default function EventDetails() {
                         />
                       )}
                     </div>
+                    {/* WEB-SHARE-010: after Save or Add to calendar, once. */}
+                    <SharePrompt
+                      itemKey={sharePromptKey("event", event.id)}
+                      className="pb-2"
+                      share={{
+                        title: event.title,
+                        description:
+                          markdownToPlainText(event.enhanced_description || event.original_description) ||
+                          `Check out ${event.title} in Des Moines`,
+                        url: eventUrl,
+                        itemId: event.id,
+                        onShare: trackShare,
+                      }}
+                    />
                     {/* An affiliate ticket link says so next to the button
                         (FTC; plan WP6). The sticky bar carries the same rel. */}
                     {outbound?.sponsored && (
