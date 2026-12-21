@@ -275,7 +275,8 @@
         "ios/DesMoinesInsider/Views/Components/CachedAsyncImage.swift",
         "android/app/src/main/java/com/desmoines/aipulse/util/QueryCache.kt",
         "scripts/indexnow-ping.ts",
-        "scripts/security-config-snapshot.ts"
+        "scripts/security-config-snapshot.ts",
+        "scripts/db-backup.mjs"
       ],
       "purpose": "Cache keys, dedup and change detection; not a security control",
       "controller": "us",
@@ -308,6 +309,18 @@
       "controller": "vendor: Apple",
       "quantum": "Adequate",
       "trigger": "None"
+    },
+    {
+      "id": "BACKUP-AGE",
+      "primitives": [
+        "X25519 (age recipient)",
+        "ChaCha20-Poly1305"
+      ],
+      "files": [],
+      "purpose": "Database backups, encrypted by the age CLI in scripts/db-backup.mjs before upload",
+      "controller": "us",
+      "quantum": "Vulnerable (X25519): a dump copied from the bucket today could be opened later. Bucket access and retention limit that",
+      "trigger": "The runner's packaged age supports a post-quantum recipient"
     },
     {
       "id": "CSP-HASHES",

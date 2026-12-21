@@ -79,7 +79,9 @@ Three things were done, and none of them is rotation.
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase (injected), CI, admin scripts, Vault as `service_role_key` | **Full DB access, never expose.** May hold an `sb_secret_` key everywhere but the injected one. |
 | `SUPABASE_SECRET_KEYS`, `SUPABASE_PUBLISHABLE_KEYS` | Supabase (injected into functions) | JSON, name to key. |
 | `ACCEPT_LEGACY_SERVICE_KEY` | Supabase function secrets | Not secret. `false` makes edge functions refuse the legacy `service_role` key. |
-| `SUPABASE_DB_URL` / `DATABASE_URL` / `SUPABASE_DB_PASSWORD` | local `.env` for backup scripts | Direct Postgres. |
+| `SUPABASE_DB_URL` / `DATABASE_URL` / `SUPABASE_DB_PASSWORD` | local `.env` for backup scripts; `SUPABASE_DB_URL` also in the GitHub environment `Backup` | Direct Postgres. |
+| `BACKUP_S3_*` | GitHub environments `Backup` (write) and `Backup Drill` (read-only) | Off-platform backup bucket. |
+| `BACKUP_AGE_RECIPIENT`, `BACKUP_AGE_IDENTITY` | `Backup` and `Backup Drill`; the identity also in the password manager | Encrypts and opens backups. **Lose the identity and every backup is unreadable.** Rotating it leaves old backups needing the old one. |
 
 **Rotate:** a secret key (`sb_secret_...`) is created and deleted on its own in
 Supabase Dashboard > Settings > API Keys. The legacy `anon` / `service_role`

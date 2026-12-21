@@ -220,8 +220,8 @@ verify_jwt = false
 [functions.agent-db-health]
 verify_jwt = false
 
-# Backup verification agent (AOS-MAINT-003). Cron-invoked; checks backup recency
-# + row-count restore-sanity (read-only). Auth via requireAdminOrApiKey.
+# Backup verification agent (AOS-MAINT-003). Reads when the restore drill last
+# passed and platform backup recency. Auth via requireAdminOrApiKey.
 [functions.agent-backup-verify]
 verify_jwt = false
 

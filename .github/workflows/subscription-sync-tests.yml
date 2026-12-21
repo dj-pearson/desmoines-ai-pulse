@@ -858,6 +858,9 @@ jobs:
       - run: deno test --allow-read --allow-env supabase/functions/_tests/error-policy.test.ts
       - run: deno test --allow-read --allow-env supabase/functions/_tests/executive-digest.test.ts
       - run: deno test --allow-read --allow-env supabase/functions/_tests/scraper-user-agent.test.ts
+      # WEB-OPS-031. Rows in the live database never count as a verified backup;
+      # only the restore drill's own success does.
+      - run: deno test --allow-read --allow-env supabase/functions/_tests/backup-verifier.test.ts
       # The Browserless request body must set the browser's own User-Agent; the
       # header only reaches Browserless. A self-hosted instance passes
       # HeadlessChrome through and Akamai sites answer it with Access Denied.

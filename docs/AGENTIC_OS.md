@@ -882,25 +882,21 @@ fix has had a chance to land). Idempotent throughout; budgeted/audited via
 
 ## Backup verification agent (AOS-MAINT-003)
 
-`agent-backup-verify` (cron, daily 06:30 UTC) answers "are backups real and
-restorable?" with two read-only checks recorded to `backup_checks` and the
-ledger:
+`backup-verifier` (daily 06:30 UTC through `agent-runner`; `agent-backup-verify`
+is a thin wrapper) records to `backup_checks` and the ledger:
 
-1. **Recency** — when a Supabase Management API token is configured
-   (`SUPABASE_ACCESS_TOKEN` + project ref, derived from `SUPABASE_URL`), it
-   fetches the physical backup list and computes the age of the most recent
-   backup. A backup older than `STALE_HOURS` (26h — daily cadence + slack) or a
-   missing backup is a failure. Without a token, recency is *unverifiable* and
-   recorded as such — it does **not** page (the spot check still runs).
-2. **Restore-sanity spot check** — row counts of core content tables
-   (`events`, `restaurants`, `attractions`, `profiles`). A core table returning
-   0 rows is a restore-sanity failure (an unexpectedly empty table is exactly the
-   signal a bad restore/backup would give).
+1. **Restore drill**: when `database-restore-drill.yml` last restored the
+   off-platform backup into a scratch database, read from the public GitHub API.
+   Only this makes `ok` true. If it can't be read, or no drill has passed, the
+   check says `Unavailable - <reason>`, is not ok, and does not page.
+2. **Platform backup recency**: with `SUPABASE_ACCESS_TOKEN` set, the age of the
+   newest Supabase backup. Older than 26h, or none, is a failure.
+3. **Live row counts** of `events`, `restaurants`, `attractions`, `profiles`. An
+   empty table pages, but as a fact about production, not about the backup.
 
-A stale/missing backup or a failed spot check opens a **tier-3 incident**
-(idempotent) and notifies ops immediately; a subsequent passing check
-**auto-resolves** it. Backup status (last check OK/FAILED, method, age) is
-surfaced in the ops digest.
+A drill older than 15 days, a stale platform backup, or an empty or unreadable
+live table opens a **tier-3 incident** (idempotent) and notifies ops; the next ok
+check resolves it. The ops digest shows the last check.
 
 ## Database health agent (AOS-MAINT-002)
 

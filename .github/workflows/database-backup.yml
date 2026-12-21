@@ -1,0 +1,76 @@
+# Daily off-platform database backup (WEB-OPS-031)
+# Dumps production, encrypts it on the runner with a public age key and puts it
+# in a bucket outside Supabase. This repo is public: the dump is never an
+# artifact, a cache entry or a log line, and this job has no key that opens one.
+# database-restore-drill.yml proves the result restores. Setup, RPO/RTO and the
+# recovery steps: docs/PRODUCTION_RUNBOOK.md 4.2.
+
+name: Database Backup
+
+on:
+  schedule:
+    - cron: '23 8 * * *' # daily at 08:23 UTC (about 3am Central)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Dump, encrypt and store
+    runs-on: ubuntu-latest
+    # Its own environment, so these secrets can be limited to develop and main.
+    environment: Backup
+    timeout-minutes: 60
+    steps:
+      # The schedule runs released code from main, because it touches production.
+      # A manual run uses the branch it was started from, so a change can be
+      # tried from develop before a release.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'main' || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      # pg_dump refuses a server newer than itself. 17 is Supabase's newest;
+      # raise it here and in database-restore-drill.yml when production moves.
+      - name: Install pg_dump 17 and age
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17 age
+
+      - name: Back up
+        env:
+          PG_BIN_DIR: /usr/lib/postgresql/17/bin
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_S3_REGION: ${{ secrets.BACKUP_S3_REGION }}
+          BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+        run: |
+          if [ ! -f scripts/db-backup.mjs ]; then
+            echo "::error::scripts/db-backup.mjs is not on main yet. It arrives with the next release; until then start this workflow by hand from develop."
+            exit 1
+          fi
+          node scripts/db-backup.mjs backup
+
+  alert:
+    name: Failure alert
+    needs: backup
+    if: ${{ always() }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/run-alert.yml
+    with:
+      outcome: ${{ needs.backup.result }}
+      title: Database backup is failing (WEB-OPS-031)
+      summary: 'No new off-platform database backup was stored. The Back up step names the reason; if it lists secrets, see docs/PRODUCTION_RUNBOOK.md 4.2.'

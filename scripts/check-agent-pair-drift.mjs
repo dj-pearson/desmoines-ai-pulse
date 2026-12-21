@@ -145,6 +145,12 @@ for (const { fn, key } of pairs) {
   compared++;
 
   const [sa, sb] = [readFileSync(a, 'utf8'), readFileSync(b, 'utf8')];
+  // The thin wrapper the header asks for: it calls the module's own run(), so
+  // there is no second implementation to drift.
+  if (new RegExp(`import \\{ run \\} from "\\.\\./_shared/agents/${key}\\.ts"`).test(strip(sa))) {
+    if (LIST) console.log(`  ok  ${fn} -> ${key} (thin wrapper)`);
+    continue;
+  }
   const ia = imports(sa);
   const ib = imports(sb);
   const da = declarations(sa);

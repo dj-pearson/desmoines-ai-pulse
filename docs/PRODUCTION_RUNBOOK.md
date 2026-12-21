@@ -181,8 +181,8 @@ git push origin "v${VERSION}"
 # 1. Link to the production project
 supabase link --project-ref wtkhfqpmcegzcbngroui
 
-# 2. Create a database backup (via Supabase Dashboard)
-#    Dashboard > Database > Backups > Create backup
+# 2. Take a fresh off-platform backup, and wait for it to go green (4.2, Option C)
+gh workflow run database-backup.yml --ref main
 
 # 3. Review pending migrations
 supabase db diff
@@ -443,13 +443,67 @@ CREATE POLICY "original_policy" ON events ...;
 
 **WARNING**: This rolls back ALL data changes, not just schema. Use only as a last resort.
 
-#### Option C: Restore from Backup
+#### Option C: Restore from the Off-Platform Backup
 
-1. Go to **Supabase Dashboard > Database > Backups**
-2. Select the backup taken before the deployment
-3. Click **Restore**
+| | |
+|---|---|
+| **RPO** (data you can lose) | 24 hours. `database-backup.yml` runs daily at 08:23 UTC |
+| **RTO** (time to get it back) | Target 4 hours, not measured. Each drill prints how long the restore itself took |
+| **PITR** | Unknown, only the dashboard shows it. Supabase Dashboard > Database > Backups > Point in Time. Record here: on or off, plan, date checked |
+| **Last proven restore** | [Database Restore Drill runs](https://github.com/dj-pearson/desmoines-ai-pulse/actions/workflows/database-restore-drill.yml), weekly. Each run also prints the last successful date |
 
-**WARNING**: Same data-loss caveat as Option B.
+**In the backup:** schema, data, policies and grants of every schema we own, plus
+`auth` (accounts), `storage` (object records) and migration history. Encrypted
+with [age](https://age-encryption.org) before it leaves the runner.
+
+**Not in it:** the files in the storage buckets (still only
+`scripts/export-supabase-storage.ps1`, by hand), Vault and edge function
+secrets, `pg_cron` jobs, Realtime publication membership, and Auth or API
+settings from the dashboard. The backup log lists any platform table it skipped.
+
+`npm run db:backup` is not a substitute: its default path is schema only.
+
+**Restore steps.** The drill runs this same script, so these are rehearsed
+weekly. You need Postgres 17 with PostGIS and pgvector, `age`, the AWS CLI and
+Node. Take the bucket values and the private age key from the password manager.
+
+```bash
+# 1. An empty scratch server. Never production: the script refuses any Supabase
+#    host and any database that already has tables.
+export PG_BIN_DIR=/usr/lib/postgresql/17/bin
+"$PG_BIN_DIR/initdb" -D ./restore-pg -U postgres --auth=trust
+"$PG_BIN_DIR/pg_ctl" -D ./restore-pg -l ./restore-pg.log -w \
+  -o "-p 55432 -k /tmp -c listen_addresses=127.0.0.1" start
+
+# 2. Restore the newest backup, or name one from before the incident
+export RESTORE_DB_URL=postgresql://postgres@127.0.0.1:55432/postgres
+export BACKUP_S3_ENDPOINT=... BACKUP_S3_BUCKET=... \
+  BACKUP_S3_ACCESS_KEY_ID=... BACKUP_S3_SECRET_ACCESS_KEY=... BACKUP_AGE_IDENTITY=...
+export BACKUP_KEY=db/2026-12-21T08-23-00Z   # optional; without it, the newest
+node scripts/db-backup.mjs drill
+```
+
+**Then, for lost or damaged rows** (not rehearsed): copy the table out of the
+scratch database, read the file, and load it into production in one transaction.
+
+```bash
+"$PG_BIN_DIR/pg_dump" --data-only --table=public.events "$RESTORE_DB_URL" > rows.sql
+psql "$SUPABASE_DB_URL" --single-transaction -v ON_ERROR_STOP=1 -f rows.sql
+```
+
+**For a lost project** (not rehearsed): a new Supabase project already has its
+own `auth` and `storage` tables, so the dump can't be loaded over it whole.
+Restore to scratch first, then load `public` and the `auth` and `storage` rows
+with Supabase's [migration guide](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore).
+
+`./restore-pg` holds real accounts once restored. Stop the server and delete the
+folder when you finish.
+
+#### Option D: Supabase's Own Backup
+
+**Supabase Dashboard > Database > Backups**, pick the backup taken before the
+deployment, **Restore**. Whether the plan keeps one is unverified (see PITR
+above), and it overwrites everything written since, as Option B does.
 
 ### 4.3 Edge Function Rollback
 

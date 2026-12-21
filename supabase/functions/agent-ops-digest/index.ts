@@ -91,12 +91,14 @@ Deno.serve(async (req) => {
     // Backup status: the most recent verification (AOS-MAINT-003).
     const { data: lastBackup, error: backupError } = await supabase
       .from("backup_checks")
-      .select("ok, method, backup_age_hours, checked_at")
+      .select("ok, method, backup_age_hours, checked_at, details")
       .order("checked_at", { ascending: false })
       .limit(1)
       .maybeSingle();
     const backupLine = backupError
       ? unavailable("Backups", backupError)
+      : lastBackup?.ok === false && lastBackup.details?.restoreUnavailable && !lastBackup.details.problems?.length
+      ? unavailable("Backups", { message: lastBackup.details.restoreUnavailable })
       : lastBackup
       ? `Backups — last check ${lastBackup.ok ? "OK" : "FAILED"} (${lastBackup.method}` +
         `${lastBackup.backup_age_hours != null ? `, ${lastBackup.backup_age_hours}h old` : ""}) at ${String(lastBackup.checked_at).slice(0, 16)}`
