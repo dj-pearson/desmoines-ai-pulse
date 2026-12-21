@@ -108,8 +108,8 @@
         "Unit tests for the threshold and for the failure path"
       ],
       "priority": 7,
-      "passes": false,
-      "notes": "Touches ShareDialogPanel after WEB-SHARE-001."
+      "passes": true,
+      "notes": "Touches ShareDialogPanel after WEB-SHARE-001.\nMerged 2026-12-21 (8f0d615): npm run validate exit 0 (app ratchet 28/28) after b5ffd9e added the share_events salted IP hash to the crypto inventory; share vitest suites pass (16 files, 109 tests). Open: x-forwarded-for fallback when cf-connecting-ip is absent; no test pins shareTarget at the 7 entity call sites."
     },
     {
       "id": "WEB-SHARE-008",
@@ -147,8 +147,8 @@
         "Unit tests for the frequency cap"
       ],
       "priority": 10,
-      "passes": false,
-      "notes": ""
+      "passes": true,
+      "notes": "Merged 2026-12-21 (ad7f453): npm run validate exit 0 (app ratchet 28/28); SharePrompt, copySharedTripButton, favoriteButtonSharePrompt, sharePromptAttribution and lib/sharePrompt tests pass. Known dev-only gap: StrictMode double effect hides the pending-request prompt in npm run dev."
     },
     {
       "id": "WEB-SHARE-011",
