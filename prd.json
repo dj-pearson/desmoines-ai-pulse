@@ -18026,6 +18026,22 @@
       "lane": "reliability",
       "initiative": "top10-2026-12",
       "initiativeRank": 9
+    },
+    {
+      "id": "WEB-SEC-113",
+      "title": "Apple subscription notifications are refused at the gateway, and cannot be let in until the certificate chain is really verified",
+      "description": "appstore-server-notifications-v2 runs with verify_jwt on, and an unauthenticated request got 401 from the gateway on 2026-12-21, so renewals, refunds and expiries Apple sends without a Supabase token never reach the handler. supabase/config.toml leaves it that way on purpose: verifyAppleJWS compares the last certificate to Apple's root and checks the signature with the first, but never checks that one signed the other, so anyone could forge a payload.",
+      "acceptanceCriteria": [
+        "Each certificate in x5c is verified against the next one's key, with validity dates and Apple's leaf and intermediate marker OIDs, up to the pinned Apple root",
+        "A test signs a payload with its own key and appends Apple's public root: it is refused. A correctly chained test payload is accepted",
+        "Only then is verify_jwt = false set for the function, and the comment in config.toml is updated",
+        "The same verifier is used wherever else an Apple JWS is checked",
+        "Owner: a test notification sent from App Store Connect is received (200) after deploy"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-12-21, found during top-10 round 1 (WEB-SEC-112). Not part of the top-10 initiative. That Apple sends no Authorization header is from general knowledge, not from a delivery log. Related: XPLAT-017 (expiry writes fail the status CHECK).",
+      "lane": "security"
     }
   ]
 }
