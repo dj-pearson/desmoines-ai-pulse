@@ -243,6 +243,14 @@ const PENDING_MIGRATIONS = [
   // pending window is safe: useForYouRail falls back to v1 plus the follow-up
   // events read on PGRST202 and stops asking for v2 for the session.
   { rpc: 'get_personalized_recommendations_v2', migration: '20261102000002' },
+  // The public shared-plan page (WEB-SHARE-002). Until applied the call is
+  // PGRST202 and /trips/shared/:code shows its "couldn't load" state with a
+  // link to the planner; nothing else reads it.
+  { rpc: 'get_shared_trip', migration: '20261220000010' },
+  // "Copy this plan" on the shared-plan page (WEB-SHARE-004). Until applied
+  // the call is PGRST202, the button reports "We couldn't copy this plan" and
+  // nothing is written; the shared plan itself still reads.
+  { rpc: 'copy_shared_trip', migration: '20261220000040' },
   // One-click marketing unsubscribe for members with no newsletter row
   // (WEB-ADS-035). email-unsubscribe's ?account= branch and /unsubscribe
   // (src/lib/tokenOptOut.ts) call it, and no email carries an ?account= link
@@ -328,6 +336,14 @@ const PENDING_MIGRATIONS = [
   // WEB-BE-076: the hub's default-sort search orders by text relevance through
   // this RPC, and falls back to the table (ordered by name) on PGRST202.
   { rpc: 'search_restaurants_by_relevance', migration: '20261121000170' },
+  // WEB-SHARE-005: "Who's in?" polls. useSharePoll surfaces PGRST202 as
+  // kind 'unavailable' until the migration is applied.
+  { rpc: 'create_share_poll', migration: '20261220000020' },
+  { rpc: 'get_share_poll', migration: '20261220000020' },
+  { rpc: 'cast_share_poll_vote', migration: '20261220000020' },
+  // WEB-SHARE-006: the plan summary on a trip poll. useSharePollTrip throws
+  // on PGRST202 and the page shows the poll title alone, as before.
+  { rpc: 'get_share_poll_trip', migration: '20261220000060' },
   // restaurants.business_status (20260919000009) was here. SEO-054 confirmed it
   // and hours_json in production on 2026-10-01 and added both to types.ts.
 ];

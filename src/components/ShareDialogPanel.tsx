@@ -19,9 +19,18 @@ import {
 } from "lucide-react";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
 import { createLogger } from '@/lib/logger';
-import { buildShareUrls, SHARE_BUTTON_CLASSES } from '@/lib/shareLinks';
+import { useShareReferralCode } from '@/hooks/useShareReferralCode';
+import { trackSocialShare } from '@/lib/analytics-tracker';
+import {
+  buildShareUrls,
+  SHARE_BUTTON_CLASSES,
+  tagShareUrl,
+  type ShareCampaign,
+  type ShareMedium,
+  type SharePlatform,
+} from '@/lib/shareLinks';
 import type { ShareKind } from "@/components/ShareDialog";
-import { recordShare, type ShareChannel, type ShareTarget } from "@/lib/shareTracking";
+import { recordShare, type ShareTarget } from "@/lib/shareTracking";
 
 /**
  * The share dialog's body: platform buttons, native share and copy link.
@@ -50,8 +59,8 @@ function WhatsAppIcon() {
 }
 
 interface ShareOption {
+  platform: SharePlatform;
   name: string;
-  channel: ShareChannel;
   icon: React.ComponentType<{ className?: string }>;
   url: string;
   color: string;
@@ -64,6 +73,10 @@ export interface ShareDialogPanelProps {
   description: string;
   url: string;
   kind: ShareKind;
+  /** utm_campaign on the outgoing link; ShareDialog defaults it to kind. */
+  campaign?: ShareCampaign;
+  /** Id of the shared row, for the share analytics event. */
+  itemId?: string;
   onShare?: () => void;
   /** Recorded server-side on every platform click and copy (WEB-SHARE-007). */
   shareTarget?: ShareTarget;
@@ -74,6 +87,7 @@ export interface ShareDialogPanelProps {
 const SHARE_COPY: Record<ShareKind, { noun: string; suffix: string }> = {
   event: { noun: "event", suffix: "Des Moines Events" },
   article: { noun: "article", suffix: "Des Moines Insider" },
+  poll: { noun: "poll", suffix: "Des Moines Insider" },
 };
 
 export function ShareDialogPanel({
@@ -83,6 +97,8 @@ export function ShareDialogPanel({
   description,
   url,
   kind,
+  campaign = kind,
+  itemId,
   onShare,
   shareTarget,
   returnFocusTo,
@@ -96,47 +112,66 @@ export function ShareDialogPanel({
   const safeDescription = description ?? "";
   const shareDescription = safeDescription.slice(0, 150) + (safeDescription.length > 150 ? '...' : '');
   const shareText = `Check out this ${noun}: ${title}`;
-  const shareUrls = buildShareUrls({ shareTitle, shareDescription, shareText, noun, url });
+  // WEB-SHARE-001: every outgoing link carries utm_source=share, its own
+  // utm_medium, utm_campaign and, for a signed-in sharer, ref=<their code>.
+  // The visible field keeps the plain url; copying it sends the tagged one.
+  const referralCode = useShareReferralCode();
+  const shareUrls = buildShareUrls({
+    shareTitle,
+    shareDescription,
+    shareText,
+    noun,
+    url,
+    campaign,
+    referralCode,
+  });
+  const taggedUrl = (medium: ShareMedium) => tagShareUrl(url, { medium, campaign, referralCode });
+  // Analytics event plus the server-side share count (WEB-SHARE-007).
+  // recordShare never throws and the share does not wait for it.
+  const track = (medium: ShareMedium) => {
+    trackSocialShare(medium, { kind: campaign, id: itemId });
+    void recordShare(shareTarget, medium);
+  };
 
   const shareOptions: ShareOption[] = [
     {
+      platform: "facebook",
       name: "Facebook",
-      channel: "facebook",
       icon: Facebook,
       url: shareUrls.facebook,
       color: SHARE_BUTTON_CLASSES.facebook,
     },
     {
+      platform: "x",
       name: "X (Twitter)",
-      channel: "x",
       icon: Twitter,
       url: shareUrls.x,
       color: SHARE_BUTTON_CLASSES.x,
     },
     {
+      platform: "linkedin",
       name: "LinkedIn",
-      channel: "linkedin",
       icon: LinkedInIcon,
       url: shareUrls.linkedin,
       color: SHARE_BUTTON_CLASSES.linkedin,
     },
     {
+      platform: "whatsapp",
       name: "WhatsApp",
-      channel: "whatsapp",
       icon: WhatsAppIcon,
       url: shareUrls.whatsapp,
       color: SHARE_BUTTON_CLASSES.whatsapp,
     },
     {
+      platform: "email",
       name: "Email",
-      channel: "email",
       icon: Mail,
       url: shareUrls.email,
       color: SHARE_BUTTON_CLASSES.email,
     },
     {
+      platform: "sms",
       name: "SMS",
-      channel: "sms",
       icon: MessageSquare,
       url: shareUrls.sms,
       color: SHARE_BUTTON_CLASSES.sms,
@@ -145,8 +180,8 @@ export function ShareDialogPanel({
 
   const copyToClipboard = async () => {
     try {
-      await navigator.clipboard.writeText(url);
-      void recordShare(shareTarget, "copy");
+      await navigator.clipboard.writeText(taggedUrl("copy"));
+      track("copy");
       toast.success("Link copied to clipboard!");
       onShare?.();
       setIsOpen(false);
@@ -161,9 +196,9 @@ export function ShareDialogPanel({
         await navigator.share({
           title: shareTitle,
           text: shareText,
-          url: url,
+          url: taggedUrl("native"),
         });
-        void recordShare(shareTarget, "native");
+        track("native");
         onShare?.();
         setIsOpen(false);
       } catch (error) {
@@ -173,9 +208,18 @@ export function ShareDialogPanel({
     }
   };
 
-  const handleShareClick = (shareUrl: string, channel: ShareChannel) => {
-    // Fire-and-forget: recordShare never throws and the share does not wait.
-    void recordShare(shareTarget, channel);
+  // A hand copy of the whole field gets the tagged link too.
+  const handleFieldCopy = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const field = event.currentTarget;
+    const selectedAll = field.selectionStart === 0 && field.selectionEnd === field.value.length;
+    if (!selectedAll || !event.clipboardData) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", taggedUrl("copy"));
+    track("copy");
+  };
+
+  const handleShareClick = (platform: SharePlatform, shareUrl: string) => {
+    track(platform);
     // Add a small delay to ensure the URL is properly constructed
     setTimeout(() => {
       window.open(shareUrl, "_blank", "width=600,height=400,scrollbars=yes,resizable=yes");
@@ -206,7 +250,7 @@ export function ShareDialogPanel({
             {shareOptions.map((option) => (
               <Button
                 key={option.name}
-                onClick={() => handleShareClick(option.url, option.channel)}
+                onClick={() => handleShareClick(option.platform, option.url)}
                 className={`flex items-center justify-center transition-all duration-200 transform hover:scale-105 ${option.color} shadow-sm hover:shadow-md dark:brightness-90`}
                 size="sm"
               >
@@ -239,6 +283,7 @@ export function ShareDialogPanel({
                 readOnly
                 className="flex-1 bg-muted/50 font-mono text-sm"
                 onClick={(e) => e.currentTarget.select()}
+                onCopy={handleFieldCopy}
               />
               <Button
                 onClick={copyToClipboard}

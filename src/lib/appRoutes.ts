@@ -44,7 +44,8 @@ export const APP_ROUTE_PATTERNS: readonly string[] = [
   "/privacy-policy", "/terms", "/accessibility", "/account/delete", "/contact", "/about",
   "/best-of", "/best-of/:category", "/whats-new", "/getting-around", "/visitors-guide",
   "/group-travel", "/guides/:slug", "/music", "/music/venues/:slug", "/sports", "/sports/:slug",
-  "/outdoors", "/outdoors/:slug", "/breweries", "/things-to-do",
+  "/outdoors", "/outdoors/:slug", "/breweries", "/things-to-do", "/trips/shared/:code",
+  "/in/:code",
 ];
 
 /** The routes App.tsx hands to PseoRoutePage: a page only when a published row exists. */

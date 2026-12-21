@@ -14241,6 +14241,7 @@ export type Database = {
           recommendation: string
         }[]
       }
+      get_share_analytics: { Args: { p_days?: number }; Returns: Json }
       get_share_count: {
         Args: { p_target_id: string; p_target_type: string }
         Returns: number

@@ -6,6 +6,7 @@ import { toast } from "@/lib/toast";
 import { openPaywall } from "@/lib/paywallStore";
 import { Baby, Check, DollarSign, Download, Lightbulb, Loader2, Music, Palette, Trash2, TreePine, Utensils, CalendarPlus } from "lucide-react";
 import SEOHead from "@/components/SEOHead";
+import { AskWhosInButton } from "@/components/AskWhosInButton";
 import { FAQSection, type FAQItem } from "@/components/FAQSection";
 import { AIDisclosureNotice } from "@/components/AIDisclosureBadge";
 import { DateWindowPlanner } from "@/components/trip/DateWindowPlanner";
@@ -53,6 +54,7 @@ import {
   writeStoredShortlist,
 } from "@/lib/tripShortlist";
 import { AI_PLANNER_AVAILABLE, AI_PLANNER_PAUSED_MESSAGE, TRIP_SHARE_AVAILABLE } from "@/lib/tripPlannerStatus";
+import { PLANNER_TRIP_PARAM } from "@/lib/copySharedTrip";
 import { TRIP_PLANNER_MONTHLY_QUOTA } from "@/lib/planBenefits";
 
 const DiscoverMapCanvas = lazy(() => import("@/components/map/DiscoverMapCanvas"));
@@ -338,9 +340,9 @@ function AiTripPlanner({ startDate, endDate }: AiTripPlannerProps) {
     }
   };
 
-  const handleViewTrip = async (trip: TripPlan) => {
+  const openTrip = async (tripId: string) => {
     try {
-      const fullTrip = await fetchTripDetails(trip.id);
+      const fullTrip = await fetchTripDetails(tripId);
       if (fullTrip) {
         setSelectedTrip(fullTrip);
         showItinerary();
@@ -352,6 +354,30 @@ function AiTripPlanner({ startDate, endDate }: AiTripPlannerProps) {
       toast.error("Couldn't load that trip's stops. Please try again.");
     }
   };
+
+  const handleViewTrip = (trip: TripPlan) => openTrip(trip.id);
+
+  // ?trip=<id> opens one of the visitor's own trips, e.g. the copy they just
+  // made of a shared plan (WEB-SHARE-004). RLS limits the read to the owner,
+  // so another person's id opens nothing. The param is dropped once read.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tripParam = searchParams.get(PLANNER_TRIP_PARAM);
+  const openedTripParam = useRef<string | null>(null);
+  useEffect(() => {
+    if (!tripParam || !user || openedTripParam.current === tripParam) return;
+    openedTripParam.current = tripParam;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(PLANNER_TRIP_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+    void openTrip(tripParam);
+    // openTrip is recreated each render; the ref makes this run once per id.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tripParam, user, setSearchParams]);
 
   const toggleInterest = (value: string) =>
     setSelectedInterests((prev) => (prev.includes(value) ? prev.filter((i) => i !== value) : [...prev, value]));
@@ -774,14 +800,18 @@ function ItineraryView({
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {/* Share publishes to /trips/shared/:code, which doesn't exist yet
-              (plan-stay D10, TP-25). */}
           {TRIP_SHARE_AVAILABLE && (
             <Button variant="outline" className="min-h-11" onClick={() => void handleShare()}>
               <SpriteIcon name="share-2" className="mr-1 h-4 w-4" />
               Share
             </Button>
           )}
+          <AskWhosInButton
+            targetType="trip"
+            targetId={trip.id}
+            title={trip.title || "my Des Moines plan"}
+            className="min-h-11"
+          />
           <Button variant="outline" className="min-h-11" onClick={handleAddToCalendar} disabled={items.length === 0}>
             <CalendarPlus className="mr-1 h-4 w-4" aria-hidden="true" />
             Add to calendar

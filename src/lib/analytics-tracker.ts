@@ -94,12 +94,20 @@ export function trackTaskChecked(taskId: string, completed: boolean): void {
 }
 
 /**
- * Track social share
+ * Track social share. `details` is optional so the promotion planner's
+ * one-argument calls keep their shape; the share dialog (WEB-SHARE-001) adds
+ * what was shared (kind) and its id when it has one.
  */
-export function trackSocialShare(platform: string): void {
+export function trackSocialShare(
+  platform: string,
+  details?: { kind?: string; id?: string },
+): void {
+  const data: Record<string, string> = { platform };
+  if (details?.kind) data.kind = details.kind;
+  if (details?.id) data.id = details.id;
   trackEvent({
     eventType: 'social_shared',
-    data: { platform },
+    data,
     timestamp: new Date(),
   });
 }

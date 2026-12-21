@@ -170,6 +170,102 @@ export function fixtureAttractions(): ReturnType<typeof attractions> {
   return attractions();
 }
 
+/**
+ * The share code /trips/shared/<code> resolves on this backend (WEB-SHARE-011).
+ * Any other code gets the RPC's NULL, so the page takes its not-found branch.
+ */
+export const FIXTURE_SHARED_TRIP_CODE = 'fixtureShareCode0001';
+
+/**
+ * get_shared_trip's answer for FIXTURE_SHARED_TRIP_CODE, in the shape the RPC
+ * returns (migration 20261220000010): ONE jsonb object, not a row array, so
+ * PostgREST sends the bare object and supabase-js hands it to parseSharedTrip
+ * as-is. Wrapping it in [] would parse as "not found" and the found-state
+ * assertions would fail on a page that is behaving correctly.
+ *
+ * One stop of each linkable kind (event, restaurant, attraction) plus a custom
+ * stop with no link, all pointing at rows elsewhere in this file. Past dates on
+ * purpose: the page does not care whether a plan is upcoming, and a past date
+ * cannot rot (see events() above).
+ */
+export function fixtureSharedTrip() {
+  const event = events()[0];
+  const restaurant = restaurantRow(1);
+  const attraction = attractions()[0];
+  const stop = {
+    duration_minutes: null,
+    event_id: null,
+    event_date: null,
+    event_start_utc: null,
+    restaurant_id: null,
+    restaurant_slug: null,
+    attraction_id: null,
+    attraction_slug: null,
+  };
+  return {
+    share_code: FIXTURE_SHARED_TRIP_CODE,
+    title: 'Fixture Saturday Downtown',
+    description: 'A plan supplied by tests/support/fixtureBackend.',
+    start_date: '2026-10-03',
+    end_date: '2026-10-03',
+    items: [
+      {
+        ...stop,
+        day_number: 1,
+        order_index: 0,
+        item_type: 'attraction',
+        name: attraction.name,
+        start_time: '10:00:00',
+        end_time: '12:00:00',
+        attraction_id: attraction.id,
+        attraction_slug: 'fixture-attraction-0',
+      },
+      {
+        ...stop,
+        day_number: 1,
+        order_index: 1,
+        item_type: 'restaurant',
+        name: restaurant.name,
+        start_time: '12:30:00',
+        end_time: '13:30:00',
+        restaurant_id: restaurant.id,
+        restaurant_slug: restaurant.slug,
+      },
+      {
+        ...stop,
+        day_number: 1,
+        order_index: 2,
+        item_type: 'custom',
+        name: 'Fixture walk on the riverfront',
+        start_time: '15:00:00',
+        end_time: null,
+      },
+      {
+        ...stop,
+        day_number: 1,
+        order_index: 3,
+        item_type: 'event',
+        name: event.title,
+        start_time: '19:00:00',
+        end_time: null,
+        event_id: event.id,
+        event_date: event.date,
+        event_start_utc: event.event_start_utc,
+      },
+    ],
+  };
+}
+
+/** p_share_code out of an RPC POST body, or '' when there is none. */
+function shareCodeOf(route: Route): string {
+  try {
+    const body = route.request().postDataJSON() as Record<string, unknown> | null;
+    return typeof body?.p_share_code === 'string' ? body.p_share_code : '';
+  } catch {
+    return '';
+  }
+}
+
 const TABLES: Record<string, () => unknown[]> = {
   events,
   restaurants,
@@ -340,6 +436,11 @@ export async function installFixtureBackend(
   // does not fall into an error branch the spec is not about.
   await page.route('**/rest/v1/rpc/**', (route) => {
     const fn = /\/rest\/v1\/rpc\/([a-z0-9_]+)/i.exec(route.request().url())?.[1] ?? '';
+    // get_shared_trip returns one jsonb object or NULL, never rows.
+    if (fn === 'get_shared_trip') {
+      const trip = shareCodeOf(route) === FIXTURE_SHARED_TRIP_CODE ? fixtureSharedTrip() : null;
+      return fulfil(route, trip, trip ? 1 : 0);
+    }
     const spec = RPC_TABLES[fn];
     if (spec?.table === 'restaurants' && restaurantTotal !== undefined) {
       const { offset, limit } = spec.windowFromQuery

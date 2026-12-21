@@ -12,11 +12,14 @@
 export const AI_PLANNER_AVAILABLE = true;
 
 /**
- * Whether a trip can be shared by link. Stays false: Share publishes to
- * /trips/shared/:code, which has no route, and D1 deliberately has no public
- * read path for trip_plans (TP-25, docs/ios-deep-dive/09-trip-planner.md).
+ * Whether a trip can be shared by link. Share publishes the plan and hands out
+ * /trips/shared/:code (src/pages/SharedTrip.tsx), which reads it signed out
+ * through the get_shared_trip RPC (migration 20261220000010, WEB-SHARE-002).
+ * trip_plans' own SELECT policies stay owner-only. Until that migration is
+ * applied the page shows "We couldn't load this plan"; set this back to false
+ * to hide the button if the read path goes missing.
  */
-export const TRIP_SHARE_AVAILABLE = false;
+export const TRIP_SHARE_AVAILABLE = true;
 
 /** The one line shown in place of the AI planner while it is paused. */
 export const AI_PLANNER_PAUSED_MESSAGE =

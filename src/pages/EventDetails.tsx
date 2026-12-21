@@ -5,6 +5,7 @@ import { Helmet } from "react-helmet-async";
 import { useEventBySlug } from "@/hooks/useEventBySlug";
 import ShareDialog from "@/components/ShareDialog";
 import { ShareCountNote } from "@/components/ShareCountNote";
+import { AskWhosInButton } from "@/components/AskWhosInButton";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -580,6 +581,7 @@ export default function EventDetails() {
                       <ShareDialog
                         title={event.title}
                         itemName={event.title}
+                        itemId={event.id}
                         description={
                           markdownToPlainText(event.enhanced_description || event.original_description) ||
                           `Check out ${event.title} in Des Moines`
@@ -589,6 +591,15 @@ export default function EventDetails() {
                         shareTarget={{ type: "event", id: event.id }}
                       />
                       <ShareCountNote target={{ type: "event", id: event.id }} />
+                      {isUpcoming && (
+                        // WEB-SHARE-006: signed-in only; renders nothing signed out.
+                        <AskWhosInButton
+                          targetType="event"
+                          targetId={event.id}
+                          title={event.title}
+                          size="sm"
+                        />
+                      )}
                     </div>
                     {/* An affiliate ticket link says so next to the button
                         (FTC; plan WP6). The sticky bar carries the same rel. */}
