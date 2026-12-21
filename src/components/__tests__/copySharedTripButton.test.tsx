@@ -33,6 +33,9 @@ vi.mock("@/contexts/AuthContext", () => ({
 
 import { CopySharedTripButton } from "@/components/CopySharedTripButton";
 import { getSafeRedirectUrl } from "@/lib/redirectSafety";
+import { SharePrompt, SHARE_PROMPT_TEXT } from "@/components/SharePrompt";
+import { storage } from "@/lib/safeStorage";
+import { SHARE_PROMPT_STORAGE_KEY, resetSharePromptBusForTests, sharePromptKey } from "@/lib/sharePrompt";
 import {
   copyAuthHref,
   copyReturnPath,
@@ -61,10 +64,23 @@ function renderAt(url: string) {
               </>
             }
           />
+          <Route path="/trip-planner" element={<PlannerStub />} />
           <Route path="*" element={<Where />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
+  );
+}
+
+/** Stands in for the planner: mounts the copy's SharePrompt after navigation. */
+function PlannerStub() {
+  const { search } = useLocation();
+  const tripId = new URLSearchParams(search).get("trip") ?? "none";
+  return (
+    <>
+      <Where />
+      <SharePrompt itemKey={sharePromptKey("trip", tripId)} onSend={() => {}} />
+    </>
   );
 }
 
@@ -106,6 +122,8 @@ describe("CopySharedTripButton (WEB-SHARE-004)", () => {
     toastSuccess.mockReset();
     toastError.mockReset();
     authState = { user: null, isLoading: false };
+    storage.remove(SHARE_PROMPT_STORAGE_KEY);
+    resetSharePromptBusForTests();
   });
 
   it("signed out: sends the visitor to sign up with a return path back to the plan, and copies nothing", () => {
@@ -138,6 +156,28 @@ describe("CopySharedTripButton (WEB-SHARE-004)", () => {
     expect(rpc).toHaveBeenCalledWith("copy_shared_trip", { p_share_code: "c0de" });
     expect(toastSuccess).toHaveBeenCalledTimes(1);
     expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("saving a copy asks for the share prompt, which shows on the planner (WEB-SHARE-010)", async () => {
+    authState = { user: { id: "u1" }, isLoading: false };
+    rpc.mockResolvedValue({ data: "new-trip-id", error: null });
+    renderAt("/trips/shared/c0de");
+    // Counter-assertion: no offer before the copy.
+    expect(screen.queryByRole("button", { name: SHARE_PROMPT_TEXT })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy this plan" }));
+
+    await waitFor(() => expect(where()).toBe("/trip-planner?trip=new-trip-id"));
+    expect(screen.getByRole("button", { name: SHARE_PROMPT_TEXT })).toBeTruthy();
+  });
+
+  it("a failed copy asks for no share prompt", async () => {
+    authState = { user: { id: "u1" }, isLoading: false };
+    rpc.mockResolvedValue({ data: null, error: null });
+    renderAt("/trips/shared/c0de");
+    fireEvent.click(screen.getByRole("button", { name: "Copy this plan" }));
+    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: SHARE_PROMPT_TEXT })).toBeNull();
   });
 
   it("back from /auth with ?copy=1: copies once, without a click", async () => {

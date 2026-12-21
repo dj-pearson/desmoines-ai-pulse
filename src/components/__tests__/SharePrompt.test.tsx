@@ -72,6 +72,20 @@ describe("SharePrompt", () => {
     rerender(<SharePrompt itemKey="trip:new" onSend={() => {}} />);
     expect(screen.getByRole("button", { name: SHARE_PROMPT_TEXT })).toBeTruthy();
   });
+
+  it("hides an offer shown for the previous key when the key changes", () => {
+    const { rerender } = render(<SharePrompt itemKey="trip:a" onSend={() => {}} />);
+    act(() => requestSharePrompt("trip:a"));
+    // Counter-assertion: the offer was showing for the first key.
+    expect(screen.getByRole("button", { name: SHARE_PROMPT_TEXT })).toBeTruthy();
+
+    rerender(<SharePrompt itemKey="trip:b" onSend={() => {}} />);
+    expect(screen.queryByRole("button", { name: SHARE_PROMPT_TEXT })).toBeNull();
+
+    // The new key still shows when it is requested.
+    act(() => requestSharePrompt("trip:b"));
+    expect(screen.getByRole("button", { name: SHARE_PROMPT_TEXT })).toBeTruthy();
+  });
 });
 
 /**

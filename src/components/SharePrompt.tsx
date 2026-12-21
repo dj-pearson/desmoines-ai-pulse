@@ -48,9 +48,11 @@ export function SharePrompt({ itemKey, share, onSend, lead = "Going?", className
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
+    // A new item starts hidden: an offer shown for the previous key must not
+    // carry over to this one (the planner reuses one prompt across trips).
     // A request made just before this mounted (the trip planner generates,
-    // then switches to the itinerary tab).
-    if (takePendingSharePrompt(itemKey) && tryClaimSharePrompt(itemKey)) setVisible(true);
+    // then switches to the itinerary tab) still shows it.
+    setVisible(takePendingSharePrompt(itemKey) && tryClaimSharePrompt(itemKey));
     return subscribeSharePrompt((requested) => {
       if (requested !== itemKey) return;
       takePendingSharePrompt(itemKey);
