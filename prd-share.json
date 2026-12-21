@@ -122,8 +122,8 @@
         "Unit test for the unavailable state"
       ],
       "priority": 8,
-      "passes": false,
-      "notes": "Depends on WEB-SHARE-007."
+      "passes": true,
+      "notes": "Depends on WEB-SHARE-007.\nMerged 2026-12-21 (1e250e5): npm run validate exit 0 (app ratchet 28/28); vitest shareAnalytics + ShareAnalyticsPanel 13/13; RPC exercised on local Postgres 16 with 007's share_events migration. Sections read 'Unavailable' until WEB-SHARE-007's migration is applied; visits-from-shares is not recorded server-side."
     },
     {
       "id": "WEB-SHARE-009",
@@ -160,8 +160,8 @@
         "The spec is added to the testMatch list in playwright.smoke.config.ts and npm run check-e2e-lanes passes"
       ],
       "priority": 11,
-      "passes": false,
-      "notes": "Depends on WEB-SHARE-002 and 004."
+      "passes": true,
+      "notes": "Depends on WEB-SHARE-002 and 004.\nMerged 2026-12-21 (034f17c): npm run validate exit 0 (app ratchet 28/28); vitest sharedTripFixture 3/3; implementer ran tests/shared-trip.spec.ts on the smoke config, 3 passed; check-e2e-lanes 111 specs, 0 unlaned."
     }
   ]
 }
