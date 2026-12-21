@@ -20,6 +20,7 @@ import {
   type GuestFavoriteType,
 } from "@/lib/guestFavorites";
 import { logFavoriteFunnelEvent } from "@/lib/favoriteAnalytics";
+import { requestSharePrompt, sharePromptKey } from "@/lib/sharePrompt";
 
 interface FavoriteButtonProps {
   /** Event id (legacy/default path). Required when no contentType is given. */
@@ -156,6 +157,8 @@ function EventFavoriteButton({
         // before the insert and doubled up with it (and lied on failure).
         const result = toggleFavorite(eventId);
         if (result.needsUpgrade) reportNeedsUpgrade(onResult);
+        // WEB-SHARE-010: a save is a decision to go; offer to send it on.
+        else if (result.success && !favorited) requestSharePrompt(sharePromptKey("event", eventId));
       }}
       {...rest}
     />
@@ -186,6 +189,7 @@ function ContentFavoriteButton({
             wasFavorited ? "Removed from favorites" : "Added to favorites",
             { id: `fav-${contentType}-${contentId}` }
           );
+          if (!wasFavorited) requestSharePrompt(sharePromptKey(contentType, contentId));
         } else if (result.needsUpgrade) {
           reportNeedsUpgrade(onResult);
         }
@@ -222,6 +226,7 @@ function GuestFavoriteButton({
         const result = toggleGuestFavorite(guestType, id);
         const href = currentSignUpHref();
         if (result.action === "added") {
+          requestSharePrompt(sharePromptKey(guestType, id));
           logFavoriteFunnelEvent("guest_save", guestType, id, null, {
             count: result.count,
           });

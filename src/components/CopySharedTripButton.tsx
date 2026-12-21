@@ -6,6 +6,7 @@ import { useOptionalAuthState } from "@/contexts/AuthContext";
 import { useCopySharedTrip } from "@/hooks/useCopySharedTrip";
 import { copyAuthHref, plannerPathForTrip, wantsCopy, withoutCopyParam } from "@/lib/copySharedTrip";
 import { handleError } from "@/lib/errorHandler";
+import { requestSharePrompt, sharePromptKey } from "@/lib/sharePrompt";
 import { toast } from "@/lib/toast";
 
 interface CopySharedTripButtonProps {
@@ -17,7 +18,8 @@ interface CopySharedTripButtonProps {
  * "Copy this plan" on a shared plan (WEB-SHARE-004). Signed in, it copies the
  * plan into the visitor's own trips and opens the copy in /trip-planner.
  * Signed out, it sends them to sign up with a return path carrying ?copy=1,
- * and the copy runs as soon as they are back with a session.
+ * and the copy runs as soon as they are back with a session. A successful
+ * copy asks for the share prompt on the copy (WEB-SHARE-010).
  */
 export function CopySharedTripButton({ code }: CopySharedTripButtonProps) {
   const auth = useOptionalAuthState();
@@ -36,6 +38,9 @@ export function CopySharedTripButton({ code }: CopySharedTripButtonProps) {
         return;
       }
       toast.success("Saved a copy to your trips. It's yours to edit.");
+      // WEB-SHARE-010: saving a trip is intent to go. Requested before the
+      // navigation so the planner's SharePrompt claims it when it mounts.
+      requestSharePrompt(sharePromptKey("trip", tripId));
       navigate(plannerPathForTrip(tripId));
     } catch (error) {
       handleError(error, { component: "CopySharedTripButton", action: "copySharedTrip" });

@@ -55,6 +55,8 @@ import {
 } from "@/lib/tripShortlist";
 import { AI_PLANNER_AVAILABLE, AI_PLANNER_PAUSED_MESSAGE, TRIP_SHARE_AVAILABLE } from "@/lib/tripPlannerStatus";
 import { PLANNER_TRIP_PARAM } from "@/lib/copySharedTrip";
+import { requestSharePrompt, sharePromptKey } from "@/lib/sharePrompt";
+import { SharePrompt } from "@/components/SharePrompt";
 import { TRIP_PLANNER_MONTHLY_QUOTA } from "@/lib/planBenefits";
 
 const DiscoverMapCanvas = lazy(() => import("@/components/map/DiscoverMapCanvas"));
@@ -329,7 +331,13 @@ function AiTripPlanner({ startDate, endDate }: AiTripPlannerProps) {
         : [],
     };
     try {
-      await generateItinerary({ startDate, endDate, preferences });
+      const generated = await generateItinerary({ startDate, endDate, preferences });
+      // WEB-SHARE-010: a fresh plan is the moment to send it to the group.
+      // ItineraryView claims this once it mounts; with trip share off it
+      // renders no prompt, so nothing is counted.
+      if (TRIP_SHARE_AVAILABLE && generated?.tripPlan?.id) {
+        requestSharePrompt(sharePromptKey("trip", generated.tripPlan.id));
+      }
       showItinerary();
     } catch (error) {
       handleError(error, { component: "TripPlanner", action: "generateItinerary" });
@@ -838,6 +846,16 @@ function ItineraryView({
           </AlertDialog>
         </div>
       </div>
+
+      {/* WEB-SHARE-010: once, right after generating. Off while trip share
+          has no public page (TRIP_SHARE_AVAILABLE). */}
+      {TRIP_SHARE_AVAILABLE && (
+        <SharePrompt
+          itemKey={sharePromptKey("trip", trip.id)}
+          lead="Plan ready."
+          onSend={() => void handleShare()}
+        />
+      )}
 
       {tripStops.length > 0 && (
         <div className="relative h-72 overflow-hidden rounded-xl border">
