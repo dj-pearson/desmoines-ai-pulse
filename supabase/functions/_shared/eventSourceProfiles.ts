@@ -72,6 +72,20 @@ export interface HomeOnlyConfig {
   seasonMonths?: number[];
 }
 
+/** How to read a "The Events Calendar" REST feed that lists more than events. */
+export interface TribeFeedConfig {
+  /**
+   * Ask for events starting within this many days. Venues that publish classes
+   * and camps a year out otherwise fill the adapter's page budget, and every
+   * new row costs an image fetch in the run that inserts it.
+   */
+  horizonDays?: number;
+  /** Titles that are notices ("Closed Christmas Day"), not events. */
+  skipTitle?: RegExp;
+  /** The site's own category names to leave out, exactly as it writes them. */
+  skipCategories?: string[];
+}
+
 export interface EventSourceProfile {
   /** Stable slug — used in logs and in the verification harness output. */
   id: string;
@@ -100,6 +114,8 @@ export interface EventSourceProfile {
   defaultCategory?: string;
   /** Fallback ticket/purchase URL when no per-event link is found. */
   ticketsUrl?: string;
+  /** Limits and exclusions for a `tribe-rest` source. */
+  tribeFeed?: TribeFeedConfig;
   /** Sports schedules: keep home games only and normalize titles. */
   homeOnly?: HomeOnlyConfig;
   /**
@@ -463,6 +479,66 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
       "Clive, NOT Des Moines — the generic path defaulted location to " +
       "'Des Moines, IA', which put every Horizon event in the wrong city and " +
       "on the wrong map pin. The venue default fixes that.",
+  },
+
+  // -- Museums and gardens (WEB-BE-106, docs/scraping/VENUE_FEED_RANKING.md) --
+  {
+    id: "dm-botanical-garden",
+    ownership: "cloud",
+    label: "Greater Des Moines Botanical Garden",
+    hosts: ["dmbotanicalgarden.com"],
+    listingUrls: ["https://dmbotanicalgarden.com/events/"],
+    strategy: ["tribe-rest", "ai-fallback"],
+    venue: {
+      name: "Greater Des Moines Botanical Garden",
+      location: "909 Robert D. Ray Dr, Des Moines, IA 50309",
+    },
+    defaultCategory: "Community",
+    tribeFeed: {
+      horizonDays: 90,
+      skipTitle: /^closed\b/i,
+      skipCategories: ["Summer Camp"],
+    },
+    notes:
+      "Tribe REST, 220 upcoming on 2026-12-21. Closure notices are entries on " +
+      "the calendar, and each week-long summer camp is five daily rows; both are " +
+      "left out. A nightly run (Dome for the Holidays) is one entry per night, " +
+      "each with its own permalink.",
+  },
+  {
+    id: "dm-art-center",
+    ownership: "cloud",
+    label: "Des Moines Art Center",
+    hosts: ["desmoinesartcenter.org"],
+    listingUrls: ["https://desmoinesartcenter.org/calendar/"],
+    strategy: ["tribe-rest", "ai-fallback"],
+    venue: {
+      name: "Des Moines Art Center",
+      location: "4700 Grand Ave, Des Moines, IA 50312",
+    },
+    defaultCategory: "Arts",
+    tribeFeed: { horizonDays: 90, skipTitle: /^closed\b/i },
+    notes:
+      "Tribe REST, 16 upcoming on 2026-12-21. Long exhibitions are not in the " +
+      "feed; they reach us through Catch Des Moines under other titles.",
+  },
+  {
+    id: "living-history-farms",
+    ownership: "cloud",
+    label: "Living History Farms",
+    hosts: ["lhf.org"],
+    listingUrls: ["https://www.lhf.org/events/"],
+    strategy: ["tribe-rest", "ai-fallback"],
+    venue: {
+      name: "Living History Farms",
+      location: "11121 Hickman Rd, Urbandale, IA 50322",
+    },
+    defaultCategory: "Community",
+    tribeFeed: { horizonDays: 90, skipTitle: /^closed\b/i },
+    notes:
+      "Tribe REST, 3 upcoming on 2026-12-21 because the farm is closed for the " +
+      "season; it opens in May. Entries name no venue (`venue: []`), so the " +
+      "default supplies it.",
   },
 ];
 

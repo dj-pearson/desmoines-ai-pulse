@@ -9,6 +9,12 @@
  * array, all-day events, and a non-JSON 200 from a site without the plugin.
  */
 import { normalizeStartDate, tribeEventsAdapter } from "./tribeEvents.ts";
+import { parseEventDateTime } from "../eventDateTime.ts";
+import { createDedupIndex, type ExistingEvent } from "../eventDedup.ts";
+import { clearKnownVenuesCache, findKnownVenue, ingestCoordinates } from "../knownVenues.ts";
+import botanicalGarden from "./fixtures/dmbotanicalgarden.json" with { type: "json" };
+import artCenter from "./fixtures/desmoinesartcenter.json" with { type: "json" };
+import historyFarms from "./fixtures/livinghistoryfarms.json" with { type: "json" };
 
 function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(`assertion failed: ${msg}`);
@@ -277,4 +283,126 @@ Deno.test("normalizeStartDate: date only when there is no time, verbatim when th
   assert(norm("2026-09-12T19:30") === "2026-09-12 19:30:00", "T separator, no seconds → :00");
   assert(norm("2026-09-12 00:00:00") === "2026-09-12 00:00:00", "a published midnight is kept");
   assert(norm("soon") === null, "unreadable → null");
+});
+
+// WEB-BE-106. The fixtures are each venue's own response, read 2026-12-21 and
+// trimmed to the fields the adapter reads and a few representative entries.
+const VENUE_FEEDS = [
+  { url: "https://dmbotanicalgarden.com/events/", feed: botanicalGarden },
+  { url: "https://desmoinesartcenter.org/calendar/", feed: artCenter },
+  { url: "https://www.lhf.org/events/", feed: historyFarms },
+];
+
+async function readFeed(url: string, feed: unknown, requested: string[] = []) {
+  const result = await withFetch(
+    (u) => {
+      requested.push(u);
+      return { status: u.endsWith("/robots.txt") ? 404 : 200, body: JSON.stringify(feed) };
+    },
+    () => tribeEventsAdapter.fetch(url, "events"),
+  );
+  assert(result.success, `${url}: ${result.error}`);
+  return result.items;
+}
+
+const equal = (actual: unknown, expected: unknown, what: string) =>
+  assert(
+    JSON.stringify(actual) === JSON.stringify(expected),
+    `${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
+  );
+
+Deno.test("Botanical Garden: events in, closure notices and summer camp days out", async () => {
+  const items = await readFeed(VENUE_FEEDS[0].url, VENUE_FEEDS[0].feed);
+  equal(items.map((i) => i.title), [
+    "ARTrageous! Winter Break 3-Day Camp 1",
+    "Dome for the Holidays",
+    "Dome for the Holidays",
+    "Botanical Blues: Weary Ramblers",
+    "Sip & Stroll: Tropical Oasis",
+    "Sip & Stroll: Tropical Oasis",
+  ], "titles");
+  for (const item of items) {
+    const source = botanicalGarden.events.find((e) => e.url === item.source_url)!;
+    equal(item.date, source.start_date, `${item.title}: the published start`);
+  }
+
+  const dome = items[1];
+  equal(dome.category, "Family", "the first category that means something, not 'Adult'");
+  equal(dome.price, "$18", "price");
+  equal(dome.source_url, "https://dmbotanicalgarden.com/event/dome-for-the-holidays-12-21-26/", "link");
+  assert(dome.description.startsWith("Enjoy all the glow"), `description from the body, got "${dome.description}"`);
+  // `venue: []` on this one entry.
+  equal(items[0].venue, "Greater Des Moines Botanical Garden", "venue default");
+});
+
+Deno.test("the profile's horizon bounds the request; a profile without one asks for everything", async () => {
+  const garden: string[] = [];
+  await readFeed(VENUE_FEEDS[0].url, VENUE_FEEDS[0].feed, garden);
+  const query = new URL(garden.find((u) => u.includes("/wp-json/"))!).searchParams;
+  const days = (Date.parse(query.get("end_date")!) - Date.parse(query.get("start_date")!)) / 86_400_000;
+  equal(days, 90, "days asked for");
+
+  const hoyt: string[] = [];
+  await readFeed("https://hoytsherman.org/events/", JSON.parse(FULL_PAYLOAD), hoyt);
+  assert(!hoyt.some((u) => u.includes("end_date")), "no end_date without a horizon");
+});
+
+Deno.test("Art Center and Living History Farms entries read cleanly", async () => {
+  const art = await readFeed(VENUE_FEEDS[1].url, VENUE_FEEDS[1].feed);
+  const tour = art.find((i) => i.title.includes("Exhibition Tour"))!;
+  equal(tour.title, '"Let Us Gather in a Flourishing Way" Exhibition Tour', "numeric quote entities");
+  equal(art.map((i) => i.category), ["Arts", "Arts", "Family", "Arts"], "Guided Tours falls to the default");
+
+  const farm = await readFeed(VENUE_FEEDS[2].url, VENUE_FEEDS[2].feed);
+  equal(farm[0].venue, "Living History Farms", "venue default");
+  assert(farm[0].image_url!.endsWith("-1024x768.jpg"), `string widths still rank, got ${farm[0].image_url}`);
+});
+
+Deno.test("venue feed rows take known-venue coordinates and the shared dedup", async () => {
+  // name, aliases and coordinates as production held them on 2026-12-21.
+  const rows = [
+    ["Greater Des Moines Botanical Garden", ["Botanical Garden"], 41.5917, -93.6156],
+    ["Des Moines Art Center", ["Art Center", "DMAC"], 41.5847, -93.6686],
+    ["Living History Farms", ["Living History", "LHF"], 41.6494, -93.8069],
+  ].map(([name, aliases, latitude, longitude]) => ({ name, aliases, latitude, longitude }));
+  const db = { from: () => ({ select: () => ({ eq: () => Promise.resolve({ data: rows, error: null }) }) }) };
+  clearKnownVenuesCache();
+
+  const kept: Record<string, number> = {};
+  for (const [i, { url, feed }] of VENUE_FEEDS.entries()) {
+    const index = createDedupIndex<ExistingEvent>([]);
+    for (const item of await readFeed(url, feed)) {
+      const venue = await findKnownVenue(db, item.venue);
+      equal(ingestCoordinates(venue, item), {
+        latitude: rows[i].latitude,
+        longitude: rows[i].longitude,
+      }, `${item.title} at ${item.venue}`);
+
+      const event = {
+        title: item.title,
+        date: parseEventDateTime(item.date)!.event_start_utc!,
+        venue: venue!.name,
+        source_url: item.source_url!,
+      };
+      if (index.find(event).isDuplicate) continue;
+      index.add({ ...event, id: item.source_url!, date: event.date.toISOString() });
+    }
+    kept[url] = index.size;
+
+    // The same feed read again tomorrow adds nothing.
+    for (const item of await readFeed(url, feed)) {
+      assert(
+        index.find({
+          title: item.title,
+          date: parseEventDateTime(item.date)!.event_start_utc!,
+          venue: item.venue,
+          source_url: item.source_url!,
+        }).isDuplicate,
+        `${item.title} would be inserted twice`,
+      );
+    }
+  }
+  // Two nights of one show stay two rows; two seatings on one day are one.
+  equal(Object.values(kept), [5, 4, 2], "rows kept per venue");
+  clearKnownVenuesCache();
 });

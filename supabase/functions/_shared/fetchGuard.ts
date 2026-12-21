@@ -68,6 +68,10 @@ export const DEFAULT_CRAWL_ALLOWLIST: readonly string[] = [
   'dmsymphony.org',
   'horizoneventscenter.com',
   'middlebrookfarmdsm.com',
+  // Venues whose own calendar we read (WEB-BE-106).
+  'dmbotanicalgarden.com',
+  'desmoinesartcenter.org',
+  'lhf.org',
   'bfrp.org',
   // Hy-Vee Tix / AudienceView. Allowlisted so a residential-proxy retry does
   // not also have to re-litigate the host check; the adapter itself stays

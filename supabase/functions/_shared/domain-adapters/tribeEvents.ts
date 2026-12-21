@@ -35,7 +35,7 @@ import {
 } from "../eventSourceProfiles.ts";
 import { BROWSER_HEADERS } from "../eventPageDiscovery.ts";
 import { fetchAllowed } from "./adapterFetch.ts";
-import { normalizeCategory } from "../eventCategories.ts";
+import { FALLBACK_CATEGORY, normalizeCategory } from "../eventCategories.ts";
 
 const PER_PAGE = 50;
 const MAX_PAGES = 4; // 200 events is far more than any of these venues publishes
@@ -58,7 +58,7 @@ interface TribeVenue {
 }
 interface TribeImage {
   url?: string;
-  sizes?: Record<string, { url?: string; width?: number }>;
+  sizes?: Record<string, { url?: string; width?: number | string }>;
 }
 interface TribeCategory {
   name?: string;
@@ -120,13 +120,20 @@ export const tribeEventsAdapter: DomainAdapter = {
     }
 
     const today = new Date().toISOString().slice(0, 10);
+    const feed = profile.tribeFeed;
+    const until = feed?.horizonDays
+      ? `&end_date=${
+        new Date(Date.now() + feed.horizonDays * 86_400_000).toISOString().slice(0, 10)
+      }`
+      : "";
     const items: AdapterEvent[] = [];
     let skippedPast = 0;
     let skippedCancelled = 0;
+    let skippedByProfile = 0;
 
     for (let page = 1; page <= MAX_PAGES; page++) {
       const apiUrl = `${origin}/wp-json/tribe/events/v1/events` +
-        `?per_page=${PER_PAGE}&page=${page}&start_date=${today}&status=publish`;
+        `?per_page=${PER_PAGE}&page=${page}&start_date=${today}${until}&status=publish`;
 
       console.log(`📅 [wp-tribe-events] ${profile.label} page ${page}: ${apiUrl}`);
       const payload = await getJson(apiUrl);
@@ -153,6 +160,10 @@ export const tribeEventsAdapter: DomainAdapter = {
           skippedCancelled++;
           continue;
         }
+        if (isExcludedByProfile(evt, feed)) {
+          skippedByProfile++;
+          continue;
+        }
         const item = toAdapterEvent(evt, profile);
         if (!item) {
           skippedPast++;
@@ -176,8 +187,9 @@ export const tribeEventsAdapter: DomainAdapter = {
 
     console.log(
       `✅ [wp-tribe-events] ${items.length} event(s) from ${profile.label}` +
-        (skippedPast || skippedCancelled
-          ? ` (skipped ${skippedPast} unparseable, ${skippedCancelled} non-published)`
+        (skippedPast || skippedCancelled || skippedByProfile
+          ? ` (skipped ${skippedPast} unparseable, ${skippedCancelled} non-published, ` +
+            `${skippedByProfile} not events by profile)`
           : ""),
     );
     return { success: true, items, adapter: "wp-tribe-events" };
@@ -239,6 +251,17 @@ async function getJson(apiUrl: string): Promise<TribeResponse | null> {
   }
 }
 
+/** An entry the profile says is on the calendar but is not an event to list. */
+function isExcludedByProfile(
+  evt: TribeEvent,
+  feed: EventSourceProfile["tribeFeed"],
+): boolean {
+  if (!feed) return false;
+  if (feed.skipTitle?.test(decodeEntities(evt.title ?? ""))) return true;
+  const skip = feed.skipCategories ?? [];
+  return (evt.categories ?? []).some((c) => skip.includes(decodeEntities(c.name ?? "")));
+}
+
 function toAdapterEvent(
   evt: TribeEvent,
   profile: EventSourceProfile,
@@ -256,7 +279,7 @@ function toAdapterEvent(
 
   return {
     title: decodeEntities(title).substring(0, 200),
-    description: decodeEntities(stripTags(evt.excerpt ?? evt.description ?? ""))
+    description: decodeEntities(stripTags(evt.excerpt || evt.description || ""))
       .substring(0, 500),
     date,
     location: location.substring(0, 200),
@@ -300,25 +323,18 @@ function buildLocation(venue: TribeVenue | undefined): string | null {
   return parts.length ? parts.join(", ") : null;
 }
 
+/**
+ * The first of the site's categories that means something in our vocabulary.
+ *
+ * Venues tag audience before subject (the Botanical Garden's "Dome for the
+ * Holidays" is Adult, All Ages, Signature Event, Youth), so stopping at the
+ * first name filed nearly every one of its events under "Other". Null when none
+ * is recognised, and the profile's default applies.
+ */
 function mapCategory(categories: TribeCategory[] | undefined): string | null {
   for (const cat of categories ?? []) {
-    const name = (cat.name ?? "").toLowerCase();
-    if (!name) continue;
-    if (name.includes("music") || name.includes("concert")) return "Music";
-    if (name.includes("comed")) return "Comedy";
-    if (
-      name.includes("theat") || name.includes("dance") || name.includes("art") ||
-      name.includes("gallery")
-    ) {
-      return "Arts";
-    }
-    if (name.includes("sport")) return "Sports";
-    if (name.includes("festival")) return "Festival";
-    if (name.includes("family") || name.includes("kid")) return "Family";
-    if (name.includes("food") || name.includes("drink")) return "Food";
-    if (name.includes("communit") || name.includes("civic")) return "Community";
-    // A named category we don't recognize is still better than "General".
-    return (cat.name ?? "").substring(0, 50);
+    const category = normalizeCategory(decodeEntities(cat.name ?? ""));
+    if (category !== FALLBACK_CATEGORY) return category;
   }
   return null;
 }
@@ -329,7 +345,8 @@ function pickImage(image: TribeImage | false | undefined): string | null {
   let best: string | null = image.url ?? null;
   let bestWidth = 0;
   for (const size of Object.values(image.sizes ?? {})) {
-    const width = typeof size?.width === "number" ? size.width : 0;
+    // Living History Farms sends widths as strings ("1024").
+    const width = Number(size?.width) || 0;
     if (size?.url && width > bestWidth) {
       best = size.url;
       bestWidth = width;
@@ -349,16 +366,25 @@ function stripTags(s: string): string {
   return s.replace(/<[^>]*>/g, " ");
 }
 
+/** Curly quotes to straight ones, so a title compares equal to another source's. */
+const PLAIN: Record<number, string> = { 160: " ", 8216: "'", 8217: "'", 8220: '"', 8221: '"' };
+
+function decodeCodePoint(entity: string, code: number): string {
+  if (PLAIN[code]) return PLAIN[code];
+  return code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+}
+
 function decodeEntities(s: string): string {
   return s
     .replace(/&amp;/g, "&")
-    .replace(/&#0?39;|&apos;|&rsquo;|&#8217;/g, "'")
+    .replace(/&#(\d+);/g, (m, n) => decodeCodePoint(m, Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (m, n) => decodeCodePoint(m, parseInt(n, 16)))
+    .replace(/&apos;|&lsquo;|&rsquo;/g, "'")
     .replace(/&quot;|&ldquo;|&rdquo;/g, '"')
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&nbsp;|&#160;/g, " ")
+    .replace(/&nbsp;/g, " ")
     .replace(/&hellip;/g, "…")
-    .replace(/&#8211;/g, "–")
     .replace(/\s+/g, " ")
     .trim();
 }
