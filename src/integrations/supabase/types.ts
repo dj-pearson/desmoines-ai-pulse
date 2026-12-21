@@ -14205,6 +14205,7 @@ export type Database = {
           recommendation: string
         }[]
       }
+      get_share_analytics: { Args: { p_days?: number }; Returns: Json }
       get_surprise_pick: {
         Args: { p_user_lat?: number; p_user_lon?: number }
         Returns: {
