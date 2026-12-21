@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import SEOHead from "@/components/SEOHead";
 import { STATIC_PAGE_META } from "@/lib/staticPageMeta";
+import { seatgeekPartnerId } from "@/lib/seatgeekPartner";
 import { HOTEL_AFFILIATE_PROGRAMMES } from "../../supabase/functions/_shared/hotelAffiliates.ts";
 
 /**
@@ -73,7 +74,14 @@ export default function AffiliateDisclosure() {
                 On event pages, a ticket link to <strong className="text-foreground">Ticketmaster</strong>{" "}
                 can be an affiliate link through the Impact network. It opens the same Ticketmaster
                 event page at the same price, by way of Impact&apos;s tracking domain
-                (ticketmaster.evyy.net). Other ticket and event links are plain links.
+                (ticketmaster.evyy.net).{" "}
+                {seatgeekPartnerId() && (
+                  <>
+                    A link to <strong className="text-foreground">SeatGeek</strong> carries our
+                    SeatGeek partner id and opens the same SeatGeek page.{" "}
+                  </>
+                )}
+                Other ticket and event links are plain links.
               </p>
             </section>
 

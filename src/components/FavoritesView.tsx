@@ -9,7 +9,8 @@ import { useFavorites } from "@/hooks/useFavorites";
 import { Badge } from "@/components/ui/badge";
 import { attractionHref, playgroundHref } from "@/lib/slugHref";
 import { createEventSlugWithCentralTime, formatEventPart } from "@/lib/timezone";
-import { safeWebUrl } from "@/lib/reservations";
+import { eventOutboundLink } from "@/lib/eventSchema";
+import { logOutboundClick } from "@/lib/outboundClicks";
 import { useFavoritedRows } from "@/hooks/useFavoritedRows";
 import {
   EVENT_LIST_COLUMNS,
@@ -23,6 +24,39 @@ import { createLogger } from '@/lib/logger';
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
 
 const log = createLogger('FavoritesView');
+
+/**
+ * The icon link to an event's own page. eventOutboundLink takes http(s) only:
+ * source_url can be a submitter's website_url (copied by publish_submission).
+ */
+export function EventSourceLink({ event }: { event: Parameters<typeof eventOutboundLink>[0] & { id: string; title: string } }) {
+  const outbound = eventOutboundLink(event);
+  if (!outbound) return null;
+  return (
+    <div className="flex items-center gap-2">
+      <Button asChild size="sm" variant="outline">
+        <a
+          href={outbound.href}
+          target="_blank"
+          rel={outbound.rel}
+          aria-label={`${event.title} source website (opens in a new tab)`}
+          onClick={() =>
+            logOutboundClick({
+              kind: outbound.sellsTickets ? "ticket" : "event_listing",
+              contentType: "event",
+              contentId: event.id,
+              href: outbound.href,
+              tagged: outbound.sponsored,
+            })
+          }
+        >
+          <SpriteIcon name="external-link" className="h-4 w-4" aria-hidden="true" />
+        </a>
+      </Button>
+      {outbound.sponsored && <span className="text-[11px] text-muted-foreground">Affiliate link</span>}
+    </div>
+  );
+}
 
 export function FavoritesView() {
   const { user } = useAuth();
@@ -239,22 +273,7 @@ export function FavoritesView() {
                         View Details
                       </a>
                     </Button>
-                    {/* `source_url`, not `url`: there is no url column, so
-                        this button had never appeared for any event. */}
-                    {/* source_url can be a submitter's website_url (copied by
-                        publish_submission), so only http(s) gets a link. */}
-                    {safeWebUrl(event.source_url) && (
-                      <Button asChild size="sm" variant="outline">
-                        <a
-                          href={safeWebUrl(event.source_url) ?? undefined}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`${event.title} source website (opens in a new tab)`}
-                        >
-                          <SpriteIcon name="external-link" className="h-4 w-4" aria-hidden="true" />
-                        </a>
-                      </Button>
-                    )}
+                    <EventSourceLink event={event} />
                   </div>
                 </CardContent>
               </Card>

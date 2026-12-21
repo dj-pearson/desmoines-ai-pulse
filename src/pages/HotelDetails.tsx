@@ -24,6 +24,7 @@ import { PlacesPhotoCredit } from "@/components/PlacesPhotoCredit";
 import { isPlacesPhotoCopy } from "@/lib/placesPhotoCredit";
 import { STATUS_BADGE } from "@/lib/categoryStyles";
 import { AFFILIATE_DISCLOSURE, hotelClassStars, hotelRateLabel, resolveBooking, safeWebUrl } from "@/lib/hotelBooking";
+import { logOutboundClick } from "@/lib/outboundClicks";
 import { telHref } from "@/lib/reservations";
 import { AiAnswersList } from "@/components/AiAnswersList";
 import { HotelNearbyEvents } from "@/components/hotels/HotelNearbyEvents";
@@ -57,6 +58,16 @@ export default function HotelDetails() {
   // affiliate link first and labelled with its provider, the website second
   // and not marked sponsored. Every link below reads this one value.
   const booking = resolveBooking(hotel);
+  const trackBooking = () => {
+    if (!hotel || !booking) return;
+    logOutboundClick({
+      kind: "hotel_booking",
+      contentType: "hotel",
+      contentId: hotel.id,
+      href: booking.href,
+      tagged: booking.isAffiliate,
+    });
+  };
 
 
   if (isLoading) {
@@ -399,6 +410,7 @@ export default function HotelDetails() {
                         href={booking.href}
                         target="_blank"
                         rel={booking.rel}
+                        onClick={trackBooking}
                       >
                         {booking.label}
                         <SpriteIcon name="external-link" className="h-4 w-4 ml-2" />
@@ -539,6 +551,7 @@ export default function HotelDetails() {
                 icon: "external",
                 isExternal: true,
                 rel: booking.rel,
+                onClick: trackBooking,
               }
             : phoneHref
             ? {

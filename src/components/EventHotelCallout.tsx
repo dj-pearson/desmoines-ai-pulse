@@ -10,6 +10,7 @@ import { SpriteIcon } from "@/components/ui/SpriteIcon";
 import { PlacesPhotoCredit } from "@/components/PlacesPhotoCredit";
 import { OptimizedImage } from "@/components/OptimizedImage";
 import { hotelRateLabel, resolveBooking } from "@/lib/hotelBooking";
+import { logOutboundClick } from "@/lib/outboundClicks";
 import { formatMiles } from "@/lib/venuePages";
 import { hotelsNearPath } from "@/lib/hotelsNear";
 
@@ -115,6 +116,15 @@ function HotelMiniCard({ hotel, distance, notes }: { hotel: Hotel; distance?: nu
                   href={booking.href}
                   target="_blank"
                   rel={booking.rel}
+                  onClick={() =>
+                    logOutboundClick({
+                      kind: "hotel_booking",
+                      contentType: "hotel",
+                      contentId: hotel.id,
+                      href: booking.href,
+                      tagged: booking.isAffiliate,
+                    })
+                  }
                   data-affiliate={booking.isAffiliate ? "true" : "false"}
                   className="inline-flex min-h-11 items-center gap-1 px-1 text-xs font-medium text-primary hover:text-primary/80"
                 >

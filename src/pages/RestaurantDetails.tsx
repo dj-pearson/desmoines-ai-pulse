@@ -64,6 +64,7 @@ import { tonightHeading, useTonightNearRestaurant } from "@/hooks/useTonightNear
 import { handleError } from "@/lib/errorHandler";
 import { LazyLocationMap } from "@/components/LazyLocationMap";
 import { getDirectionsUrl } from "@/lib/directions";
+import { logOutboundClick } from "@/lib/outboundClicks";
 import { resolveReservation, safeWebUrl, telHref } from "@/lib/reservations";
 import { StickyMobileCTA } from "@/components/StickyMobileCTA";
 import { SponsoredBadge } from "@/components/SponsoredBadge";
@@ -602,6 +603,18 @@ export default function RestaurantDetails() {
   const reservation = resolveReservation(restaurant);
   const showReserve =
     !isShut && (reservation.kind === "booking" || reservation.kind === "call_to_reserve");
+  // Only a booking page counts; a tel: link is a call, not an outbound booking.
+  const trackReservation =
+    reservation.kind === "booking" && reservation.href
+      ? () =>
+          logOutboundClick({
+            kind: "table_booking",
+            contentType: "restaurant",
+            contentId: restaurant.id,
+            href: reservation.href,
+            tagged: false,
+          })
+      : undefined;
   const directionsHref = getDirectionsUrl({
     latitude: restaurant.latitude,
     longitude: restaurant.longitude,
@@ -622,6 +635,7 @@ export default function RestaurantDetails() {
           href: reservation.href,
           icon: reservation.kind === "booking" ? "website" : "phone",
           isExternal: reservation.external,
+          onClick: trackReservation,
         }
       : safeWebsite
         ? { label: "Website", href: safeWebsite, icon: "website", isExternal: true }
@@ -966,6 +980,7 @@ export default function RestaurantDetails() {
                 >
                   <a
                     href={reservation.href}
+                    onClick={trackReservation}
                     {...(reservation.external
                       ? { target: "_blank", rel: "noopener noreferrer" }
                       : {})}

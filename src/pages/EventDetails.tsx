@@ -53,7 +53,8 @@ import {
   eventTiming,
   type EventTimingTone,
 } from "@/lib/eventTiming";
-import { eventOutboundLink } from "@/lib/eventSchema";
+import { eventOutboundLink, TICKET_AFFILIATE_DISCLOSURE, TICKET_AFFILIATE_NOTE } from "@/lib/eventSchema";
+import { logOutboundClick } from "@/lib/outboundClicks";
 import { seriesForEvent, seriesForSlug, seriesPath } from "@/lib/eventSeries";
 import { eventPriceLabel, isFreePrice } from "@/lib/eventPrice";
 import { findEventArea, isInBBox } from "@/lib/eventAreas";
@@ -344,6 +345,17 @@ export default function EventDetails() {
   // same value.
   const outbound = eventOutboundLink(event);
   const ticketUrl = outbound?.href ?? null;
+  const trackOutbound = () => {
+    if (!outbound) return;
+    trackClick();
+    logOutboundClick({
+      kind: outbound.sellsTickets ? "ticket" : "event_listing",
+      contentType: "event",
+      contentId: event.id,
+      href: outbound.href,
+      tagged: outbound.sponsored,
+    });
+  };
   const free = isFreePrice(event.price);
   const category = event.category?.trim() || null;
   const eventUrl = `${BRAND.baseUrl}/events/${eventSlug}`;
@@ -567,7 +579,7 @@ export default function EventDetails() {
                             href={outbound.href}
                             target="_blank"
                             rel={outbound.rel}
-                            onClick={trackClick}
+                            onClick={trackOutbound}
                           >
                             <SpriteIcon name="external-link" className="h-4 w-4 mr-2" />
                             {outbound.label}
@@ -618,11 +630,10 @@ export default function EventDetails() {
                       }}
                     />
                     {/* An affiliate ticket link says so next to the button
-                        (FTC; plan WP6). The sticky bar carries the same rel. */}
+                        (FTC; plan WP6). The sticky bar carries its own note. */}
                     {outbound?.sponsored && (
                       <p className="text-xs text-muted-foreground">
-                        Affiliate link: we may earn a commission if you buy tickets, at no extra
-                        cost to you.{" "}
+                        {TICKET_AFFILIATE_DISCLOSURE}{" "}
                         <Link
                           to="/affiliate-disclosure"
                           className="inline-flex min-h-6 items-center underline underline-offset-2 hover:text-foreground"
@@ -944,16 +955,9 @@ export default function EventDetails() {
         </div>
       </div>
 
-      {/* The sticky bar's link takes no onClick, so outbound clicks are
-          counted here as they bubble (consent-gated in useContentTracking). */}
-      <div
-        className="contents"
-        onClickCapture={(e) => {
-          if ((e.target as HTMLElement).closest("a[href^='http']")) trackClick();
-        }}
-      >
       <StickyMobileCTA
         variant="event"
+        note={outbound?.sponsored ? TICKET_AFFILIATE_NOTE : undefined}
         primaryAction={
           outbound
             ? {
@@ -962,6 +966,7 @@ export default function EventDetails() {
                 icon: "external",
                 isExternal: true,
                 rel: outbound.rel,
+                onClick: trackOutbound,
               }
             : isUpcoming
             ? {
@@ -981,7 +986,6 @@ export default function EventDetails() {
             : undefined
         }
       />
-      </div>
     </>
   );
 }

@@ -124,6 +124,18 @@ const LISTING = row({
   source_url: 'https://www.catchdesmoines.com/event/gallery-walk/12345/',
 });
 
+const TICKETMASTER_REDIRECT =
+  'https://ticketmaster.evyy.net/c/6430290/264167/4272?u=https%3A%2F%2Fwww.ticketmaster.com%2Fx%2Fevent%2F1';
+
+const AFFILIATE = row({
+  id: '40000000-0000-0000-0000-000000000011',
+  title: 'Arena Show',
+  date: '2026-10-07T00:00:00Z',
+  event_start_utc: '2026-10-07T00:00:00Z',
+  source_url: 'https://www.ticketmaster.com/x/event/1',
+  affiliate_url: TICKETMASTER_REDIRECT,
+});
+
 const SCRIPTED = row({
   id: '40000000-0000-0000-0000-000000000004',
   title: 'Script Night',
@@ -183,7 +195,7 @@ const GEO = row({
   geo_faq: [{ question: 'Do I need to bring a lantern?', answer: 'The listing says lanterns are provided.' }],
 });
 
-const ROWS = [JAZZ, FIXTURE_JAZZ, SENTINEL, LISTING, SCRIPTED, WAUKEE, SURVIVOR, DUPLICATE, PAST, GEO];
+const ROWS = [JAZZ, FIXTURE_JAZZ, SENTINEL, LISTING, AFFILIATE, SCRIPTED, WAUKEE, SURVIVOR, DUPLICATE, PAST, GEO];
 
 /** PostgREST `ilike` with % wildcards, case-insensitive. */
 function ilike(value: unknown, pattern: string): boolean {
@@ -357,6 +369,56 @@ test.describe('event detail', () => {
     ).toBeVisible({ timeout: 30_000 });
     // Event detail does not mount BackToTop (WEB-UX-102 notes it).
     await expectStickyBarUncovered(page, { expectBackToTop: false });
+  });
+
+  // WEB-FEAT-105: the sticky bar repeated the affiliate link with no note.
+  test('on a phone the sticky bar labels an affiliate ticket link and records the click', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(
+      (consent) => localStorage.setItem('cookie-consent', JSON.stringify(consent)),
+      {
+        version: '2026-04-13', necessary: true, analytics: true, functional: false, advertising: false,
+        timestamp: NOW.toISOString(),
+      },
+    );
+    const clicks: Row[] = [];
+    page.on('request', (r) => {
+      if (r.method() !== 'POST' || !r.url().includes('/rest/v1/user_analytics')) return;
+      const body = r.postDataJSON() as Row | Row[];
+      clicks.push(...(Array.isArray(body) ? body : [body]).filter((b) => b.event_type === 'outbound_click'));
+    });
+    await page.context().route(/evyy\.net/, (route) => route.fulfill({ body: 'partner' }));
+    await openAt(page, '/events/arena-show-2026-10-06');
+
+    const bar = page.getByRole('toolbar', { name: 'Quick actions' });
+    const link = bar.getByRole('link', { name: 'Get tickets' });
+    await expect(link).toHaveAttribute('href', TICKETMASTER_REDIRECT, { timeout: 30_000 });
+    await expect(link).toHaveAttribute('rel', /sponsored/);
+    const note = bar.getByText('Affiliate link: we may earn a commission');
+    await expect(note).toBeVisible();
+    // Under the buttons, the bottom tab bar cut into its last pixels.
+    const uncovered = await note.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return [box.top + 1, box.bottom - 1].every((y) => el.contains(document.elementFromPoint(box.left + 20, y)));
+    });
+    expect(uncovered, 'something covers the affiliate note').toBe(true);
+
+    await link.click();
+    await expect.poll(() => clicks.length).toBe(1);
+    expect(clicks[0]).toMatchObject({
+      content_type: 'event',
+      content_id: AFFILIATE.id,
+      filters_used: { link_kind: 'ticket', tagged: true, link_host: 'ticketmaster.evyy.net' },
+    });
+  });
+
+  test('a plain listing link gets no affiliate note in the sticky bar', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAt(page, '/events/gallery-walk-2026-10-02');
+
+    const bar = page.getByRole('toolbar', { name: 'Quick actions' });
+    await expect(bar.getByRole('link', { name: /^Event listing on/ })).toBeVisible({ timeout: 30_000 });
+    await expect(bar.getByText(/affiliate/i)).toHaveCount(0);
   });
 
   test('a javascript: source gets no outbound button', async ({ page }) => {

@@ -49,6 +49,7 @@ import { isHttpUrl } from '@/lib/dashboardItems';
 import { buildEventOffers, isEventAccessibleForFree, parseEventPrice } from '@/lib/eventOffers';
 import { DEFAULT_EVENT_HOURS } from '@/lib/eventTiming';
 import { entityNodeId } from '@/lib/schemaNodeIds';
+import { seatgeekPartnerUrl } from '@/lib/seatgeekPartner';
 
 /**
  * Affiliate redirect hosts that carry the real destination in their `u` query
@@ -123,6 +124,13 @@ function isTicketingHost(host: string): boolean {
   return TICKETING_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
 }
 
+/** Shown next to every affiliate ticket link, whichever programme it is. */
+export const TICKET_AFFILIATE_DISCLOSURE =
+  'Affiliate link: we may earn a commission if you buy tickets, at no extra cost to you.';
+
+/** The same, for the one-line note in a phone's sticky bar. */
+export const TICKET_AFFILIATE_NOTE = 'Affiliate link: we may earn a commission';
+
 export interface EventOutboundLink {
   href: string;
   /** "Get tickets", or "Event listing on catchdesmoines.com". */
@@ -146,7 +154,9 @@ export interface EventOutboundLink {
  * the redirect) is preferred when there is one, and is judged by where it
  * lands: the host comes from the decoded `u` parameter, so a Ticketmaster
  * redirect reads "Get tickets" rather than "Event listing on
- * ticketmaster.evyy.net". A row the link checker flagged broken shows no
+ * ticketmaster.evyy.net". With no affiliate link, a SeatGeek page gets our
+ * partner id when one is configured (seatgeekPartner.ts), and is then an
+ * affiliate link like any other. A row the link checker flagged broken shows no
  * button at all, as before.
  */
 export function eventOutboundLink(event: {
@@ -160,7 +170,7 @@ export function eventOutboundLink(event: {
     ? event.affiliate_url
     : isAffiliateRedirect(event.source_url)
       ? (event.source_url as string)
-      : null;
+      : seatgeekPartnerUrl(event.source_url);
   const href = affiliateHref ?? eventTicketUrl(event);
   const destination = affiliateHref ? (affiliateTarget(affiliateHref) ?? affiliateHref) : href;
   const host = linkHost(destination);
