@@ -28,6 +28,7 @@ import {
 import { campaignStartProblem, centralDateOf } from "../_shared/campaignDates.ts";
 import { settleCheckoutClaim } from "../_shared/checkoutClaim.ts";
 import { getSiteUrl } from "../_shared/siteUrl.ts";
+import { claimSponsorIssue, NEWSLETTER_SPONSOR } from "../_shared/newsletterSponsor.ts";
 
 serve(async (req) => {
   // Handle CORS preflight
@@ -191,6 +192,21 @@ serve(async (req) => {
       );
     }
 
+    // LEAP-001: one sponsor per newsletter issue. The date is reserved before
+    // Stripe is touched, so a sold issue is refused before payment.
+    const sponsorsNewsletter = campaign.campaign_placements.some(
+      (p: { placement_type: string }) => p.placement_type === NEWSLETTER_SPONSOR,
+    );
+    if (sponsorsNewsletter) {
+      const refusal = await claimSponsorIssue(supabase, campaignId);
+      if (refusal) {
+        return new Response(JSON.stringify(refusal.body), {
+          status: refusal.status,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
+
     // Initialize Stripe
     const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") || "", {
       apiVersion: "2023-10-16",
@@ -246,6 +262,7 @@ serve(async (req) => {
       featured_spot: "Featured Spot Ad",
       below_fold: "Below the Fold Ad",
       sponsored_listing: "Sponsored Listing",
+      [NEWSLETTER_SPONSOR]: "Newsletter Presenting Sponsor",
     };
 
     // WEB-ADS-003 — WHAT STRIPE IS ASKED FOR IS COMPUTED HERE, NOT READ.
@@ -340,7 +357,9 @@ serve(async (req) => {
         currency: "usd",
         product_data: {
           name: placementLabels[p.placement_type] || "Ad Placement",
-          description: `${p.days} days of advertising on Des Moines Insider`,
+          description: p.placement_type === NEWSLETTER_SPONSOR
+            ? `Weekly digest issue of ${String(campaign.start_date).slice(0, 10)}`
+            : `${p.days} days of advertising on Des Moines Insider`,
           metadata: {
             placement_type: p.placement_type,
             days_count: p.days.toString(),

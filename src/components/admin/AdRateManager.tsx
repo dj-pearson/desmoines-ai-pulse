@@ -41,6 +41,7 @@ const PLACEMENT_LABELS: Record<string, string> = {
   top_banner: "Top Banner",
   featured_spot: "Featured Spot",
   below_fold: "Below the Fold",
+  newsletter_sponsor: "Weekly digest sponsor (per issue)",
 };
 
 export function AdRateManager() {

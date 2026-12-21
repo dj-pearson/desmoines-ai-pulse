@@ -356,6 +356,12 @@ const PENDING_MIGRATIONS = [
   // The review queue restaurant-discovery fills (WEB-BE-088). Until it is
   // applied the function's first read fails and it stops before any paid call.
   { table: 'restaurant_candidates', migration: '20261221080010' },
+  // LEAP-001: the digest's sponsor slot. Until applied, the digest reads
+  // PGRST202 as "no sponsor", and checkout never makes the claim, because no
+  // campaign can hold a placement the enum doesn't have.
+  { table: 'newsletter_sponsor_issues', migration: '20261221180011' },
+  { rpc: 'claim_newsletter_sponsor_issue', migration: '20261221180011' },
+  { rpc: 'newsletter_sponsor_for_issue', migration: '20261221180011' },
 ];
 
 const isPending = (table, column) =>

@@ -38,6 +38,7 @@ const MIN_DIMS: Record<string, { w: number; h: number }> = {
   featured_spot: { w: 300, h: 250 },
   sponsored_listing: { w: 300, h: 250 },
   sidebar: { w: 160, h: 600 },
+  newsletter_sponsor: { w: 280, h: 60 }, // a logo, shown at 140px
 };
 
 // deno-lint-ignore no-explicit-any
