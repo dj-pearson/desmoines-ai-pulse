@@ -1,7 +1,6 @@
 {
   "tables": [
     "ad_policies",
-    "ad_rate_card",
     "advertising_packages",
     "ai_models",
     "articles",
@@ -18,7 +17,6 @@
     "partnership_benefits",
     "playgrounds",
     "pseo_pages",
-    "restaurant_blacklist",
     "restaurant_menu_items",
     "restaurant_menus",
     "restaurants",

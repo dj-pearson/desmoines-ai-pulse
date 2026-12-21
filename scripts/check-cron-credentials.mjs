@@ -3,7 +3,7 @@
  * A scheduled job written from now on must read its credentials from Vault, not
  * from the dead app.settings.* GUCs (SEO-023).
  *
- * WHY THIS IS A GATE AND check-cron-targets IS A REPORT: an undeployed target is
+ * WHY THIS IS A PR GATE AND check-cron-targets ONLY RUNS NIGHTLY: an undeployed target is
  * fixed by a deploy, outside the repo, so failing on it would block every PR on
  * somebody else's action. This one is fixed by editing the SQL in the same
  * commit that introduces it, so failing the build costs nothing and catches the

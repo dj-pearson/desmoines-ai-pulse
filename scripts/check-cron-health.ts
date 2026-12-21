@@ -53,6 +53,12 @@ const BASELINE = join(ROOT, 'cron-health-baseline.json');
 const UPDATE = process.argv.includes('--update');
 /** A snapshot older than this means the snapshot job itself stopped. */
 const MAX_SNAPSHOT_AGE_MINUTES = 120;
+/**
+ * A job in the baseline's failing list that has since recovered can break again
+ * unnoticed, so an old baseline is a growing blind spot. Reported, not failed:
+ * age alone is not a regression.
+ */
+const MAX_BASELINE_AGE_DAYS = 30;
 
 function env(key: string): string | undefined {
   if (process.env[key]) return process.env[key];
@@ -139,7 +145,7 @@ const totals = ran.reduce(
 );
 
 if (UPDATE) {
-  writeFileSync(BASELINE, `${JSON.stringify({ failing, healthy }, null, 2)}\n`);
+  writeFileSync(BASELINE, `${JSON.stringify({ generated: new Date().toISOString().slice(0, 10), failing, healthy }, null, 2)}\n`);
   console.log(`[cron-health] baseline written: ${failing.length} failing, ${healthy.length} healthy.`);
   process.exit(0);
 }
@@ -149,7 +155,11 @@ if (!existsSync(BASELINE)) {
   process.exit(1);
 }
 
-const base = JSON.parse(readFileSync(BASELINE, 'utf8')) as { failing: string[]; healthy: string[] };
+const base = JSON.parse(readFileSync(BASELINE, 'utf8')) as {
+  generated?: string;
+  failing: string[];
+  healthy: string[];
+};
 const knownFailing = new Set(base.failing ?? []);
 const knownHealthy = new Set(base.healthy ?? []);
 
@@ -162,6 +172,18 @@ console.log(
     `${healthy.length} healthy, ${failing.length} failing every run. ` +
     `${totals.ok} succeeded / ${totals.bad} failed.`,
 );
+
+const baselineAgeDays = Math.floor((Date.now() - Date.parse(base.generated ?? '')) / 86_400_000);
+if (!Number.isFinite(baselineAgeDays)) {
+  console.log('::warning::[cron-health] STALE baseline: no generated date, so its age is unknown.');
+} else if (baselineAgeDays > MAX_BASELINE_AGE_DAYS) {
+  console.log(
+    `::warning::[cron-health] STALE baseline: ${baselineAgeDays} days old (generated ${base.generated}), ` +
+      `over the ${MAX_BASELINE_AGE_DAYS}-day limit. Re-baseline: npx tsx scripts/check-cron-health.ts --update`,
+  );
+} else {
+  console.log(`[cron-health] baseline is ${baselineAgeDays} days old (generated ${base.generated}).`);
+}
 
 if (fixed.length) {
   console.log(`\nNow succeeding (${fixed.length}) - re-baseline to lock it in:`);

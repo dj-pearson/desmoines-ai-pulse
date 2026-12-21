@@ -18,13 +18,13 @@
  *
  * WHY AN HTTP PROBE RATHER THAN `supabase functions list`. The list needs a
  * management access token, which CI does not have and should not be given for a
- * read this shallow. A POST with the anon key distinguishes the two states
- * cleanly: a function that is not deployed returns 404, and a deployed one
- * returns 401 (JWT required), 400 (bad body) or 200 -- never 404. Verified
- * against both sets before this was written.
+ * read this shallow. An OPTIONS request distinguishes the two states: the
+ * gateway answers 404 for a function that is not deployed, and a deployed one
+ * answers its CORS preflight (200/204) or refuses it (401/405).
  *
- * It does NOT call the function's logic: every probe sends `{}`, which each of
- * these rejects at the auth or validation gate. Nothing is executed.
+ * OPTIONS, not POST (WEB-OPS-036). This used to POST `{}`, on the reasoning that
+ * every function rejects an empty body, but a scheduled function takes `{}` as
+ * its normal input, so a daily POST relied on every caller check being right.
  *
  * Usage:
  *   npx tsx scripts/check-edge-deploys.ts             # compare against the baseline
@@ -77,13 +77,8 @@ if (localFunctions.length === 0) {
 async function isDeployed(slug: string): Promise<boolean> {
   try {
     const res = await fetch(`${URL_}/functions/v1/${slug}`, {
-      method: 'POST',
-      headers: {
-        apikey: KEY!,
-        Authorization: `Bearer ${KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: '{}',
+      method: 'OPTIONS',
+      headers: { apikey: KEY!, Authorization: `Bearer ${KEY}` },
       // Do NOT follow redirects. oauth-callback answers with a 302 to an
       // admin page that itself 404s, so following the chain reports a
       // deployed function as missing - which is exactly the false positive

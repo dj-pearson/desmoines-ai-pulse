@@ -236,6 +236,7 @@ REPEATED IN THE LIVE SITEMAP  (${liveDuplicates.length} URL(s), ${extra} extra e
 main().catch((err) => {
   // A reporting job must not fail the nightly on a network blip, but it must not
   // pass silently either - a run that printed nothing would read as "no gap".
-  console.error(`[sitemap-freshness] could not complete: ${String(err.message ?? err).slice(0, 300)}`);
+  // rls-config-audit.yml reads the "Unavailable - " prefix and lists it as such.
+  console.error(`Unavailable - sitemap freshness could not complete: ${String(err.message ?? err).slice(0, 300)}`);
   process.exit(0);
 });

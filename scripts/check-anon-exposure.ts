@@ -84,6 +84,13 @@ for (const t of tables) {
 
 const names = Object.keys(exposed).sort();
 
+// events and restaurants are public, so zero readable tables means the probe
+// failed (bad key, API down), not that everything is locked.
+if (names.length === 0) {
+  console.error('[anon-exposure] no table returned rows to the anon key - refusing to pass.');
+  process.exit(1);
+}
+
 if (UPDATE) {
   writeFileSync(BASELINE, `${JSON.stringify({ tables: names }, null, 2)}\n`);
   console.log(`[anon-exposure] baseline written: ${names.length} anon-readable table(s).`);
