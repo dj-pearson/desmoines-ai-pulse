@@ -26,8 +26,11 @@
 --   * at most 20 rows an hour per dedupe key, across all
 --     targets;
 --   * at most 20 rows an hour per source bucket, a salted sha256 of the
---     client IP and user agent (source_hash), so minting a fresh token per
---     call does not get round the per-key cap.
+--     client IP alone (source_hash), so minting a fresh token per call does
+--     not get round the per-key cap. The user agent is deliberately left out:
+--     it is client-chosen, and hashing it in let one IP rotate token plus
+--     User-Agent to get a fresh bucket per call and forge the "Shared N
+--     times" badge. A shared IP (office NAT, campus) shares the 20.
 -- Over a cap the call returns false and writes nothing; the share itself is
 -- unaffected because the client records fire-and-forget. A script rotating
 -- IPs can still add rows, 20 an hour per address; WEB-SHARE-008's admin view
@@ -71,7 +74,7 @@ CREATE INDEX IF NOT EXISTS share_events_source_recent
   WHERE source_hash IS NOT NULL;
 
 COMMENT ON COLUMN public.share_events.source_hash IS
-  'sha256 of salt|client IP|user agent, for the per-source hourly cap. Never the raw IP.';
+  'sha256 of salt|client IP, for the per-source hourly cap. Never the raw IP.';
 
 CREATE TABLE IF NOT EXISTS public.share_event_salt (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
@@ -163,8 +166,7 @@ BEGIN
   v_source := encode(
     extensions.digest(
       coalesce(v_salt, '') || '|' ||
-      coalesce(v_headers ->> 'cf-connecting-ip', v_headers ->> 'x-forwarded-for', '') || '|' ||
-      coalesce(v_headers ->> 'user-agent', ''),
+      coalesce(v_headers ->> 'cf-connecting-ip', v_headers ->> 'x-forwarded-for', ''),
       'sha256'
     ),
     'hex'

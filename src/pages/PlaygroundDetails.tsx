@@ -219,6 +219,7 @@ export default function PlaygroundDetails() {
                 itemName={playground.name}
                 campaign="playground"
                 itemId={playground.id}
+                shareTarget={{ type: "playground", id: playground.id }}
                 description={playground.description || `${playground.name}, a playground in ${locality ?? "the Des Moines metro"}`}
                 url={typeof window !== "undefined" ? window.location.href : ""}
                 trigger={

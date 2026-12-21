@@ -182,7 +182,8 @@ describe("ShareDialogPanel records shares without blocking them", () => {
     const { onShare } = renderPanel();
     fireEvent.click(screen.getByRole("button", { name: /copy link/i }));
     await waitFor(() => expect(onShare).toHaveBeenCalled());
-    expect(writeText).toHaveBeenCalledWith("https://x.test/e");
+    // WEB-SHARE-001 tags the copied link with utm params.
+    expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/x\.test\/e\?utm_source=share&utm_medium=copy/));
     expect(rpc).toHaveBeenCalledWith("record_share", expect.objectContaining({ p_platform: "copy" }));
   });
 });
