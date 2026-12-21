@@ -50,7 +50,7 @@ def load_enricher():
         "from datetime import datetime\nfrom typing import Optional\nfrom zoneinfo import ZoneInfo\n"
         "from urllib.robotparser import RobotFileParser\nfrom urllib.parse import urlsplit\n"
         "from urllib.request import Request, urlopen\n"
-        "from event_detail import detail_fields, event_end_date\n"
+        "from event_detail import detail_fields, event_end_date, is_event_detail_url, visit_website_url\n"
         "from venue_match import ingest_coordinates, match_known_venue\n"
         "logger = logging.getLogger('test')\ndate_parser = None\nClient = object\n"
         "class anthropic:\n    Anthropic = object\n"
@@ -143,6 +143,36 @@ def main():
     check("falls back to the page's place name", fields.get("latitude") == 41.5886, str(fields))
     fields = c._detail_record_fields({"venue": "Someplace New"}, START)
     check("no detail, no match: nothing invented", fields == {}, str(fields))
+
+    print("source link (WEB-BE-081, shared fixture and cases)")
+    from event_detail import (
+        SOURCE_LINK_DENY_LIST, is_denied_source_url, is_event_detail_url, load_deny_list, visit_website_url,
+    )
+    url = "https://www.catchdesmoines.com/event/yoga-with-cats/60320/"
+    fixture = os.path.join(HERE, "..", "supabase", "functions", "_tests", "fixtures", "catchdesmoines-detail.html")
+    page = open(fixture, encoding="utf-8").read()
+    button = next(line for line in page.splitlines() if line.endswith("Visit Website</a>"))
+    no_button = page.replace(button, "")
+    check("the button's link is used with the cookie banner present",
+          visit_website_url(page, url) == "https://venue.example.org/cats?a=1&b=2", str(visit_website_url(page, url)))
+    check("no button: no link, so the detail URL stands", visit_website_url(no_button, url) is None)
+    check("text after an anchor closes is not its text",
+          visit_website_url('<a class="action-item" href="https://partner.example.net/">Map</a> <p>Visit Website</p>'
+                            '<a href="#x">Top</a>', url) is None)
+    check("a linkUrl in page JSON is not a button",
+          visit_website_url('<script>{"linkUrl":"https://partner.example.net/"}</script>', url) is None)
+    check("a button to a denied host is not used",
+          visit_website_url(page.replace("venue.example.org", "www.cookieyes.com"), url) is None)
+    check("the shared list has cases", len(SOURCE_LINK_DENY_LIST["cases"]) >= 8)
+    for case in SOURCE_LINK_DENY_LIST["cases"]:
+        check(f"denied={case['denied']} {case['url']}", is_denied_source_url(case["url"]) == case["denied"])
+    check("a missing list still denies the cookie vendor",
+          is_denied_source_url("https://www.cookieyes.com/", load_deny_list("/nonexistent/list.json")))
+    check("a detail page is one", is_event_detail_url(
+        "https://www.catchdesmoines.com/event/trivia-night-at-the-royal-mile-every-thursday!/55174/"))
+    check("the listing and other sites are not",
+          not any(is_event_detail_url(u) for u in ("https://www.catchdesmoines.com/events/",
+                                                   "https://venue.example.org/event/x/1/", None, "")))
 
     if failures:
         print(f"\n{len(failures)} check(s) failed")

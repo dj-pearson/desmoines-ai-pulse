@@ -37,6 +37,7 @@ import { extractEventsFromJsonLd } from "../_shared/jsonLdEvents.ts";
 import { parseEventDateTime } from "../_shared/eventDateTime.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { isHostAllowed } from "../_shared/fetchGuard.ts";
+import { isDeniedSourceUrl } from "../_shared/sourceLinks.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { recordAnthropicUsage } from "../_shared/providerUsage.ts";
 import { sanitizeLikeInput } from "../_shared/validation.ts";
@@ -219,39 +220,6 @@ async function extractCatchDesMoinesVisitWebsiteUrl(
     const html = scrapeResult.html;
     console.log(`✅ Scraped ${html.length} chars using ${scrapeResult.backend} (took ${scrapeResult.duration}ms)`);
 
-    // Define excluded domains
-    const excludeDomains = [
-      "catchdesmoines.com",
-      "simpleview.com",
-      "simpleviewinc.com",
-      "assets.simpleviewinc.com",
-      "simpleviewcrm.com",
-      "simpleviewcms.com",
-      "extranet.simpleview",
-      "vimeo.com/api",
-      "vimeo.com/player",
-      "player.vimeo.com",
-      "youtube.com/embed",
-      "youtube.com/player",
-      "youtube.com/watch",
-      "facebook.com",
-      "twitter.com",
-      "instagram.com",
-      "google.com",
-      "maps.google.com",
-      "cloudflare.com",
-      "googleapis.com",
-      "gstatic.com",
-      "googletagmanager.com",
-      "doubleclick.net",
-      "mailto:",
-      "tel:",
-      "#",
-    ];
-
-    const isExcluded = (url: string) =>
-      excludeDomains.some((d) => url.toLowerCase().includes(d.toLowerCase()));
-
     // Use DOMParser from deno_dom to properly parse HTML
     const parser = new DOMParser();
     const doc = parser.parseFromString(html, "text/html");
@@ -293,7 +261,7 @@ async function extractCatchDesMoinesVisitWebsiteUrl(
         return null;
       }
 
-      if (isExcluded(normalizedUrl)) {
+      if (isDeniedSourceUrl(normalizedUrl)) {
         console.log(`  [${strategy}] ⏭️ Skipped: excluded domain: ${normalizedUrl}`);
         return null;
       }
@@ -379,7 +347,7 @@ async function extractCatchDesMoinesVisitWebsiteUrl(
     );
     if (linkUrlMatch) {
       const url = linkUrlMatch[1].trim();
-      if (!isExcluded(url)) {
+      if (!isDeniedSourceUrl(url)) {
         console.log("✅ Found linkUrl in JSON:", url);
         return url;
       }

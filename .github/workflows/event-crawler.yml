@@ -48,6 +48,7 @@ jobs:
       contents: read
     outputs:
       crawl_status: ${{ steps.crawler.outputs.crawl_status }}
+      failure_cause: ${{ steps.crawler.outputs.failure_cause }}
 
     steps:
       # A scheduled run starts from the default branch, which is develop.
@@ -174,7 +175,7 @@ jobs:
     with:
       outcome: ${{ needs.crawl-events.result }}
       title: Daily event crawler is failing (WEB-OPS-028)
-      summary: "The daily Catch Des Moines crawl failed. Crawl status: ${{ needs.crawl-events.outputs.crawl_status || 'did not finish' }}."
+      summary: "The daily Catch Des Moines crawl failed. Crawl status: ${{ needs.crawl-events.outputs.crawl_status || 'did not finish' }}. Cause: ${{ needs.crawl-events.outputs.failure_cause || 'not recorded by this run, so read the log' }}."
 
   # WEB-SEO-011: publish the freshness we just ingested.
   #

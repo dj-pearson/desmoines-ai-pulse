@@ -250,6 +250,9 @@ jobs:
       # og:image) and external-link fallbacks, and that x.com excludes x.com
       # and not dropbox.com.
       - run: deno test --allow-read supabase/functions/_tests/catchdesmoines-detail.test.ts
+      # WEB-BE-081: the event's own link, never the cookie banner's. The same
+      # fixture and cases run in crawlers/test_event_detail.py.
+      - run: deno test --allow-read supabase/functions/_tests/source-links.test.ts
       - run: deno test --allow-read supabase/functions/_tests/catchdesmoines-listing.test.ts
       # WEB-BE-037. Four ingestion paths had four answers for "the source
       # published a day but no time" (19:31:58, 19:30, 19:00, 19:00), plus two

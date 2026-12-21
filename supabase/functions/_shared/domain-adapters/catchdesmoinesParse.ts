@@ -18,6 +18,7 @@
 import type { AdapterEvent } from "./types.ts";
 import { categoryForEventType } from "./catchdesmoinesCategory.ts";
 import { priceFromOffers } from "../jsonLdOffers.ts";
+import { isDeniedSourceUrl, visitWebsiteHrefs } from "../sourceLinks.ts";
 
 export interface SchemaOrgEvent {
   "@type"?: string | string[];
@@ -178,23 +179,6 @@ export function parseDateTime(raw: string | undefined): string | null {
   return `${date} ${m[2]}:${ss}`;
 }
 
-export const EXCLUDED_DOMAINS = [
-  "catchdesmoines.com",
-  "simpleview",
-  "facebook.com",
-  "twitter.com",
-  "x.com",
-  "instagram.com",
-  "youtube.com",
-  "vimeo.com",
-  "google.com",
-  "googleapis.com",
-  "googletagmanager.com",
-  "gstatic.com",
-  "doubleclick.net",
-  "cloudflare.com",
-];
-
 export function normalizeUrl(
   href: string | null | undefined,
   base: string,
@@ -210,20 +194,18 @@ export function normalizeUrl(
     }
   }
   if (!/^https?:\/\//i.test(url)) return null;
-  let host: string;
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return null;
-  }
-  // "simpleview" is a substring match (its CDN hosts vary); every other entry
-  // is a real domain and matches only itself or a subdomain, so "x.com" does
-  // not exclude dropbox.com.
-  if (host.includes("simpleview")) return null;
-  if (EXCLUDED_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) {
-    return null;
-  }
+  // Social, tracking and consent vendors: _shared/sourceLinkDenyList.json.
+  if (isDeniedSourceUrl(url)) return null;
   return url;
+}
+
+/** The "Visit Website" button's link, or null when the page has none we accept. */
+export function extractVisitWebsiteUrl(html: string, eventUrl: string): string | null {
+  for (const href of visitWebsiteHrefs(html)) {
+    const normalized = normalizeUrl(href, eventUrl);
+    if (normalized) return normalized;
+  }
+  return null;
 }
 
 /**

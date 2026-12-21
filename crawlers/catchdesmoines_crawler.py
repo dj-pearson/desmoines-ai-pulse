@@ -34,7 +34,13 @@ from urllib.request import Request, urlopen
 # Sibling modules, stdlib only (test_venue_match.py / test_event_detail.py run
 # them before the dependency install).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from event_detail import detail_fields, event_end_date, keeps_end_date  # noqa: E402
+from event_detail import (  # noqa: E402
+    detail_fields,
+    event_end_date,
+    is_event_detail_url,
+    keeps_end_date,
+    visit_website_url,
+)
 from venue_match import ingest_coordinates, match_known_venue  # noqa: E402
 
 # Configure logging
@@ -273,6 +279,10 @@ DEFAULT_LIST_DELAY_SECONDS = 2.0
 DEFAULT_DETAIL_DELAY_SECONDS = 1.0
 
 _robots_cache: dict = {}
+# origin -> what robots.txt answered: status, content type and first characters
+# (WEB-BE-105). Run 50796830815 was refused by a file nobody could read back.
+_robots_evidence: dict = {}
+ROBOTS_BODY_LOGGED = 500
 
 
 def parse_robots(text: str) -> RobotFileParser:
@@ -288,10 +298,16 @@ def _robots_for(origin: str) -> Optional[RobotFileParser]:
         return _robots_cache[origin]
 
     parser = None
+    evidence = {"status": None, "content_type": None, "body": ""}
+    _robots_evidence[origin] = evidence
     try:
         with urlopen(f"{origin}/robots.txt", timeout=ROBOTS_TIMEOUT_SECONDS) as response:
+            evidence["status"] = response.status
+            evidence["content_type"] = response.headers.get("Content-Type")
+            text = response.read().decode("utf-8", errors="replace")
+            evidence["body"] = text[:ROBOTS_BODY_LOGGED]
             if response.status == 200:
-                parser = parse_robots(response.read().decode("utf-8", errors="replace"))
+                parser = parse_robots(text)
     except Exception as exc:  # noqa: BLE001 - any failure means "allowed", see above
         logger.info(f"robots.txt unavailable for {origin} ({exc}) - proceeding")
 
@@ -310,6 +326,22 @@ def robots_allows(url: str) -> bool:
         return parser.can_fetch(ROBOTS_USER_AGENT, url)
     except Exception:  # noqa: BLE001
         return True
+
+
+def describe_robots(url: str) -> str:
+    """One line saying what the origin's robots.txt answered.
+
+    The body is JSON-encoded: it is someone else's text, and a raw newline
+    would let it start a log line, which GitHub Actions reads for commands.
+    """
+    parts = urlsplit(url)
+    seen = _robots_evidence.get(f"{parts.scheme}://{parts.netloc}")
+    if not seen:
+        return "robots.txt was not read"
+    return (
+        f"robots.txt answered HTTP {seen['status']}, content type "
+        f"{json.dumps(seen['content_type'])}, starting {json.dumps(seen['body'])}"
+    )
 
 
 def robots_delay(url: str, default: float) -> float:
@@ -495,8 +527,27 @@ def page_starts_past_horizon(events: list, horizon_day: str) -> bool:
     return bool(days) and days[0] > horizon_day
 
 
+# Why a run failed, in words an issue comment can carry (WEB-BE-105). Fixed
+# text only: nothing fetched from the site goes into the comment.
+FAILURE_CAUSES = {
+    "robots_disallowed": "robots.txt refused a page, and the crawler did not fetch it. "
+    "The run log has the file's status, content type and first 500 characters",
+    "timeout": "the listing page did not load; at least one attempt timed out",
+    "no_event_links": "a listing page loaded but held no event links",
+    "fetch_failed": "the listing page could not be fetched, and no attempt timed out",
+    "extraction_error": "a listing page loaded, but reading events out of it failed",
+}
+
+
 class CatchDesMoinesCrawler:
     """Crawler for catchdesmoines.com events."""
+
+    # A key of FAILURE_CAUSES once something has failed the run.
+    failure_cause: Optional[str] = None
+    # Why the last listing page came back empty; only fails the run on page 1.
+    listing_failure: Optional[str] = None
+    # Pages on the source's own site that robots.txt refused.
+    robots_refused: int = 0
 
     def __init__(
         self,
@@ -604,6 +655,16 @@ class CatchDesMoinesCrawler:
         out.update(ingest_coordinates(venue, detail.get("source_coordinates")))
         return out
 
+    def _refused_by_robots(self, url: str) -> bool:
+        """True when robots.txt refuses url. Logs the file and records the refusal."""
+        if robots_allows(url):
+            return False
+        logger.error(f"robots.txt disallows {url} - not fetching. {describe_robots(url)}")
+        if (urlsplit(url).hostname or "").endswith("catchdesmoines.com"):
+            self.robots_refused += 1
+            self.failure_cause = "robots_disallowed"
+        return True
+
     async def crawl_events_list(self, page: int = 0) -> str:
         """Crawl the events listing page."""
         url = EVENTS_LIST_URL
@@ -612,8 +673,9 @@ class CatchDesMoinesCrawler:
 
         logger.info(f"Crawling events list page {page + 1}: {url}")
 
-        if not robots_allows(url):
-            logger.error(f"robots.txt disallows {url} - not fetching")
+        self.listing_failure = None
+        if self._refused_by_robots(url):
+            self.listing_failure = "robots_disallowed"
             return ""
 
         browser_config = BrowserConfig(
@@ -621,6 +683,7 @@ class CatchDesMoinesCrawler:
             verbose=False,
         )
 
+        timed_out = False
         for attempt, plan in enumerate(LISTING_ATTEMPTS, start=1):
             if plan["backoff_seconds"]:
                 await asyncio.sleep(plan["backoff_seconds"])
@@ -636,6 +699,7 @@ class CatchDesMoinesCrawler:
                 async with AsyncWebCrawler(config=browser_config) as crawler:
                     result = await crawler.arun(url, config=crawler_config)
             except Exception as e:
+                timed_out = timed_out or "timeout" in str(e).lower()
                 logger.warning(
                     f"Listing attempt {attempt}/{len(LISTING_ATTEMPTS)} raised for {url}: {e}"
                 )
@@ -648,6 +712,7 @@ class CatchDesMoinesCrawler:
                 )
                 return result.html
 
+            timed_out = timed_out or "timeout" in crawl_error(result).lower()
             logger.warning(
                 f"Listing attempt {attempt}/{len(LISTING_ATTEMPTS)} failed for {url}: "
                 f"{crawl_error(result)}"
@@ -665,14 +730,14 @@ class CatchDesMoinesCrawler:
             f"Failed to crawl {url} after {len(LISTING_ATTEMPTS)} renderer attempts "
             f"and a plain fetch"
         )
+        self.listing_failure = "timeout" if timed_out else "fetch_failed"
         return ""
 
     async def crawl_event_detail(self, event_url: str) -> dict:
         """Crawl an individual event detail page to get the 'Visit Website' URL."""
         logger.info(f"Crawling event detail: {event_url}")
 
-        if not robots_allows(event_url):
-            logger.warning(f"robots.txt disallows {event_url} - keeping the listing URL")
+        if self._refused_by_robots(event_url):
             return {"source_url": event_url}
 
         browser_config = BrowserConfig(
@@ -695,62 +760,19 @@ class CatchDesMoinesCrawler:
 
                 html = result.html
 
-                # Extract "Visit Website" URL using multiple patterns
-                visit_website_url = self._extract_visit_website_url(html, event_url)
+                website = visit_website_url(html, event_url)
+                if website:
+                    logger.info(f"Found Visit Website URL: {website}")
+                else:
+                    logger.warning(f"No Visit Website URL found, using fallback: {event_url}")
 
                 return {
-                    "source_url": visit_website_url or event_url,
+                    "source_url": website or event_url,
                     "html": html
                 }
         except Exception as e:
             logger.error(f"Error crawling event detail {event_url}: {e}")
             return {"source_url": event_url}
-
-    def _extract_visit_website_url(self, html: str, fallback_url: str) -> Optional[str]:
-        """Extract the 'Visit Website' URL from event detail HTML."""
-        # Patterns to find the "Visit Website" link
-        patterns = [
-            # Pattern 1: action-item class with Visit Website text
-            r'<a[^>]*href=["\']([^"\']+)["\'][^>]*class=["\'][^"\']*action-item[^"\']*["\'][^>]*>.*?Visit Website.*?</a>',
-            # Pattern 2: Reverse order
-            r'<a[^>]*class=["\'][^"\']*action-item[^"\']*["\'][^>]*href=["\']([^"\']+)["\'][^>]*>.*?Visit Website.*?</a>',
-            # Pattern 3: Any link with Visit Website text
-            r'<a[^>]*href=["\']([^"\']+)["\'][^>]*>\s*(?:<[^>]*>)*\s*Visit\s+Website\s*(?:</[^>]*>)*\s*</a>',
-            # Pattern 4: linkUrl in JSON data
-            r'["\']linkUrl["\']\s*:\s*["\'](https?://[^"\']+)["\']',
-        ]
-
-        # Domains to exclude
-        excluded_domains = [
-            "catchdesmoines.com", "simpleview", "facebook.com", "twitter.com",
-            "instagram.com", "youtube.com", "vimeo.com", "google.com",
-            "googleapis.com", "cloudflare", "doubleclick"
-        ]
-
-        for pattern in patterns:
-            matches = re.findall(pattern, html, re.IGNORECASE | re.DOTALL)
-            for match in matches:
-                url = match.strip()
-
-                # Convert relative URLs to absolute
-                if url.startswith("/"):
-                    url = f"{CATCHDESMOINES_BASE_URL}{url}"
-                elif url.startswith("//"):
-                    url = f"https:{url}"
-
-                # Validate URL
-                if not url.startswith("http"):
-                    continue
-
-                # Check if domain is excluded
-                if any(domain in url.lower() for domain in excluded_domains):
-                    continue
-
-                logger.info(f"Found Visit Website URL: {url}")
-                return url
-
-        logger.warning(f"No Visit Website URL found, using fallback: {fallback_url}")
-        return None
 
     async def extract_events_with_claude(self, html: str, page_url: str) -> list:
         """Use Claude 4.5 Sonnet to extract events from HTML."""
@@ -769,6 +791,7 @@ class CatchDesMoinesCrawler:
         # ingested nothing.
         if link_count == 0:
             self.extraction_errors += 1
+            self.failure_cause = self.failure_cause or "no_event_links"
             logger.error(
                 "No /event/<slug>/<id> links in the cleaned listing HTML - "
                 "the page did not render or its markup changed. Not calling the "
@@ -1168,7 +1191,12 @@ Return ONLY the JSON array. No other text."""
         # failure however few errors were counted.
         if result is None:
             status = "failed"
-            error = "crawl aborted: the first listing page returned no HTML"
+            error = "crawl aborted: " + FAILURE_CAUSES.get(
+                self.failure_cause, "the first listing page returned no HTML"
+            )
+        elif result.get("robots_refused"):
+            status = "failed"
+            error = FAILURE_CAUSES["robots_disallowed"]
         elif errors:
             status = "failed"
             error = f"{errors} extraction error(s)"
@@ -1195,6 +1223,9 @@ Return ONLY the JSON array. No other text."""
                 "latestListedDay": self.latest_listed_day,
                 "horizonDay": self.horizon_day,
                 "listingStop": self.listing_stop,
+                "crawlStatus": crawl_status(result, self.failure_cause),
+                "failureCause": self.failure_cause,
+                "robots": describe_robots(EVENTS_LIST_URL) if self.robots_refused else None,
                 # The shape supabase/functions/_shared/ingestionHealth.ts reads.
                 "sources": {
                     "catchdesmoines.com": {
@@ -1249,8 +1280,11 @@ Return ONLY the JSON array. No other text."""
                 logger.warning(f"No HTML returned for page {page + 1}")
                 if page == 0:
                     logger.error("First page failed, aborting")
+                    self.failure_cause = self.listing_failure
                     return
-                self.listing_stop = "page_failed"
+                self.listing_stop = (
+                    "robots_disallowed" if self.listing_failure == "robots_disallowed" else "page_failed"
+                )
                 break
 
             if page > 0 and listing_ended(
@@ -1269,6 +1303,7 @@ Return ONLY the JSON array. No other text."""
 
             if not events:
                 if self.extraction_errors:
+                    self.failure_cause = self.failure_cause or "extraction_error"
                     logger.error(
                         f"Extraction failed on page {page + 1} - stopping. "
                         "This is a failure, not an empty page."
@@ -1338,11 +1373,8 @@ Return ONLY the JSON array. No other text."""
                 continue
 
             # Get source URL from event detail page
-            detail_url = event.get("detail_url")
-            if detail_url and not detail_url.startswith("http"):
-                detail_url = f"{CATCHDESMOINES_BASE_URL}{detail_url}"
-
-            if detail_url:
+            detail_url = absolute_detail_url(event.get("detail_url"))
+            if is_event_detail_url(detail_url):
                 detail_result = await self.crawl_event_detail(detail_url)
                 event["source_url"] = detail_result.get("source_url", detail_url)
                 if detail_result.get("html"):
@@ -1352,7 +1384,10 @@ Return ONLY the JSON array. No other text."""
                 # below the Crawl-delay: 2 catchdesmoines.com publishes.
                 await asyncio.sleep(robots_delay(detail_url, DEFAULT_DETAIL_DELAY_SECONDS))
             else:
-                event["source_url"] = EVENTS_LIST_URL
+                # No page of its own is known. The listing URL is not the event's
+                # link, so the row gets none (WEB-BE-081).
+                logger.warning(f"No detail page for {event.get('title')}; storing no source link")
+                event["source_url"] = ""
 
             # Insert event
             success = await self._insert_event(event)
@@ -1381,25 +1416,44 @@ Return ONLY the JSON array. No other text."""
             # there" from "could not find out" (WEB-BE-048).
             "duplicate_check_errors": self.duplicate_check_errors,
             "deferred": self.events_deferred,
+            "robots_refused": self.robots_refused,
         }
 
 
-def github_output_lines(result: Optional[dict]) -> list:
-    """The step outputs for a run result; a first-page abort is `listing_failed`."""
+def crawl_status(result: Optional[dict], cause: Optional[str]) -> str:
+    """robots_disallowed, listing_failed (page 1 never loaded), extraction_errors or ok."""
+    if cause == "robots_disallowed":
+        return cause
+    if result is None:
+        return "listing_failed"
+    return "extraction_errors" if result["extraction_errors"] else "ok"
+
+
+def run_failed(result: Optional[dict]) -> bool:
+    """Whether the process should exit non-zero."""
+    return result is None or bool(result["extraction_errors"] or result.get("robots_refused"))
+
+
+def github_output_lines(result: Optional[dict], cause: Optional[str] = None) -> list:
+    """The step outputs for a run result."""
+    outcome = [
+        f"crawl_status={crawl_status(result, cause)}",
+        f"failure_cause={FAILURE_CAUSES.get(cause, '')}",
+    ]
     if result is None:
         return [
             "events_found=0",
             "events_inserted=0",
             "duplicates_skipped=0",
             "extraction_errors=0",
-            "crawl_status=listing_failed",
+            *outcome,
         ]
     return [
         f"events_found={result['total_found']}",
         f"events_inserted={result['inserted']}",
         f"duplicates_skipped={result['duplicates']}",
         f"extraction_errors={result['extraction_errors']}",
-        "crawl_status=" + ("extraction_errors" if result["extraction_errors"] else "ok"),
+        *outcome,
     ]
 
 
@@ -1449,7 +1503,7 @@ async def main():
     # in every run log from 2026-11-16 (WEB-BE-078).
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-            for line in github_output_lines(result):
+            for line in github_output_lines(result, crawler.failure_cause):
                 f.write(f"{line}\n")
             f.write(f"latest_listed_day={crawler.latest_listed_day or 'none'}\n")
             f.write(f"listing_stop={crawler.listing_stop}\n")
@@ -1463,10 +1517,10 @@ if __name__ == "__main__":
     # success while extracting zero events, so a green daily run proved nothing.
     # run() returns None when the first page fails and it aborts early - that
     # path is already a failure.
-    if _result is None:
-        sys.exit(1)
-    if _result["extraction_errors"]:
-        logger.error(
-            f"{_result['extraction_errors']} extraction error(s) - failing the run"
-        )
+    if run_failed(_result):
+        if _result:
+            logger.error(
+                f"{_result['extraction_errors']} extraction error(s), "
+                f"{_result['robots_refused']} robots.txt refusal(s) - failing the run"
+            )
         sys.exit(1)

@@ -15,7 +15,9 @@ import logging
 import os
 import re
 from datetime import datetime, time, timezone
+from html.parser import HTMLParser
 from typing import Optional
+from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 CENTRAL_TZ = ZoneInfo("America/Chicago")
@@ -233,3 +235,111 @@ def detail_fields(html: str) -> dict:
     if coords:
         out["source_coordinates"] = coords
     return out
+
+
+_DENY_LIST_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "..", "supabase", "functions", "_shared", "sourceLinkDenyList.json",
+)
+
+# Used when the file is missing: crawlers/Dockerfile copies crawlers/ only.
+_FALLBACK_DENY_LIST = {
+    "hostSubstrings": ["simpleview"],
+    "domains": {"fallback": [
+        "catchdesmoines.com", "web.archive.org", "facebook.com", "twitter.com", "x.com",
+        "instagram.com", "youtube.com", "vimeo.com", "google.com", "cookieyes.com",
+    ]},
+    "cases": [],
+}
+
+
+def load_deny_list(path: str = _DENY_LIST_PATH) -> dict:
+    """Hosts that are never an event's own site (WEB-BE-081), shared with the
+    edge functions through _shared/sourceLinks.ts."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError) as e:
+        logging.getLogger(__name__).warning(
+            f"Could not read the source-link deny list at {path}: {e}; using the short fallback"
+        )
+        return _FALLBACK_DENY_LIST
+
+
+SOURCE_LINK_DENY_LIST = load_deny_list()
+
+
+def is_denied_source_url(url: str, deny: dict = None) -> bool:
+    """True for a denied host and for anything that is not an http(s) URL."""
+    deny = deny or SOURCE_LINK_DENY_LIST
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return True
+    if parts.scheme not in ("http", "https") or not host:
+        return True
+    if any(s in host for s in deny["hostSubstrings"]):
+        return True
+    return any(
+        host == d or host.endswith(f".{d}") for group in deny["domains"].values() for d in group
+    )
+
+
+class _AnchorParser(HTMLParser):
+    """Every <a href> with its own text. Script contents are never text here."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.anchors = []
+        self._href = None
+        self._text = []
+
+    def _close(self):
+        if self._href is not None:
+            self.anchors.append((self._href, " ".join(" ".join(self._text).split())))
+        self._href = None
+        self._text = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self._close()
+            self._href = dict(attrs).get("href")
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self._close()
+
+    def handle_data(self, data):
+        if self._href is not None and self.cdata_elem is None:
+            self._text.append(data)
+
+
+_VISIT_WEBSITE_RE = re.compile(r"visit website(\s*\([^)]*\))?", re.IGNORECASE)
+
+
+def visit_website_url(html: str, page_url: str) -> Optional[str]:
+    """The link behind the page's "Visit Website" button, or None.
+
+    Only an anchor whose own text says so counts. The patterns this replaces
+    could run past one anchor's closing tag to a later "Visit Website", and
+    took any "linkUrl" in the page's JSON.
+    """
+    parser = _AnchorParser()
+    parser.feed(html or "")
+    parser.close()
+    for href, text in parser.anchors:
+        if not _VISIT_WEBSITE_RE.fullmatch(text):
+            continue
+        url = urljoin(page_url, href.strip())
+        if not is_denied_source_url(url):
+            return url
+    return None
+
+
+_DETAIL_URL_RE = re.compile(r"https?://(?:www\.)?catchdesmoines\.com/event/[^/?#]+/\d+", re.IGNORECASE)
+
+
+def is_event_detail_url(url) -> bool:
+    """True for /event/<slug>/<id>/ on Catch Des Moines; False for the listing."""
+    return isinstance(url, str) and bool(_DETAIL_URL_RE.match(url))
