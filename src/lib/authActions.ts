@@ -3,6 +3,8 @@ import { createLogger } from '@/lib/logger';
 import { interpretSignUpResult } from '@/lib/signUpResult';
 import { isValidRedirectUrl } from '@/lib/redirectSafety';
 import { withStoredReferral } from '@/lib/referralStorage';
+import { sendGa4Conversion } from '@/lib/ga4Events';
+import { signupSource, withSignupSource } from '@/lib/signupSource';
 
 /**
  * The user-initiated Supabase auth calls: sign in, sign up, OAuth, password
@@ -230,7 +232,8 @@ export async function signUpWithPassword(
         emailRedirectTo: confirmationRedirectUrl(),
         // WEB-ADS-032: the invite code rides on the account, because the
         // confirmation link is often opened in a browser that never saw it.
-        data: withStoredReferral(metadata),
+        // WEB-ADS-042: so does the campaign, for the same reason.
+        data: withSignupSource(withStoredReferral(metadata), window.location.search),
       },
     });
 
@@ -245,6 +248,7 @@ export async function signUpWithPassword(
     // The email is NOT logged here: "already registered" plus an address is
     // the pairing the neutral response exists to withhold.
     log.info('signup', 'Signup successful', { needsVerification, alreadyRegistered });
+    if (!alreadyRegistered) sendGa4Conversion('sign_up', { method: 'email' });
 
     return { success: true, needsVerification, alreadyRegistered };
   } catch (error: unknown) {
@@ -262,6 +266,13 @@ export async function signInWithOAuthProvider(provider: 'google' | 'apple', redi
     if (redirectTo && isValidRedirectUrl(redirectTo)) {
       callbackUrl.searchParams.set('redirect', redirectTo);
     }
+    // The provider round trip reloads the page, so an in-memory campaign would
+    // be gone. On the callback URL it is captured again like any landing.
+    const source = signupSource(window.location.search) ?? {};
+    for (const key of ['utm_source', 'utm_medium', 'utm_campaign'] as const) {
+      if (source[key]) callbackUrl.searchParams.set(key, source[key]);
+    }
+    if (source.via) callbackUrl.searchParams.set('from', source.via);
 
     const { error } = await supabase.auth.signInWithOAuth({
       provider,

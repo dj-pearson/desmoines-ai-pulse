@@ -336,6 +336,13 @@ const PENDING_MIGRATIONS = [
   // WEB-BE-076: the hub's default-sort search orders by text relevance through
   // this RPC, and falls back to the table (ordered by name) on PGRST202.
   { rpc: 'search_restaurants_by_relevance', migration: '20261121000170' },
+  // WEB-ADS-042: sign-up and subscription source. The RPC call logs PGRST202
+  // and moves on, the checkout's profile read falls back to no source, and the
+  // webhook writes its columns in a separate UPDATE that only logs a failure.
+  { rpc: 'record_signup_source', migration: '20261221150010' },
+  { table: 'profiles', column: 'signup_utm_source', migration: '20261221150010' },
+  { table: 'profiles', column: 'signup_utm_medium', migration: '20261221150010' },
+  { table: 'profiles', column: 'signup_utm_campaign', migration: '20261221150010' },
   // WEB-SHARE-005: "Who's in?" polls. useSharePoll surfaces PGRST202 as
   // kind 'unavailable' until the migration is applied.
   { rpc: 'create_share_poll', migration: '20261220000020' },

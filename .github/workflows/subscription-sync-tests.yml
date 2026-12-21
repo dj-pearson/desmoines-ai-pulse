@@ -349,6 +349,9 @@ jobs:
       # that row and only one is actionable. Four negative controls prove each
       # ordering and the `>=` on store rank.
       - run: deno test --allow-read supabase/functions/_tests/checkout-decision.test.ts
+      # WEB-ADS-042. The campaign and paywall labels on a checkout, and the
+      # migration that stores them, run in PGlite.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/signup-source.test.ts
       - run: deno test --allow-read supabase/functions/_tests/business-pro.test.ts
       - run: deno test --allow-read supabase/functions/_tests/business-pro-report.test.ts
       # WEB-BE-039. firecrawl-scraper matched a scraped venue with `includes`

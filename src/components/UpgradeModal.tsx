@@ -397,7 +397,7 @@ export function UpgradeModal({
                   )}
                 >
                   <Link
-                    to={`/pricing?plan=${selectedPlan}&billing=${billing}`}
+                    to={`/pricing?plan=${selectedPlan}&billing=${billing}&from=${encodeURIComponent(contextId)}`}
                     onClick={() => handleCtaClick("pricing")}
                   >
                     Upgrade to {selectedLabel}

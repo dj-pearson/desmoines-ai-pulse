@@ -197,7 +197,7 @@ test.describe('Paywall (pricing plan WP4)', () => {
 
     await expect(dialog.getByRole('link', { name: 'Upgrade to VIP' })).toHaveAttribute(
       'href',
-      '/pricing?plan=vip&billing=monthly',
+      '/pricing?plan=vip&billing=monthly&from=save_searches',
     );
   });
 

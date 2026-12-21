@@ -18,6 +18,7 @@ import { sendCampaignEmail } from "../_shared/campaignNotificationEmail.ts";
 import { buildTrialNotice, planAmount } from "../_shared/trialNotice.ts";
 import { getSiteUrl } from "../_shared/siteUrl.ts";
 import { sendEmail } from "../_shared/email.ts";
+import { recordSubscriptionSource } from "../_shared/signupSource.ts";
 import { verifyStripeWebhookRequest } from "../_shared/stripeWebhookSignature.ts";
 import {
   businessProTargetFromMetadata,
@@ -732,6 +733,12 @@ async function handleSubscriptionPayment(
   // WP6 item 3: the first charge and any promotion code. After the row write,
   // never inside it; see recordCheckoutPayment.
   await recordCheckoutPayment(supabase, stripe, session, "user_subscriptions", {
+    user_id: userId,
+    stripe_subscription_id: subscriptionId,
+  });
+
+  // WEB-ADS-042: which campaign and paywall this checkout came from.
+  await recordSubscriptionSource(supabase, session.metadata ?? {}, {
     user_id: userId,
     stripe_subscription_id: subscriptionId,
   });

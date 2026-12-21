@@ -120,6 +120,7 @@ test.describe('Paid path: /pricing -> checkout -> success (WEB-CI-029 AC4)', () 
     let paid = false;
     const checkoutCalls: Array<Record<string, unknown>> = [];
     let subscriptionReadsAfterCheckout = 0;
+    const funnelRows: Array<{ event_type?: string; filters_used?: Record<string, unknown> | null }> = [];
 
     await page.route('**/auth/v1/**', (route) => {
       const url = route.request().url();
@@ -133,6 +134,9 @@ test.describe('Paid path: /pricing -> checkout -> success (WEB-CI-029 AC4)', () 
     await page.route('**/rest/v1/**', (route) => {
       const url = route.request().url();
       if (url.includes('/subscription_plans')) return json(route, PLANS);
+      if (url.includes('/user_analytics') && route.request().method() === 'POST') {
+        funnelRows.push(...[JSON.parse(route.request().postData() || '[]')].flat());
+      }
       if (url.includes('/user_subscriptions')) {
         if (paid) subscriptionReadsAfterCheckout += 1;
         return json(route, paid ? [vipSubscriptionRow()] : []);
@@ -153,10 +157,13 @@ test.describe('Paid path: /pricing -> checkout -> success (WEB-CI-029 AC4)', () 
     await page.route('**/functions/v1/create-subscription-checkout', async (route) => {
       checkoutCalls.push(JSON.parse(route.request().postData() || '{}'));
       paid = true;
-      return json(route, { url: `${baseURL}/subscription/success?session_id=cs_test_webci029` });
+      return json(route, { url: `${baseURL}/subscription/success?session_id=cs_test_webci029&from=ad_free` });
     });
 
-    await page.goto('/pricing', { waitUntil: 'domcontentloaded' });
+    // The campaign lands on another page and the paywall link carries only `from`.
+    await page.goto('/contact?utm_source=facebook', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15_000 });
+    await page.goto('/pricing?from=ad_free', { waitUntil: 'domcontentloaded' });
 
     const goVip = page.getByRole('button', { name: /go vip/i });
     await expect(goVip).toBeVisible({ timeout: 15_000 });
@@ -167,6 +174,8 @@ test.describe('Paid path: /pricing -> checkout -> success (WEB-CI-029 AC4)', () 
     expect(checkoutCalls, 'create-subscription-checkout should be called exactly once').toHaveLength(1);
     expect(checkoutCalls[0], 'the UI must send the database plan row id, not the local "vip" string')
       .toMatchObject({ planId: VIP_PLAN_ROW_ID, billingInterval: 'monthly' });
+    // WEB-ADS-042: labels only, and nothing that looks like a price.
+    expect(checkoutCalls[0].source).toEqual({ utm_source: 'facebook', from: 'ad_free' });
 
     // The success screen holds a 2s "Verifying your subscription..." state on
     // purpose, to let the webhook land, so this waits past it.
@@ -174,6 +183,18 @@ test.describe('Paid path: /pricing -> checkout -> success (WEB-CI-029 AC4)', () 
     await expect(page.getByText(/verifying your subscription/i)).toHaveCount(0);
     expect(subscriptionReadsAfterCheckout, 'entitlement must be re-read after payment, not served from cache')
       .toBeGreaterThan(0);
+
+    for (const step of ['funnel_plan_selected', 'funnel_checkout_started', 'funnel_checkout_completed']) {
+      await expect
+        .poll(() => funnelRows.find((r) => r.event_type === step)?.filters_used, { message: step })
+        .toMatchObject({ from: 'ad_free', utm_source: 'facebook' });
+    }
+    const purchases = await page.evaluate(() =>
+      ((window as unknown as { dataLayer?: ArrayLike<unknown>[] }).dataLayer ?? [])
+        .map((entry) => Array.from(entry))
+        .filter((entry) => entry[0] === 'event' && entry[1] === 'purchase'));
+    expect(purchases).toHaveLength(1);
+    expect(purchases[0][2]).toMatchObject({ transaction_id: 'cs_test_webci029' });
   });
 
   test('a signed-out reader is sent to auth instead of checkout', async ({ page }) => {
@@ -191,7 +212,7 @@ test.describe('Paid path: /pricing -> checkout -> success (WEB-CI-029 AC4)', () 
     // Yearly on purpose: the old redirect was '/auth?redirect=/pricing&plan=..&billing=..'
     // unencoded, so plan and billing became parameters of /auth and the
     // return trip to /pricing dropped both (pricing plan WP2 item 7).
-    await page.goto('/pricing?billing=yearly', { waitUntil: 'domcontentloaded' });
+    await page.goto('/pricing?billing=yearly&from=ad_free', { waitUntil: 'domcontentloaded' });
     const goVip = page.getByRole('button', { name: /go vip/i });
     await expect(goVip).toBeVisible({ timeout: 15_000 });
     await goVip.click();
@@ -203,6 +224,7 @@ test.describe('Paid path: /pricing -> checkout -> success (WEB-CI-029 AC4)', () 
     expect(back.pathname).toBe('/pricing');
     expect(back.searchParams.get('plan')).toBe('vip');
     expect(back.searchParams.get('billing'), 'the billing choice must survive sign-in').toBe('yearly');
+    expect(back.searchParams.get('from'), 'so must the paywall that sent them (WEB-ADS-042)').toBe('ad_free');
     expect(checkoutCalls, 'no checkout may be created for a signed-out reader').toHaveLength(0);
   });
 });
