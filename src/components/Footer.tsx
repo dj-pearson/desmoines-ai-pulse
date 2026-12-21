@@ -29,9 +29,11 @@ interface FooterProps {
    * (article, homepage, this weekend), so no page shows it twice.
    */
   preferredSource?: boolean;
+  /** Show the newsletter form. Off on pages with their own signup (WEB-ADS-044). */
+  newsletter?: boolean;
 }
 
-export default function Footer({ preferredSource = true }: FooterProps = {}) {
+export default function Footer({ preferredSource = true, newsletter = true }: FooterProps = {}) {
   const [email, setEmail] = useState("");
   const { subscribe, loading: isLoading } = useNewsletterSubscription();
   const { isAuthenticated } = useAuthFlags();
@@ -116,46 +118,50 @@ export default function Footer({ preferredSource = true }: FooterProps = {}) {
                 measures it. */}
               </p>
 
-              {/* Newsletter Benefit Line */}
-              <p className="text-neutral-300 text-sm mb-2 flex items-center gap-1.5">
-                {NEWSLETTER_PROMISE}
-              </p>
+              {newsletter && (
+                <>
+                  {/* Newsletter Benefit Line */}
+                  <p className="text-neutral-300 text-sm mb-2 flex items-center gap-1.5">
+                    {NEWSLETTER_PROMISE}
+                  </p>
 
-              {/* Newsletter Mini Form */}
-              <form onSubmit={handleNewsletterSubmit} className="flex gap-2 mb-2" aria-label="Newsletter subscription">
-                <label htmlFor="footer-newsletter-email" className="sr-only">Email address for newsletter</label>
-                <Input
-                  id="footer-newsletter-email"
-                  type="email"
-                  autoComplete="email"
-                  inputMode="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="bg-neutral-800 border-neutral-700 text-white placeholder:text-neutral-400 h-11"
-                  required
-                  aria-describedby="newsletter-description"
-                />
-                <span id="newsletter-description" className="sr-only">Subscribe to receive weekly updates about Des Moines events</span>
-                <Button type="submit" disabled={isLoading} size="sm" className="h-11 px-5 whitespace-nowrap">
-                  {isLoading ? NEWSLETTER_SUBMITTING_LABEL : NEWSLETTER_SUBMIT_LABEL}
-                </Button>
-              </form>
+                  {/* Newsletter Mini Form */}
+                  <form onSubmit={handleNewsletterSubmit} className="flex gap-2 mb-2" aria-label="Newsletter subscription">
+                    <label htmlFor="footer-newsletter-email" className="sr-only">Email address for newsletter</label>
+                    <Input
+                      id="footer-newsletter-email"
+                      type="email"
+                      autoComplete="email"
+                      inputMode="email"
+                      placeholder="you@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="bg-neutral-800 border-neutral-700 text-white placeholder:text-neutral-400 h-11"
+                      required
+                      aria-describedby="newsletter-description"
+                    />
+                    <span id="newsletter-description" className="sr-only">Subscribe to receive weekly updates about Des Moines events</span>
+                    <Button type="submit" disabled={isLoading} size="sm" className="h-11 px-5 whitespace-nowrap">
+                      {isLoading ? NEWSLETTER_SUBMITTING_LABEL : NEWSLETTER_SUBMIT_LABEL}
+                    </Button>
+                  </form>
 
-              {/* CAN-SPAM disclosure. Submitting starts a double opt-in; the
-                  consent_records row is written when the emailed link is
-                  confirmed, not here. */}
-              <p className="text-neutral-400 text-xs mb-1 flex items-center gap-1">
-                <SpriteIcon name="users" className="h-3 w-3" aria-hidden="true" />
-                Free forever, unsubscribe anytime.
-              </p>
-              <p className="text-neutral-400 text-[11px] mb-4 leading-snug">
-                By subscribing you agree to receive marketing emails from Des Moines Insider and acknowledge our{" "}
-                <Link to="/privacy-policy" className="underline hover:text-neutral-300">
-                  Privacy Policy
-                </Link>
-                . Every email includes a one-click unsubscribe link.
-              </p>
+                  {/* CAN-SPAM disclosure. Submitting starts a double opt-in; the
+                      consent_records row is written when the emailed link is
+                      confirmed, not here. */}
+                  <p className="text-neutral-400 text-xs mb-1 flex items-center gap-1">
+                    <SpriteIcon name="users" className="h-3 w-3" aria-hidden="true" />
+                    Free forever, unsubscribe anytime.
+                  </p>
+                  <p className="text-neutral-400 text-[11px] mb-4 leading-snug">
+                    By subscribing you agree to receive marketing emails from Des Moines Insider and acknowledge our{" "}
+                    <Link to="/privacy-policy" className="underline hover:text-neutral-300">
+                      Privacy Policy
+                    </Link>
+                    . Every email includes a one-click unsubscribe link.
+                  </p>
+                </>
+              )}
 
               {/* Social Links.
 

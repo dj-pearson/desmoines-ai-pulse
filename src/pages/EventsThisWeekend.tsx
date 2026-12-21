@@ -36,6 +36,7 @@ import {
 import NoIndexMeta from "@/components/schema/NoIndexMeta";
 import { EventsLandingLinks } from "@/components/events/EventsLandingLinks";
 import { EventLinkList, HubTopPicks } from "@/components/events/HubEventLinks";
+import { HubNewsletterSignup } from "@/components/events/HubNewsletterSignup";
 import { EVENT_AREAS } from "@/lib/eventAreas";
 import { BRAND, getCanonicalUrl } from "@/lib/brandConfig";
 import {
@@ -119,8 +120,9 @@ function ChipGroup({ label, allLabel, options, selected, onSelect }: ChipGroupPr
 }
 
 export default function EventsThisWeekend() {
-  // SEO-037: the footer's preferred-source button stays off on this page.
-  useSiteFooter({ preferredSource: false });
+  // SEO-037: the footer's preferred-source button stays off on this page, and
+  // so does its newsletter form: the signup is under the weekend's list.
+  useSiteFooter({ preferredSource: false, newsletter: false });
   // Filters live in the URL (WEB-UX-001), so a filtered weekend is shareable
   // and survives Back.
   const { getStr, setParam, setMany } = useUrlFilters();
@@ -680,6 +682,8 @@ export default function EventsThisWeekend() {
             </CardContent>
           </Card>
         )}
+
+        <HubNewsletterSignup source="weekend_hub" className="mt-8" />
 
         {/* Out of the non-empty branch (WP3 item 12): an empty or failed
             weekend still gets somewhere to go and the FAQ. */}

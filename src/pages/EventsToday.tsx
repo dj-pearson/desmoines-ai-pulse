@@ -14,6 +14,7 @@ import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { formatCount } from "@/lib/pluralize";
 import { useWeather, reorderForWeather } from "@/hooks/useWeather";
 import { useNow } from "@/hooks/useNow";
+import { useSiteFooter } from "@/hooks/useSiteFooter";
 import {
   useEventLanding,
   useWindowIndoorFlags,
@@ -26,6 +27,7 @@ import {
 import NoIndexMeta from "@/components/schema/NoIndexMeta";
 import { EventsLandingLinks } from "@/components/events/EventsLandingLinks";
 import { EventLinkList, HubTopPicks } from "@/components/events/HubEventLinks";
+import { HubNewsletterSignup } from "@/components/events/HubNewsletterSignup";
 import { useLatestWeekendArticle } from "@/hooks/useLatestWeekendArticle";
 import { hubTopPicks, todayHeadline } from "@/lib/eventHubSummary";
 import { EVENING_START_HOUR } from "@/lib/tonightTime";
@@ -47,6 +49,8 @@ const FETCH_LIMIT = 200;
 const EMPTY: LandingEvent[] = [];
 
 export default function EventsToday() {
+  // The signup is under the results, so the footer drops its form (WEB-ADS-044).
+  useSiteFooter({ newsletter: false });
   /**
    * WEB-SEO-031: this was a useState/useEffect fetch, and PrerenderSignal
    * (which counts TanStack queries in flight) could not see it, so the
@@ -356,6 +360,8 @@ export default function EventsToday() {
             </CardContent>
           </Card>
         )}
+
+        <HubNewsletterSignup source="today_hub" className="my-8" />
 
         <Card className="mb-8">
           <CardHeader>

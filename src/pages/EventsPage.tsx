@@ -24,6 +24,7 @@ import { EventsStickyBar } from "@/components/events/EventsStickyBar";
 import { TonightStrip } from "@/components/events/TonightStrip";
 import { DayGroupedList } from "@/components/events/DayGroupedList";
 import { EventsHubHero } from "@/components/events/EventsHubHero";
+import { HubNewsletterSignup } from "@/components/events/HubNewsletterSignup";
 import { hubSummary } from "@/lib/eventHubSummary";
 import { buildHubFaqs } from "@/components/events/eventsHubFaqs";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -35,6 +36,7 @@ import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { useToast } from "@/hooks/use-toast";
 import { useBatchEventSocialGroups } from "@/hooks/useBatchEventSocial";
 import { useNow } from "@/hooks/useNow";
+import { useSiteFooter } from "@/hooks/useSiteFooter";
 import { useAnnounce } from "@/hooks/use-announce";
 import { useFilterKeyboardShortcuts } from "@/hooks/useFilterKeyboardShortcuts";
 import { useEventsMapData } from "@/hooks/useEventsMapData";
@@ -91,6 +93,8 @@ type Origin = { latitude: number; longitude: number };
 const HUB_FAQS = buildHubFaqs();
 
 export default function EventsPage() {
+  // The signup is under the results, so the footer drops its form (WEB-ADS-044).
+  useSiteFooter({ newsletter: false });
   const navigate = useNavigate();
   const { hash } = useLocation();
   const isMobile = useIsMobile();
@@ -948,6 +952,8 @@ export default function EventsPage() {
               </div>
             </EmptyState>
           )}
+
+          <HubNewsletterSignup source="events_hub" className="mt-10" />
         </div>
 
         <div className="bg-muted/10 py-6">

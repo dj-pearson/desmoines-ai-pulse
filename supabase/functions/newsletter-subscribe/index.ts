@@ -87,6 +87,9 @@ const ALLOWED_SOURCES = [
   "confirm_page",
   "reminder_notice",
   "unsubscribe_page",
+  "weekend_hub",
+  "today_hub",
+  "events_hub",
 ];
 
 function buildConfirmEmail(email: string, confirmUrl: string, firstName: string | null) {
