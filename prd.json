@@ -8794,7 +8794,9 @@
       ],
       "priority": 3,
       "passes": false,
-      "notes": "Filed 2026-09-02 from the codebase audit on claude/codebase-audit-prd-k01kxz. Evidence is from the working tree; production was not probed (no Supabase credentials in the container)."
+      "notes": "Filed 2026-09-02 from the codebase audit on claude/codebase-audit-prd-k01kxz. Evidence is from the working tree; production was not probed (no Supabase credentials in the container).",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 7
     },
     {
       "id": "WEB-CI-028",
@@ -9713,7 +9715,9 @@
       ],
       "priority": 0.05,
       "passes": false,
-      "notes": "COMPETITIVE RATIONALE: Axios Des Moines runs a daily ad-backed newsletter (https://www.axios.com/local/des-moines/2026/02/09/1-fun-thing-we-re-5-years-old); 6AM City reports most of its revenue from local-business advertising across ~400 newsletters (https://www.amediaoperator.com/news/6am-citys-secret-weapon-400-newsletters-with-no-staff/). Neither is shown to target sponsors by issue content. CRITIC FIXES: the draft told the builder to remove a hardcoded '15K+ Newsletter Subscribers' claim from Advertise.tsx; no such string exists there, so that AC was replaced with adding the measured figure. The draft also said 'priced per issue' as if the pricing authority supported it; it is per day. DEPENDS ON: WEB-OPS-007 (the digest send is a pg_cron job, and 57 of 61 jobs had never succeeded), WEB-ADS-006 (creative auto-review never runs), WEB-ADS-010/011 and GM card a222e9bf (purchase path proven by one real purchase). SIZE: M. SUCCESS METRIC: first paid issue within 60 days of launch; then share of issues sold per month and revenue per issue, reported against the measured subscriber count."
+      "notes": "COMPETITIVE RATIONALE: Axios Des Moines runs a daily ad-backed newsletter (https://www.axios.com/local/des-moines/2026/02/09/1-fun-thing-we-re-5-years-old); 6AM City reports most of its revenue from local-business advertising across ~400 newsletters (https://www.amediaoperator.com/news/6am-citys-secret-weapon-400-newsletters-with-no-staff/). Neither is shown to target sponsors by issue content. CRITIC FIXES: the draft told the builder to remove a hardcoded '15K+ Newsletter Subscribers' claim from Advertise.tsx; no such string exists there, so that AC was replaced with adding the measured figure. The draft also said 'priced per issue' as if the pricing authority supported it; it is per day. DEPENDS ON: WEB-OPS-007 (the digest send is a pg_cron job, and 57 of 61 jobs had never succeeded), WEB-ADS-006 (creative auto-review never runs), WEB-ADS-010/011 and GM card a222e9bf (purchase path proven by one real purchase). SIZE: M. SUCCESS METRIC: first paid issue within 60 days of launch; then share of issues sold per month and revenue per issue, reported against the measured subscriber count.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 6
     },
     {
       "id": "LEAP-002",
@@ -9745,7 +9749,9 @@
       ],
       "priority": 0.14,
       "passes": false,
-      "notes": "COMPETITIVE RATIONALE: 80/35 cancelled (https://littlevillagemag.com/80-35-officially-canceled-after-nearly-20-years-in-des-moines/); Catch Des Moines offers 'Submit Your Event' with no embed (https://www.catchdesmoines.com/events/). Owning the organizer relationship completes the event graph, which Google Ask Maps lacks for small and suburban events. CRITIC FIX: dropped the draft's 'Do515 may have stopped resolving', which was unverified. This is the supply side LEAP-004 (ticketing) and LEAP-012 (white-label calendars) build on. SIZE: L. SUCCESS METRIC: active organizer accounts, active embeds, referral sessions per month, and share of weekend events that arrived by direct organizer submission."
+      "notes": "COMPETITIVE RATIONALE: 80/35 cancelled (https://littlevillagemag.com/80-35-officially-canceled-after-nearly-20-years-in-des-moines/); Catch Des Moines offers 'Submit Your Event' with no embed (https://www.catchdesmoines.com/events/). Owning the organizer relationship completes the event graph, which Google Ask Maps lacks for small and suburban events. CRITIC FIX: dropped the draft's 'Do515 may have stopped resolving', which was unverified. This is the supply side LEAP-004 (ticketing) and LEAP-012 (white-label calendars) build on. SIZE: L. SUCCESS METRIC: active organizer accounts, active embeds, referral sessions per month, and share of weekend events that arrived by direct organizer submission.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 4
     },
     {
       "id": "LEAP-004",
@@ -14687,7 +14693,9 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Found 2026-11-16 by the platform deep dive (marketing-growth auditor); impact high, effort M. Not a duplicate: WEB-ADS-016 carries UTM to newsletter rows only. WEB-ADS-021 tags invite links. WEB-ADS-027 adds advertiser funnel steps. WEB-QA-026 fixed funnel insert failures. None carries source to accounts, subscriptions or Stripe, and none adds GA4 conversion events (the GA4 stories, WEB-LEGAL-001/009, are about consent)."
+      "notes": "Found 2026-11-16 by the platform deep dive (marketing-growth auditor); impact high, effort M. Not a duplicate: WEB-ADS-016 carries UTM to newsletter rows only. WEB-ADS-021 tags invite links. WEB-ADS-027 adds advertiser funnel steps. WEB-QA-026 fixed funnel insert failures. None carries source to accounts, subscriptions or Stripe, and none adds GA4 conversion events (the GA4 stories, WEB-LEGAL-001/009, are about consent).",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 9
     },
     {
       "id": "WEB-ADS-043",
@@ -14726,7 +14734,9 @@
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Found 2026-11-16 by the platform deep dive (marketing-growth auditor); impact medium, effort S. Not a duplicate: WEB-ADS-016/017/031/033 changed attribution, success copy, the confirm page and the source column. WEB-FEAT-019 fixed double opt-in. WEB-UX-037 measures the footer height but proposes no capture. No story places a signup on the hub/landing pages."
+      "notes": "Found 2026-11-16 by the platform deep dive (marketing-growth auditor); impact medium, effort S. Not a duplicate: WEB-ADS-016/017/031/033 changed attribution, success copy, the confirm page and the source column. WEB-FEAT-019 fixed double opt-in. WEB-UX-037 measures the footer height but proposes no capture. No story places a signup on the hub/landing pages.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 6
     },
     {
       "id": "WEB-BE-061",
@@ -15309,7 +15319,9 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #483. The anon key cannot read the migration ledger, so decide how the check reads it (a SECURITY DEFINER RPC returning only the newest version is one option; a probe of a sentinel column per migration batch is another) and record the choice. Depends on nothing; pairs with WEB-CI-041."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #483. The anon key cannot read the migration ledger, so decide how the check reads it (a SECURITY DEFINER RPC returning only the newest version is one option; a probe of a sentinel column per migration batch is another) and record the choice. Depends on nothing; pairs with WEB-CI-041.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 10
     },
     {
       "id": "WEB-OPS-027",
@@ -15339,7 +15351,9 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. Measured with gh run list --workflow event-crawler.yml. Runs in GitHub Actions, so it does not wait on WEB-CI-041. Related: WEB-OPS-028 (alerting). 2026-12-19: cause named from run 50485212566: 'Page.goto: Timeout 30000ms exceeded' while waiting for networkidle on /events/ page 1, then 'No HTML returned for page 1', then TypeError at main() writing GITHUB_OUTPUT from None. Not a block or markup change: the 12-18 run with the same code was green. Fix: the listing waits for domcontentloaded plus a 4s render delay, 3 attempts (45s/60s/90s timeouts, 15s and 45s backoff), then a plain urllib fetch kept only if it holds event links; main() writes outputs (crawl_status=listing_failed) when run() returns None. crawlers/test_listing_fetch.py covers retry, plain fallback, rejection of a linkless page and the None path, and runs in the workflow's no-dependency block. Still open: two consecutive green scheduled runs after this reaches main."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. Measured with gh run list --workflow event-crawler.yml. Runs in GitHub Actions, so it does not wait on WEB-CI-041. Related: WEB-OPS-028 (alerting). 2026-12-19: cause named from run 50485212566: 'Page.goto: Timeout 30000ms exceeded' while waiting for networkidle on /events/ page 1, then 'No HTML returned for page 1', then TypeError at main() writing GITHUB_OUTPUT from None. Not a block or markup change: the 12-18 run with the same code was green. Fix: the listing waits for domcontentloaded plus a 4s render delay, 3 attempts (45s/60s/90s timeouts, 15s and 45s backoff), then a plain urllib fetch kept only if it holds event links; main() writes outputs (crawl_status=listing_failed) when run() returns None. crawlers/test_listing_fetch.py covers retry, plain fallback, rejection of a linkless page and the None path, and runs in the workflow's no-dependency block. Still open: two consecutive green scheduled runs after this reaches main.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 4
     },
     {
       "id": "WEB-OPS-028",
@@ -15353,7 +15367,9 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. The weekend-article header already says SUPABASE_DB_URL is 'NOT set yet' (SEO-035), so check whether that was a deliberate hold before filing. 2026-12-19: the event crawler half is done: a failed run opens or comments on one agent-work issue titled 'Daily event crawler is failing (WEB-OPS-028)' and a green run closes it. weekend-article, stale-openings-check and the workflow inventory are still open."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #484. The weekend-article header already says SUPABASE_DB_URL is 'NOT set yet' (SEO-035), so check whether that was a deliberate hold before filing. 2026-12-19: the event crawler half is done: a failed run opens or comments on one agent-work issue titled 'Daily event crawler is failing (WEB-OPS-028)' and a green run closes it. weekend-article, stale-openings-check and the workflow inventory are still open.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 10
     },
     {
       "id": "WEB-BE-079",
@@ -15367,7 +15383,9 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #485. Counts measured with anon PostgREST reads on 2026-11-29. Do this BEFORE WEB-BE-080: keying the lifecycle on end_date while the 2028 values exist would keep those rows forever. The data repair writes to production and needs the owner's approval. 2026-12-19, slice 1 of 2: the rule is supabase/functions/_shared/eventEndDateRule.json (maxSpanDays 14; Festival category or an exhibit/festival/fair/season title word keeps a longer span), applied at ingest by crawlers/event_detail.py event_end_date(). Only the Python crawler writes end_date today; no Deno ingest path does, so there is no Deno caller yet and the JSON is where one would read it. Shared cases in the JSON run in crawlers/test_event_detail.py (weekly series dropped, three-day festival kept, three-month exhibit kept, plus a counter-assertion). An unreadable rule file falls back to a stricter built-in rule, because crawlers/Dockerfile copies crawlers/ only. Slice 2: scripts/web-be-079-repair-series-end-dates.sql has a preview (count, sample, and the long-span rows the rule keeps) and a commented, backed-up repair. NOT RUN: it writes to production and waits on the owner. Then WEB-BE-080. 2026-12-19, rule version 2: a flat 14-day cut would have dropped the end date of Photos with Santa (daily for 27 days) and month-long holiday pop-ups. Production descriptions say 'Recurring daily until ...' or 'Recurring weekly on ...'. Now: up to 14 days kept; Festival or exhibit/festival/fair/season title kept at any span; a weekly/monthly description or a weekday plural in the title drops it; anything else kept up to 120 days. Ported to TypeScript in _shared/eventEndDateRule.ts; the JSON cases run against Python, TypeScript and the repair SQL (pg_temp.keeps_end_date, 0 mismatches on 13 cases). Estimate from anon reads: the repair would null 108 end dates and keep 676. The column is original_description; events has no description column."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #485. Counts measured with anon PostgREST reads on 2026-11-29. Do this BEFORE WEB-BE-080: keying the lifecycle on end_date while the 2028 values exist would keep those rows forever. The data repair writes to production and needs the owner's approval. 2026-12-19, slice 1 of 2: the rule is supabase/functions/_shared/eventEndDateRule.json (maxSpanDays 14; Festival category or an exhibit/festival/fair/season title word keeps a longer span), applied at ingest by crawlers/event_detail.py event_end_date(). Only the Python crawler writes end_date today; no Deno ingest path does, so there is no Deno caller yet and the JSON is where one would read it. Shared cases in the JSON run in crawlers/test_event_detail.py (weekly series dropped, three-day festival kept, three-month exhibit kept, plus a counter-assertion). An unreadable rule file falls back to a stricter built-in rule, because crawlers/Dockerfile copies crawlers/ only. Slice 2: scripts/web-be-079-repair-series-end-dates.sql has a preview (count, sample, and the long-span rows the rule keeps) and a commented, backed-up repair. NOT RUN: it writes to production and waits on the owner. Then WEB-BE-080. 2026-12-19, rule version 2: a flat 14-day cut would have dropped the end date of Photos with Santa (daily for 27 days) and month-long holiday pop-ups. Production descriptions say 'Recurring daily until ...' or 'Recurring weekly on ...'. Now: up to 14 days kept; Festival or exhibit/festival/fair/season title kept at any span; a weekly/monthly description or a weekday plural in the title drops it; anything else kept up to 120 days. Ported to TypeScript in _shared/eventEndDateRule.ts; the JSON cases run against Python, TypeScript and the repair SQL (pg_temp.keeps_end_date, 0 mismatches on 13 cases). Estimate from anon reads: the repair would null 108 end dates and keep 676. The column is original_description; events has no description column.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 3
     },
     {
       "id": "WEB-BE-080",
@@ -15395,7 +15413,9 @@
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #486. Counts measured 2026-11-29. The exact regex that picks up the cookieyes link was reasoned from code, not reproduced; reproduce it first. Related: validate-source-urls-weekly checks that links resolve, which a cookie vendor's page does."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #486. Counts measured 2026-11-29. The exact regex that picks up the cookieyes link was reasoned from code, not reproduced; reproduce it first. Related: validate-source-urls-weekly checks that links resolve, which a cookie vendor's page does.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 5
     },
     {
       "id": "WEB-BE-082",
@@ -15410,7 +15430,9 @@
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #487. Depends on WEB-OPS-027: events.source_detail_url returns 42703 in production today. Related to the trap note on WEB-BE-060. A new status field shown to older mobile binaries must be additive (see Backward Compatibility in CLAUDE.md). Update 2026-11-29: WEB-OPS-027 is done, the migrations are applied. 2026-12-19, slice 1 (running-event copies; the reschedule, status and locked-field criteria are still open). Measured with anon reads: 364 visible running rows for 81 events; /events/today listed Photos with Santa 7 times. Cause: Catch Des Moines lists an ongoing event under every day it runs, and both writers keyed identity on title + venue + day. Fix: tier 5 in _shared/eventDedup.ts (covered_by_running_event; loadExistingEvents now also reads rows running into the window) and the same check in crawlers/catchdesmoines_crawler.py (_check_duplicate second read, plus an in-run set). Both require the matched row's end to pass the WEB-BE-079 end-date rule, so a trivia night still carrying a 2028 series end does not swallow later weeks. The crawler now writes source_detail_url. Tests: existingEvents.test.ts tier-5 block, eventEndDateRule.test.ts, crawlers/test_running_events.py (in event-crawler.yml), each with a counter case and a negative control seen failing. Cleanup: scripts/web-be-082-merge-running-event-copies.sql, merges copies through merge_duplicate_content (reversible with unmerge_content). Estimate from anon reads 2026-12-19: 401 copies across 77 events. Fixture run on Postgres 16: 8 copies merged into 2 events, weekly series and one-off shows untouched, re-run a no-op. NOT RUN: writes to production, waits on the owner."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #487. Depends on WEB-OPS-027: events.source_detail_url returns 42703 in production today. Related to the trap note on WEB-BE-060. A new status field shown to older mobile binaries must be additive (see Backward Compatibility in CLAUDE.md). Update 2026-11-29: WEB-OPS-027 is done, the migrations are applied. 2026-12-19, slice 1 (running-event copies; the reschedule, status and locked-field criteria are still open). Measured with anon reads: 364 visible running rows for 81 events; /events/today listed Photos with Santa 7 times. Cause: Catch Des Moines lists an ongoing event under every day it runs, and both writers keyed identity on title + venue + day. Fix: tier 5 in _shared/eventDedup.ts (covered_by_running_event; loadExistingEvents now also reads rows running into the window) and the same check in crawlers/catchdesmoines_crawler.py (_check_duplicate second read, plus an in-run set). Both require the matched row's end to pass the WEB-BE-079 end-date rule, so a trivia night still carrying a 2028 series end does not swallow later weeks. The crawler now writes source_detail_url. Tests: existingEvents.test.ts tier-5 block, eventEndDateRule.test.ts, crawlers/test_running_events.py (in event-crawler.yml), each with a counter case and a negative control seen failing. Cleanup: scripts/web-be-082-merge-running-event-copies.sql, merges copies through merge_duplicate_content (reversible with unmerge_content). Estimate from anon reads 2026-12-19: 401 copies across 77 events. Fixture run on Postgres 16: 8 copies merged into 2 events, weekly series and one-off shows untouched, re-run a no-op. NOT RUN: writes to production, waits on the owner.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 3
     },
     {
       "id": "WEB-BE-083",
@@ -15424,7 +15446,9 @@
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #488. Counts measured 2026-11-29. Code change is in supabase/functions/_shared/knownVenues.ts, so it reaches production only after WEB-CI-041."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #488. Counts measured 2026-11-29. Code change is in supabase/functions/_shared/knownVenues.ts, so it reaches production only after WEB-CI-041.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 5
     },
     {
       "id": "WEB-BE-084",
@@ -15438,7 +15462,9 @@
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #488. Counts measured 2026-11-29. Price storage depends on WEB-OPS-027 (events.price_min returns 42703). Check SeatGeek's terms for image use before reusing performer images. Update 2026-11-29: WEB-OPS-027 is done, the migrations are applied."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #488. Counts measured 2026-11-29. Price storage depends on WEB-OPS-027 (events.price_min returns 42703). Check SeatGeek's terms for image use before reusing performer images. Update 2026-11-29: WEB-OPS-027 is done, the migrations are applied.",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 5
     },
     {
       "id": "WEB-BE-085",
@@ -15499,7 +15525,9 @@
       ],
       "priority": 2,
       "passes": false,
-      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. WEB-OPS-027 is done (2026-11-29); the do-not-ingest list is restaurant_blacklist, which exists in production. An earlier version of this story named a restaurant_do_not_ingest table that does not exist. State the Places cost per weekly run as measured or as an estimate. Extends WEB-BE-073 ('discovery pass open')."
+      "notes": "Filed 2026-11-29 from the platform audit. GitHub issue #490. WEB-OPS-027 is done (2026-11-29); the do-not-ingest list is restaurant_blacklist, which exists in production. An earlier version of this story named a restaurant_do_not_ingest table that does not exist. State the Places cost per weekly run as measured or as an estimate. Extends WEB-BE-073 ('discovery pass open').",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 8
     },
     {
       "id": "WEB-BE-089",
@@ -16132,7 +16160,9 @@
       "priority": 1,
       "passes": false,
       "notes": "Filed 2026-12-06 from the production-readiness audit (ops pass). Static review of the repo; nothing was checked against production. Confidence: high. Related: AOS-MAINT-003, WEB-SEC-016, WEB-OPS-007, WEB-CI-042.",
-      "lane": "reliability"
+      "lane": "reliability",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 10
     },
     {
       "id": "WEB-OPS-032",
@@ -16149,7 +16179,9 @@
       "priority": 1,
       "passes": false,
       "notes": "Filed 2026-12-06 from the production-readiness audit (ops pass). Static review of the repo; nothing was checked against production. Confidence: high. Related: AOS-MAINT-001, WEB-AUTO-001, WEB-OPS-007, WEB-OPS-028, WEB-OPS-025.",
-      "lane": "reliability"
+      "lane": "reliability",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 10
     },
     {
       "id": "WEB-OPS-033",
@@ -16543,7 +16575,9 @@
       "priority": 2,
       "passes": false,
       "notes": "Filed 2026-12-06 from the production-readiness audit (ops pass). Static review of the repo; nothing was checked against production. Confidence: high. Related: WEB-OPS-007, WEB-OPS-028, WEB-CI-042, AOS-SEC-006.",
-      "lane": "reliability"
+      "lane": "reliability",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 10
     },
     {
       "id": "WEB-CI-048",
@@ -16575,7 +16609,9 @@
       "priority": 2,
       "passes": false,
       "notes": "Filed 2026-12-06 from the production-readiness audit (ops pass). Static review of the repo; nothing was checked against production. Confidence: high. Related: WEB-OPS-020, WEB-SEC-035, WEB-CI-041, WEB-SEO-021.",
-      "lane": "reliability"
+      "lane": "reliability",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 2
     },
     {
       "id": "WEB-OPS-038",
@@ -17866,6 +17902,130 @@
       "passes": false,
       "notes": "Filed 2026-12-06 from the production-readiness audit (frontend pass). Static review of the repo; nothing was checked against production. Confidence: high. Related: WEB-QUAL-020, WEB-QUAL-013, WEB-UX-072, WEB-QA-045, WEB-CI-035.",
       "lane": "reliability"
+    },
+    {
+      "id": "WEB-SEC-112",
+      "title": "The leaked service_role key can be revoked without breaking the shipped mobile apps, but nothing in the repo is ready for that path",
+      "description": "A live service_role key sits in this public repo's history (issue #478). The issue frames the choice as rotate now and break the installed apps, or wait for the server move. Supabase's newer publishable and secret keys may work alongside the legacy pair, which would let new app builds ship on a publishable key first and the legacy pair be disabled afterwards.",
+      "acceptanceCriteria": [
+        "Supabase's current documentation is read and cited for: whether new and legacy keys work at the same time, what disabling legacy keys does to signed-in users, and what edge functions and pg_cron callers with verify_jwt need",
+        "Every place that holds or assumes a legacy anon or service_role JWT is listed (web build, Pages middleware, workflows, edge functions, cron and Vault, crawler, iOS, Android, scripts) with file:line",
+        "Code that parses the key as a JWT or sends a publishable or secret key as a Bearer token where Supabase rejects it is fixed so both key formats work, with tests",
+        "docs/SECRETS_ROTATION.md holds an ordered runbook that names which step ends the exposure and what each step breaks",
+        "Owner: issue #478 is completed and its check prints 401 for every old key"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-12-21 from the top-10 impact review. The leaked key was measured live on 2026-11-17 in #478 and not retested. Never print a key, and never call production with one found in history. Related: WEB-SEC-093.",
+      "lane": "security",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 1
+    },
+    {
+      "id": "WEB-OPS-047",
+      "title": "The daily prerender rebuild has reported success on every run while never deploying, because its secret is unset",
+      "description": "prerender-rebuild.yml prints a warning and exits 0 when CLOUDFLARE_DEPLOY_HOOK_URL is missing. All 40 runs read on 2026-12-21 are green; the two whose logs were read (50301013853, 50806800894) say the secret is not set. /events/today still served December 20 to crawlers at 22:49 UTC on December 21.",
+      "acceptanceCriteria": [
+        "A run with no hook secret fails, and the message names issue #507",
+        "After a rebuild is triggered, a step waits for the new build and checks that /events/today carries today's Central date; a stale page fails the run",
+        "A failed run opens or comments on one issue and a green run closes it, reusing the event-crawler pattern rather than copying it",
+        "The date check has a unit test with a stale page that must fail and a fresh page that must pass",
+        "Owner: #507 is done and one scheduled run is green with the date check passing"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-12-21 from the top-10 impact review. Owner issue: #507. Overlaps WEB-OPS-037, whose broader post-deploy probe can reuse this script. Unblocks SEO-035 and WEB-SEO-011.",
+      "lane": "reliability",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 2
+    },
+    {
+      "id": "WEB-SEO-081",
+      "title": "One running event takes a sitemap URL and a prerender slot for every day it was crawled, so 424 event pages went unrendered",
+      "description": "Measured 2026-12-21: sitemap-events.xml has 1,056 event URLs, 632 of them with a start date in the past, covering 233 distinct titles. 687 visible running rows cover 80 title and venue pairs. The same day's CI build rendered 1,495 routes and left 424 events over budget.",
+      "acceptanceCriteria": [
+        "Every sitemap writer lists one URL per running event (same normalized title and venue, overlapping date range), using one shared rule",
+        "Separate performances on separate days keep their own URLs; a test covers a running exhibit, a weekly series and a three-night show",
+        "Copies left out of the sitemap point their canonical at the kept URL or keep working; no live URL starts to 404",
+        "The before and after URL counts are measured against production data with anon reads and recorded",
+        "Owner approves the two existing repair scripts (WEB-BE-079, WEB-BE-082) after seeing preview counts"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-12-21 from the top-10 impact review. Works before the data repair and stays as the guard afterwards. The writers were fixed on 2026-12-19 (WEB-BE-082 slice 1).",
+      "lane": "seo-geo",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 3
+    },
+    {
+      "id": "WEB-BE-105",
+      "title": "The Catch Des Moines crawler can stop on a robots.txt refusal without recording what it read",
+      "description": "Run 50796830815 (2026-12-21) logged 'robots.txt disallows /events/' and aborted. The same file read from another network that day allows everything except /plugins/crm/count/. The log does not hold the body, so nobody can tell a real refusal from a different file served to the runner. 20 of the last 30 runs failed, most on page timeouts.",
+      "acceptanceCriteria": [
+        "When robots.txt refuses a page, the run logs the status, content type and first 500 characters of the file and records crawl_status=robots_disallowed, separate from listing_failed",
+        "A refusal is still honoured: no fetch, no user-agent change and no alternate route around it",
+        "The issue comment for a failed run names which of the three causes applied (robots, timeout, no event links)",
+        "Tests cover a refusal, an allow and an unreadable file",
+        "The options for a sanctioned feed from Catch Des Moines are written up for the owner in the notes"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-12-21 from the top-10 impact review. The cause is unknown. That the site answers GitHub's network differently is a guess. Related: WEB-BE-078, WEB-OPS-028, WEB-SEC-024.",
+      "lane": "events",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 4
+    },
+    {
+      "id": "WEB-BE-106",
+      "title": "Upcoming events lean on SeatGeek: 224 of 463, and December 26 has one event starting",
+      "description": "Measured 2026-12-21 with anon reads. 32 upcoming rows link to catchdesmoines.com. Venues that publish their own calendar are the supply that does not depend on one crawler.",
+      "acceptanceCriteria": [
+        "A table ranks metro venues with a public calendar we do not ingest, with the feed type (iCal, JSON-LD, Tribe, other), what robots.txt says and events found",
+        "The best two or more are ingested through the existing domain-adapter pattern, with a trimmed real fixture each",
+        "New rows get coordinates through findKnownVenue and pass the shared dedup",
+        "Upcoming events by source are recorded before and after"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-12-21 from the top-10 impact review. Only sources whose robots.txt allows it. Organizer publishing is LEAP-003.",
+      "lane": "events",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 4
+    },
+    {
+      "id": "WEB-FEAT-105",
+      "title": "Ticket and table links earn nothing: 0 of 224 SeatGeek links are tagged and no restaurant has a direct booking link",
+      "description": "Measured 2026-12-21: no SeatGeek URL carries an affiliate id, 113 open restaurants are marked reservable and reservation_url is null on every row.",
+      "acceptanceCriteria": [
+        "One server-side or shared helper adds the SeatGeek partner id from configuration when it is set and leaves the URL alone when it is not; the parameter name is cited from SeatGeek's partner documentation",
+        "A tagged link shows the same affiliate disclosure as the Ticketmaster link",
+        "Admin can work through reservable restaurants with no booking link and save the URL and provider, with the URL checked against known booking hosts",
+        "Outbound ticket and booking clicks are recorded with the kind of link and whether it was tagged",
+        "Owner: a SeatGeek partner account exists and its id is configured"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-12-21 from the top-10 impact review. No booking URL is guessed or generated. Related: WEB-FEAT-021 (hotels), WEB-FEAT-024.",
+      "lane": "features",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 7
+    },
+    {
+      "id": "WEB-CI-058",
+      "title": "A release PR with no version in its title merges and then fails to tag, so production has no release record",
+      "description": "PR #505 merged into main on 2026-12-20 without a version. release-tag.yml then failed with 'has no version and the repo has no v* tag to bump', and the repo still has no v* tag.",
+      "acceptanceCriteria": [
+        "A check on PRs into main fails when a release PR's title does not match 'Release vX.Y.Z' or the version is already tagged; hotfix/* heads follow the documented patch rule",
+        "The title parser is shared with release-tag.yml rather than written twice",
+        "Tests cover a good title, a missing version, a reused version and a hotfix head",
+        "The message says what to retitle the PR to"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": "Filed 2026-12-21 from the top-10 impact review. The sharing release (WEB-SHARE-*) with its six additive migrations is the next one to cut. Opening it is /release; merging it is the owner's call.",
+      "lane": "reliability",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 9
     }
   ]
 }
