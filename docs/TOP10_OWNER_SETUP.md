@@ -31,7 +31,7 @@ Links used below:
 2. Decide on restaurant discovery. `20261221080011` starts a weekly Google Places
    sweep, estimated at $6.40 a week once the free allowance is used. To leave it
    off, tell the agent before step 3.
-3. Run `supabase db push`. It applies 27 migrations, in filename order. Do it
+3. Run `supabase db push`. It applies 28 migrations, in filename order. Do it
    before merging, and merge within two days: a job added by `20261224100010`
    starts two days later and needs the new code.
 4. Merge the release PR with a merge commit.

@@ -18099,6 +18099,22 @@
       "passes": false,
       "notes": "Filed 2026-12-22, found during top-10 round 5. Not part of the top-10 initiative. Relevant once 20261224100010 is applied.",
       "lane": "events"
+    },
+    {
+      "id": "WEB-SEC-114",
+      "title": "The public key could run event deletion, content merge, moderation and maintenance functions",
+      "description": "Supabase's default privileges grant anon EXECUTE on every new function in public, and these migrations revoked PUBLIC only. Their guard, IF auth.uid() IS NOT NULL AND NOT is_admin(), lets a caller with no session through. The owner confirmed on 2026-12-22 that anon had EXECUTE on archive_and_purge_events and on 19 more functions that a visitor has no use for.",
+      "acceptanceCriteria": [
+        "anon has no EXECUTE on the lifecycle, merge, moderation and maintenance functions",
+        "Admin screens still merge, dismiss and moderate",
+        "A test fails if a later migration grants one back or recreates it",
+        "The migration is applied in production and the list query returns only functions meant for visitors",
+        "New functions stop getting the anon grant by default, or a check fails when one does"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Filed 2026-12-22. The owner ran the revoke for the three lifecycle functions that day (anon now false); event_archive shows no early deletions in the last 30 days it has rows for. 20261224180010 covers the other 19. Open: the last criterion, and update_content_rating_aggregate, which exists in production and in no migration.",
+      "lane": "security"
     }
   ]
 }
