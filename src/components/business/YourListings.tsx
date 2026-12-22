@@ -10,6 +10,7 @@ import { ListingStatsPanel } from "@/components/business/ListingStatsPanel";
 import { OwnerHoursForm } from "@/components/business/OwnerHoursForm";
 import { OwnerPhotoUpload } from "@/components/business/OwnerPhotoUpload";
 import { OwnerStatusReport } from "@/components/business/OwnerStatusReport";
+import { VenueEmbedCode } from "@/components/business/VenueEmbedCode";
 import {
   useListingSearch,
   publishesDirectly,
@@ -108,6 +109,10 @@ function ClaimRow({ claim }: { claim: MyBusinessClaim }) {
         <div className="mt-4 max-w-3xl">
           <ListingStatsPanel listingType={claim.listing_type} listingId={claim.listing_id} />
         </div>
+      )}
+
+      {verified && claim.listing_type === "venue" && claim.listing && (
+        <VenueEmbedCode venueId={claim.listing_id} venueName={claim.listing.name} />
       )}
 
       {verified && editing && claim.listing && (

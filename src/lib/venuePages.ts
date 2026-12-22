@@ -20,9 +20,11 @@
  * venue. Nobody verified those figures, and SEO-018 names seating capacity as
  * a field not to assert, so it is neither rendered nor emitted.
  */
-import { BRAND } from "@/lib/brandConfig";
-import { coordinatesOf, rankByDistance } from "@/lib/hotelsNear";
-import { sanitizePostgrestPattern } from "@/lib/postgrestPattern";
+// Relative on purpose: functions/embed bundles this file, and the Pages
+// Functions bundler does not read the "@/" alias.
+import { BRAND } from "./brandConfig";
+import { coordinatesOf, rankByDistance } from "./hotelsNear";
+import { sanitizePostgrestPattern } from "./postgrestPattern";
 
 export interface VenueLike {
   name: string;
