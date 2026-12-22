@@ -183,3 +183,5 @@ that lock as the remote branch `loops-lock`.
 | 2026-12-22 | claude/trusting-goldberg-yiodkf | top10-2026-12 initiative, assigned stories (WEB-BE-106, WEB-BE-082, LEAP-001, LEAP-003, WEB-FEAT-021, WEB-SEC-112, WEB-BE-083, WEB-BE-088) | 8 commits, all landed clean; none closed, what is left waits on the release and the owner (docs/TOP10_OWNER_SETUP.md). Two follow-up commits for review findings. Filed WEB-BE-107 to 110. validate exit 0, vitest 4466/4466, Deno lane 234/234, offline suites 115/115. Never run `deno test` outside run-deno-lane.mjs without --frozen: it rewrote deno.lock |
 
 Round 4 smoke (2026-12-22): 933 passed, 7 failed, 2 skipped while the round 5 agents shared the machine. Two failures were real (the event_status lookup is a second events request on /music and /sports; the spec now allows exactly that one). Three were Chrome killed for lack of memory, one a race in events-near-me.spec.ts, fixed, one the /events filter bar measured before it had slid away. All 7 pass on rerun. Run smoke after the agents finish, not beside them.
+
+Round 5 smoke (2026-12-22): 943 passed, 0 failed, 2 skipped, run after the agents finished.
