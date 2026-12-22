@@ -33,6 +33,7 @@
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BASELINE = join(ROOT, 'edge-deploy-baseline.json');
@@ -78,7 +79,7 @@ async function isDeployed(slug: string): Promise<boolean> {
   try {
     const res = await fetch(`${URL_}/functions/v1/${slug}`, {
       method: 'OPTIONS',
-      headers: { apikey: KEY!, Authorization: `Bearer ${KEY}` },
+      headers: supabaseKeyHeaders(KEY!),
       // Do NOT follow redirects. oauth-callback answers with a 302 to an
       // admin page that itself 404s, so following the chain reports a
       // deployed function as missing - which is exactly the false positive

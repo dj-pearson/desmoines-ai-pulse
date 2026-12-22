@@ -31,6 +31,7 @@ import {
   type CoverageRestaurantRow,
   type CoverageVerdict,
 } from '../../src/pseo/coverageRule';
+import { supabaseKeyHeaders } from './supabaseKeyHeaders.mjs';
 
 export interface PublishedPseoRow {
   id: string;
@@ -112,7 +113,7 @@ export interface CoverageReport {
 
 async function fetchAll<T>(base: string, key: string, table: string, select: string): Promise<T[]> {
   const root = base.replace(/\/+$/, '');
-  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  const headers = supabaseKeyHeaders(key);
   const rows: T[] = [];
   for (let offset = 0; ; offset += 1000) {
     const res = await fetch(`${root}/rest/v1/${table}?select=${select}&order=id&limit=1000&offset=${offset}`, {

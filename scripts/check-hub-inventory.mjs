@@ -69,6 +69,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 /** Straight from WEB-SEO-013 AC5. */
 const FLOOR = 8;
@@ -195,7 +196,7 @@ async function main() {
     console.error('[hub-inventory] VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are required.');
     process.exit(1);
   }
-  const HEADERS = { apikey: KEY, Authorization: `Bearer ${KEY}` };
+  const HEADERS = supabaseKeyHeaders(KEY);
 
   async function countRows(params) {
     const res = await fetch(`${BASE}/rest/v1/events?${params}`, {

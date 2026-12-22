@@ -40,6 +40,7 @@ import { fileURLToPath } from 'node:url';
 import { CATEGORY_FILTERS, pseoEventFilters, resolveEntityType, restaurantLocationMatch, temporalRange } from '../../src/pseo/listingFilters';
 import { centralDateOf } from '../../src/lib/timezone';
 import { classifySlugs } from './pseoRouteClaims.mjs';
+import { supabaseKeyHeaders } from './supabaseKeyHeaders.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -245,7 +246,7 @@ export function selectCanonical(results) {
 
 function makeFetchers(base, key) {
   const root = String(base || '').replace(/\/+$/, '');
-  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  const headers = supabaseKeyHeaders(key);
 
   async function fetchAll(table, select) {
     const rows = [];

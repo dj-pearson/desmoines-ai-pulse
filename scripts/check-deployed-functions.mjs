@@ -22,6 +22,7 @@
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { read } from './check-live-site.mjs';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const TIMEOUT_MS = 20_000;
 const CONCURRENCY = 8;
@@ -43,7 +44,7 @@ async function problem(api, key, name) {
   } catch (err) {
     return `could not be reached: ${err?.cause?.code ?? err?.message ?? err}`;
   }
-  return READS[name] ? read(url + READS[name], { apikey: key, authorization: `Bearer ${key}` }).then(() => null, (err) => err.message) : null;
+  return READS[name] ? read(url + READS[name], supabaseKeyHeaders(key)).then(() => null, (err) => err.message) : null;
 }
 
 /** Checks every name. Returns [name, what is wrong] for the ones that failed. */

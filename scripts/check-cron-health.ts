@@ -47,6 +47,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BASELINE = join(ROOT, 'cron-health-baseline.json');
@@ -98,8 +99,7 @@ interface Row {
 const res = await fetch(`${URL_}/rest/v1/rpc/cron_health`, {
   method: 'POST',
   headers: {
-    apikey: KEY,
-    Authorization: `Bearer ${KEY}`,
+    ...supabaseKeyHeaders(KEY),
     'Content-Type': 'application/json',
   },
   body: '{}',

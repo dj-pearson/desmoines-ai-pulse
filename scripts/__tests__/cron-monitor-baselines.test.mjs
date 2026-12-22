@@ -30,6 +30,8 @@ function repo(script, files) {
   }
   mkdirSync(join(dir, 'scripts'), { recursive: true });
   copyFileSync(join(ROOT, 'scripts', script), join(dir, 'scripts', script));
+  mkdirSync(join(dir, 'scripts', 'lib'));
+  copyFileSync(join(ROOT, 'scripts/lib/supabaseKeyHeaders.mjs'), join(dir, 'scripts/lib/supabaseKeyHeaders.mjs'));
   symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'junction');
   return dir;
 }

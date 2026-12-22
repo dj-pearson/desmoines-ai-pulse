@@ -14,7 +14,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REFRESH_DAYS, REQUIRED_ENV, authHeaders, batches, storedName } from '../storage-backup.mjs';
+import { REFRESH_DAYS, REQUIRED_ENV, batches, storedName } from '../storage-backup.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLI = join(ROOT, 'scripts', 'storage-backup.mjs');
@@ -209,12 +209,10 @@ test('an empty listing or a missing secret stores nothing and is named', async (
   assert.deepEqual(w.manifests(), []);
 });
 
-test('batches stay under the size and count limits; a secret key is never sent as a bearer token', () => {
+test('batches stay under the size and count limits', () => {
   const sizes = batches([...Array(450).fill({ size: 1 }), { size: 2 ** 30 }, { size: 5 }]).map((b) => b.length);
   assert.deepEqual(sizes, [200, 200, 50, 1, 1]);
   assert.deepEqual(batches([]), []);
-  assert.deepEqual(authHeaders('sb_secret_x'), { apikey: 'sb_secret_x' });
-  assert.equal(authHeaders('eyJ.a.b').Authorization, 'Bearer eyJ.a.b');
 });
 
 test('the workflows pass every variable, and only a person can approve the first copy', () => {

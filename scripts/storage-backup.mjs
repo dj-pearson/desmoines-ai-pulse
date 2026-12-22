@@ -31,6 +31,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { MAX_BACKUP_AGE_HOURS, S3, aws, backupTime, cli, decrypt, fail, mb, pgEnv, psqlJson, report, run, s3, upload } from './db-backup.mjs';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 export const REQUIRED_ENV = {
   measure: ['SUPABASE_DB_URL', ...S3],
@@ -53,10 +54,6 @@ export const storedName = (o) =>
 
 export const objectUrl = (base, o) =>
   `${base.replace(/\/+$/, '')}/storage/v1/object/authenticated/${[o.bucket, ...o.key.split('/')].map(encodeURIComponent).join('/')}`;
-
-/** A legacy service_role key is a JWT and goes in both headers; an sb_secret_ key is not one (see _shared/supabaseKeys.ts). */
-export const authHeaders = (key) =>
-  key.startsWith('sb_') ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
 
 /** Encrypted files are always larger than the original, so a smaller one is a broken upload. */
 const isWhole = (o, stored) => stored != null && stored.size > (o.size ?? 0);
@@ -140,7 +137,7 @@ async function download(o, file) {
     if (attempt > 1) await new Promise((r) => setTimeout(r, attempt * 1000));
     try {
       const res = await fetch(objectUrl(process.env.SUPABASE_URL, o), {
-        headers: authHeaders(process.env.SUPABASE_SERVICE_ROLE_KEY.trim()),
+        headers: supabaseKeyHeaders(process.env.SUPABASE_SERVICE_ROLE_KEY.trim()),
         signal: AbortSignal.timeout(300_000),
       });
       if (res.ok) {
@@ -165,7 +162,7 @@ async function checkKey(buckets) {
   const url = process.env.SUPABASE_URL.trim();
   if (!/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:/])/.test(url)) fail('SUPABASE_URL must be an https URL.');
   const res = await fetch(`${url.replace(/\/+$/, '')}/storage/v1/bucket`, {
-    headers: authHeaders(process.env.SUPABASE_SERVICE_ROLE_KEY.trim()),
+    headers: supabaseKeyHeaders(process.env.SUPABASE_SERVICE_ROLE_KEY.trim()),
     signal: AbortSignal.timeout(60_000),
   }).catch(() => null);
   if (!res?.ok) fail(`The Storage API refused the bucket list (${res ? `HTTP ${res.status}` : 'no answer'}). Check SUPABASE_SERVICE_ROLE_KEY.`);

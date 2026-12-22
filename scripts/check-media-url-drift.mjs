@@ -32,6 +32,7 @@
  *   node scripts/check-media-url-drift.mjs
  */
 import { readFileSync, existsSync } from 'node:fs';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 function env(key) {
   if (process.env[key]) return process.env[key];
@@ -56,7 +57,7 @@ const STORAGE_HOST = new global.URL(URL_BASE).host;
 /** Exact count via the Content-Range header, so no rows are transferred. */
 async function count(path) {
   const res = await fetch(`${URL_BASE}/rest/v1/${path}`, {
-    headers: { apikey: KEY, Authorization: `Bearer ${KEY}`, Prefer: 'count=exact', Range: '0-0' },
+    headers: { ...supabaseKeyHeaders(KEY), Prefer: 'count=exact', Range: '0-0' },
   });
   if (!res.ok && res.status !== 206) {
     throw new Error(`${path} -> ${res.status} ${(await res.text()).slice(0, 120)}`);

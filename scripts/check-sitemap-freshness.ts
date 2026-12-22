@@ -43,6 +43,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createEventSlug } from './lib/sitemapSlugs';
 import { collapseRunningEvents, type SitemapEventRow } from '../supabase/functions/_shared/sitemapEvents.ts';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 /** Matches GRACE_DAYS in generate-dynamic-sitemaps.ts. */
 const GRACE_DAYS = 7;
@@ -80,7 +81,7 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
   process.exit(1);
 }
 
-const HEADERS = { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` };
+const HEADERS = supabaseKeyHeaders(SUPABASE_KEY);
 
 async function fetchAllEvents(cutoff: string) {
   const rows: Array<SitemapEventRow & { event_start_utc: string | null; created_at: string | null }> = [];

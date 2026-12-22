@@ -14,6 +14,7 @@
  */
 import { CATEGORY_FILTERS, dayAfter, resolveEntityType, temporalRange } from '../../src/pseo/listingFilters';
 import { isVisitableStatus } from '../../src/lib/restaurantHours';
+import { supabaseKeyHeaders } from './supabaseKeyHeaders.mjs';
 
 interface Dim {
   dimension: string;
@@ -63,7 +64,7 @@ export async function fetchListingIds(
   }
 
   const res = await fetch(`${base.replace(/\/+$/, '')}/rest/v1/${entity}?${params.toString()}`, {
-    headers: { apikey: key, Authorization: `Bearer ${key}` },
+    headers: supabaseKeyHeaders(key),
   });
   if (!res.ok) throw new Error(`${entity}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
   const rows = (await res.json()) as Array<{ id: string; status?: string | null }>;

@@ -13,6 +13,7 @@
  * public-read so that should be none.
  */
 import { readFileSync, existsSync } from 'node:fs';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 function loadDotEnv() {
   if (!existsSync('.env')) return;
@@ -33,8 +34,7 @@ if (!url || !key) {
 async function count(table, filter) {
   const res = await fetch(`${url}/rest/v1/${table}?select=id&${filter}`, {
     headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
+      ...supabaseKeyHeaders(key),
       Prefer: 'count=exact',
       Range: '0-0',
     },
