@@ -97,6 +97,21 @@ describe("eventPageTitle", () => {
     expect(t.endsWith("... - Sun, Sep 27")).toBe(true);
   });
 
+  it("keeps the show when a series name is too long, so two shows differ", () => {
+    const series = "Nightingale Cocktail's Winter Wonderland";
+    const a = eventPageTitle(ev({ title: `${series}: Holiday Spectacular` }));
+    const b = eventPageTitle(ev({ title: `${series}: The Snow Ball` }));
+    expect(a).toContain(": Holiday Spectacular - Sun, Sep 27");
+    expect(b).toContain(": The Snow Ball - Sun, Sep 27");
+    for (const t of [a, b]) expect(t.length).toBeLessThanOrEqual(EVENT_TITLE_BUDGET);
+  });
+
+  it("clips from the end when the part after the colon is too long to keep", () => {
+    const t = eventPageTitle(ev({ title: "Fall Fest: The Annual Greater Des Moines Metro Craft Fair and Harvest Weekend" }));
+    expect(t.startsWith("Fall Fest: The Annual")).toBe(true);
+    expect(t.length).toBeLessThanOrEqual(EVENT_TITLE_BUDGET);
+  });
+
   it("does not repeat a city the venue name already carries", () => {
     const t = eventPageTitle(ev({ title: "Brunch", venue: "Des Moines Social Club", city: "Des Moines" }));
     expect(t).toBe("Brunch - Sun, Sep 27 | Des Moines Social Club");

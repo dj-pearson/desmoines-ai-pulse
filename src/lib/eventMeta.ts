@@ -76,6 +76,21 @@ function clip(text: string, max: number): string {
   return `${base.replace(/[\s,;:.-]+$/, "")}...`;
 }
 
+/**
+ * clip(), but a name written "Series: Show" keeps the show. Two shows of one
+ * series on one night otherwise clip to the same page title, and the series
+ * name alone does not say which of them the page is for.
+ */
+function clipName(name: string, max: number): string {
+  const t = name.trim().replace(/\s+/g, " ");
+  const colon = t.lastIndexOf(": ");
+  if (t.length <= max || colon < 0) return clip(t, max);
+  const show = t.slice(colon);
+  const room = max - show.length;
+  // Under 15 characters the series is no longer recognisable.
+  return room < 15 ? clip(t, max) : `${clip(t.slice(0, colon), room)}${show}`;
+}
+
 /** The row's own city, or null. Never the brand city: see SEO-007. */
 function eventCity(event: EventLike): string | null {
   return event.city?.trim() || null;
@@ -147,9 +162,9 @@ export function eventPageTitle(event: EventLike): string {
 
   // The name alone is too long. Keep the date, which is what separates this
   // page from last year's edition of the same event, and clip the name.
-  if (!date) return clip(title, EVENT_TITLE_BUDGET);
+  if (!date) return clipName(title, EVENT_TITLE_BUDGET);
   const suffix = ` - ${date}`;
-  return `${clip(title, EVENT_TITLE_BUDGET - suffix.length)}${suffix}`;
+  return `${clipName(title, EVENT_TITLE_BUDGET - suffix.length)}${suffix}`;
 }
 
 /**

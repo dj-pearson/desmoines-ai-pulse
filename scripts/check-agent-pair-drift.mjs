@@ -72,6 +72,10 @@ const WRAPPER_ONLY_IMPORTS = new Set([
   'apiKeyAuth', // ditto: requireAdminOrApiKey is the edge function's gate
   'agentRun', // the standalone calls runAgent itself; agent-runner does it for the module
   'types', // AgentRun type import, module side only
+  // The standalone builds its own client and reads the key through this helper;
+  // agent-runner builds one the same way and passes it to the module. Both sides
+  // are held to the helper by check-edge-supabase-keys (WEB-SEC-112).
+  'supabaseKeys',
 ]);
 
 const WRAPPER_ONLY_NAMES = new Set([
