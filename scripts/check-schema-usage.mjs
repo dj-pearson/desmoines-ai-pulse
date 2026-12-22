@@ -343,6 +343,9 @@ const PENDING_MIGRATIONS = [
   { table: 'profiles', column: 'signup_utm_source', migration: '20261221150010' },
   { table: 'profiles', column: 'signup_utm_medium', migration: '20261221150010' },
   { table: 'profiles', column: 'signup_utm_campaign', migration: '20261221150010' },
+  // The admin breakdown of the same labels. Until applied, the panel on the
+  // funnel tab says the function is not installed instead of showing zeroes.
+  { rpc: 'get_subscription_source_breakdown', migration: '20261222160010' },
   // WEB-SHARE-005: "Who's in?" polls. useSharePoll surfaces PGRST202 as
   // kind 'unavailable' until the migration is applied.
   { rpc: 'create_share_poll', migration: '20261220000020' },

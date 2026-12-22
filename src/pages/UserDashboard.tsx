@@ -261,7 +261,7 @@ function PlanCard() {
     sentence = `Renews ${periodEnd}`;
   } else if (!isPremium) {
     sentence = (
-      <Link to="/pricing" className="font-medium text-primary hover:underline">
+      <Link to="/pricing?from=dashboard" className="font-medium text-primary hover:underline">
         See Insider and VIP
       </Link>
     );

@@ -150,3 +150,59 @@ Deno.test("a sign-up's source lands on its profile, once, and only cleaned", asy
     assert.equal(rows[0].v, cleanLabel(value), JSON.stringify(value));
   }
 });
+
+const BREAKDOWN = "supabase/migrations/20261222160010_subscription_source_breakdown_rpc.sql";
+
+Deno.test("the admin breakdown groups web checkouts by paywall and source, for an admin only", async () => {
+  const pg = await database();
+  await pg.exec(`
+    ALTER TABLE public.user_subscriptions
+      ADD COLUMN platform text NOT NULL DEFAULT 'web', ADD COLUMN status text,
+      ADD COLUMN created_at timestamptz DEFAULT now();
+    CREATE FUNCTION public.is_admin() RETURNS boolean LANGUAGE sql STABLE
+      AS $$ SELECT current_setting('test.admin', true) = 'yes' $$;
+    INSERT INTO public.user_subscriptions
+      (stripe_subscription_id, platform, status, created_at, utm_source, paywall_feature) VALUES
+      ('sub_1', 'web', 'active',   now(), 'Facebook', 'ad_free'),
+      ('sub_2', 'web', 'trialing', now(), 'facebook', 'ad_free'),
+      ('sub_3', 'web', 'canceled', now(), NULL, 'trip_planner'),
+      ('sub_4', 'web', 'active',   now(), NULL, NULL),
+      ('sub_5', 'web', NULL,       now(), NULL, NULL),
+      ('sub_6', 'web', 'active',   now() - interval '60 days', 'digest', NULL),
+      (NULL,    'ios', 'active',   now(), NULL, NULL),
+      (NULL,    'web', 'active',   now(), NULL, NULL);
+  `);
+  await pg.exec(await read(BREAKDOWN));
+
+  const breakdown = async (args: string) =>
+    (await pg.query<{ r: Record<string, unknown> }>(
+      `SELECT public.get_subscription_source_breakdown(${args}) AS r`)).rows[0].r;
+
+  await pg.exec("SET ROLE anon");
+  await assert.rejects(() => breakdown(""), /permission denied for function/);
+  await pg.exec("RESET ROLE; SET ROLE authenticated");
+  await assert.rejects(() => breakdown(""), /admin only/);
+
+  await pg.exec("SELECT set_config('test.admin', 'yes', false)");
+  assert.deepEqual(await breakdown(""), {
+    days: 30,
+    checkouts: 5,
+    active: 2,
+    by_feature: [
+      { label: "ad_free", checkouts: 2, active: 1 },
+      { label: null, checkouts: 2, active: 1 },
+      { label: "trip_planner", checkouts: 1, active: 0 },
+    ],
+    by_source: [
+      { label: null, checkouts: 3, active: 1 },
+      { label: "facebook", checkouts: 2, active: 1 },
+    ],
+  });
+
+  const wide = await breakdown("90");
+  assert.equal(wide.checkouts, 6, "the 60-day-old row is inside 90 days");
+  assert.equal((await breakdown("100000")).days, 365);
+
+  await pg.exec("RESET ROLE; DELETE FROM public.user_subscriptions; SET ROLE authenticated");
+  assert.deepEqual(await breakdown("30"), { days: 30, checkouts: 0, active: 0, by_feature: [], by_source: [] });
+});

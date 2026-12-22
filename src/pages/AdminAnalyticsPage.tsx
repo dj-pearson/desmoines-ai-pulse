@@ -16,6 +16,7 @@ import { useRestaurants } from "@/hooks/useRestaurants";
 import { useAttractions } from "@/hooks/useAttractions";
 import { usePlaygrounds } from "@/hooks/usePlaygrounds";
 import UserInsightsDashboard from "@/components/admin/UserInsightsDashboard";
+import { SubscriptionSourcesPanel } from "@/components/admin/SubscriptionSourcesPanel";
 import { ShareAnalyticsPanel } from "@/components/admin/ShareAnalyticsPanel";
 import {
   BarChart3,
@@ -107,6 +108,7 @@ export default function AdminAnalyticsPage() {
         {activeTab === "funnel" && (
           <div className="space-y-6">
             <ConversionFunnelChart funnel="subscription" />
+            <SubscriptionSourcesPanel />
             <ConversionFunnelChart funnel="advertiser" />
           </div>
         )}
