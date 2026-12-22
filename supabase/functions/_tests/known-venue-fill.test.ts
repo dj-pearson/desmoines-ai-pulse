@@ -49,7 +49,7 @@ async function migratedVenues() {
   const strings = (s: string) => (s.match(/'(?:[^']|'')*'/g) ?? []).map(unquote);
 
   const added = [...(await read('20261222120010_known_venues_missing_upcoming.sql')).matchAll(
-    /^  \(('(?:[^']|'')*'), ARRAY\[(.*?)\], .*?, (\d+\.\d+), (-\d+\.\d+), '/gm,
+    /^ {2}\(('(?:[^']|'')*'), ARRAY\[(.*?)\], .*?, (\d+\.\d+), (-\d+\.\d+), '/gm,
   )].map((m) => venue(unquote(m[1]), strings(m[2]), Number(m[3]), Number(m[4])));
 
   const existing = [
@@ -61,7 +61,7 @@ async function migratedVenues() {
     venue('Blank Park Zoo', ['Blank Park']),
   ];
   const seatgeek = await read('20261221050010_seatgeek_venue_aliases.sql');
-  for (const [, name, alias] of seatgeek.matchAll(/^  \(('(?:[^']|'')*'), ('(?:[^']|'')*')\)/gm)) {
+  for (const [, name, alias] of seatgeek.matchAll(/^ {2}\(('(?:[^']|'')*'), ('(?:[^']|'')*')\)/gm)) {
     existing.find((v) => v.name === unquote(name))!.aliases.push(unquote(alias));
   }
   return { added, all: [...existing, ...added] };
