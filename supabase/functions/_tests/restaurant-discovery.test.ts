@@ -248,6 +248,183 @@ Deno.test("the queue is readable by admins only, and a rejected place cannot be 
   assert.deepEqual((await pg.query(read)).rows, [{ status: "rejected" }]);
 });
 
+// --- approving and rejecting -------------------------------------------------
+
+const SLUGS = "supabase/migrations/20260822000018_slug_city_suffix.sql";
+const REVIEW = "supabase/migrations/20261222150010_restaurant_candidate_review.sql";
+
+/** The queue, the tables the RPCs touch, the real slug trigger, and an admin signed in. */
+async function reviewDb() {
+  const pg = new (pglite as unknown as { PGlite: new () => PGlite }).PGlite();
+  const sql = (path: string) => Deno.readTextFile(new URL(path, REPO));
+  const admin = "00000000-0000-4000-8000-0000000000ad";
+  await pg.exec(`
+    CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
+    CREATE SCHEMA auth; GRANT USAGE ON SCHEMA auth TO PUBLIC;
+    CREATE TABLE auth.users (id uuid PRIMARY KEY); INSERT INTO auth.users VALUES ('${admin}');
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT '${admin}'::uuid $$;
+    CREATE TABLE public.who (admin boolean); INSERT INTO public.who VALUES (true);
+    GRANT SELECT ON public.who TO PUBLIC;
+    CREATE FUNCTION public.is_admin() RETURNS boolean LANGUAGE sql AS 'SELECT admin FROM public.who';
+    CREATE TABLE public.restaurants (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, slug text UNIQUE, location text, city text,
+      latitude float8, longitude float8, google_place_id text, status text, cuisine text, is_featured boolean,
+      is_merged boolean NOT NULL DEFAULT false, merged_into uuid, hidden_at timestamptz,
+      created_at timestamptz DEFAULT now());
+    CREATE FUNCTION public.generate_restaurant_slug(n text) RETURNS text LANGUAGE sql AS
+      $$ SELECT regexp_replace(lower(n), '[^a-z0-9]+', '-', 'g') $$;
+  `);
+  await pg.exec(await sql(SLUGS));
+  await pg.exec(`CREATE TRIGGER slug BEFORE INSERT OR UPDATE OF name ON public.restaurants
+    FOR EACH ROW EXECUTE FUNCTION public.auto_generate_restaurant_slug()`);
+  // The table as created, with its CHECKs, less its foreign key and RLS.
+  const blacklist = await sql("supabase/migrations/20260127000000_restaurant_blacklist.sql");
+  await pg.exec(blacklist.slice(0, blacklist.indexOf("-- Trigger for updated_at")));
+  await pg.exec(await sql("supabase/migrations/20261221080010_restaurant_candidates.sql"));
+  await pg.exec(await sql(REVIEW));
+  await pg.exec(await sql(REVIEW)); // safe to apply twice
+
+  const propose = async (placeId: string, name = "Taco Spot", address = "5 Oak St, Ankeny, IA 50023, USA") =>
+    (await pg.query<{ id: string }>(`INSERT INTO public.restaurant_candidates
+      (google_place_id, name, formatted_address, latitude, longitude)
+      VALUES ('${placeId}', '${name}', '${address}', 41.7, -93.6) RETURNING id`)).rows[0].id;
+  const rpc = async (call: string, role = "authenticated") => {
+    await pg.exec(`SET ROLE ${role}`);
+    try {
+      return (await pg.query<{ r: Record<string, unknown> }>(`SELECT public.${call} AS r`)).rows[0].r;
+    } finally {
+      await pg.exec("RESET ROLE");
+    }
+  };
+  const approve = (id: string, role?: string) => rpc(`approve_restaurant_candidate('${id}')`, role);
+  const reject = (id: string, reason: string, note = "") =>
+    rpc(`reject_restaurant_candidate('${id}', '${reason}', '${note}')`);
+  const rows = async (query: string) => (await pg.query<Record<string, unknown>>(query)).rows;
+  return { pg, admin, propose, approve, reject, rows };
+}
+
+Deno.test("approve adds the listing once, with the town and coordinates, and only for an admin", async () => {
+  const { pg, admin, propose, approve, reject, rows } = await reviewDb();
+  const id = await propose("p1");
+  await assert.rejects(() => approve(id, "anon"), /permission denied/);
+  await pg.exec("UPDATE public.who SET admin = false");
+  await assert.rejects(() => approve(id), /Admins only/);
+  await assert.rejects(() => reject(id, "chain"), /Admins only/);
+  await pg.exec("UPDATE public.who SET admin = NULL");
+  await assert.rejects(() => approve(id), /Admins only/);
+  assert.equal((await rows("SELECT 1 FROM public.restaurants")).length, 0);
+
+  await pg.exec("UPDATE public.who SET admin = true");
+  const result = await approve(id);
+  assert.equal(result.outcome, "added");
+  assert.deepEqual(
+    await rows("SELECT id, name, slug, city, latitude, google_place_id, status, cuisine FROM public.restaurants"),
+    [{
+      id: result.restaurant_id, name: "Taco Spot", slug: "taco-spot", city: "Ankeny", latitude: 41.7,
+      google_place_id: "p1", status: "open", cuisine: null,
+    }],
+  );
+  assert.deepEqual(await rows("SELECT status, restaurant_id, reviewed_by FROM public.restaurant_candidates"), [
+    { status: "approved", restaurant_id: result.restaurant_id, reviewed_by: admin },
+  ]);
+  await assert.rejects(() => approve(id), /Already approved/);
+  await assert.rejects(() => reject(id, "chain"), /Already approved/);
+
+  // Another branch of the same name is a second listing with its own slug.
+  assert.equal((await approve(await propose("p2", "Taco Spot", "1 Elm, Bondurant, IA 50035, USA"))).outcome, "added");
+  // An address with no town in it leaves city empty instead of storing a street.
+  await approve(await propose("p3", "Cart", "Hwy 65, IA 50035"));
+  assert.deepEqual(await rows("SELECT slug, city FROM public.restaurants WHERE google_place_id <> 'p1' ORDER BY slug"), [
+    { slug: "cart", city: null },
+    { slug: "taco-spot-bondurant", city: "Bondurant" },
+  ]);
+});
+
+Deno.test("approve never adds a place id that is already listed, merged, hidden or blocked", async () => {
+  const { pg, propose, approve, rows } = await reviewDb();
+  await pg.exec(`
+    INSERT INTO public.restaurants (id, name, google_place_id) VALUES
+      ('00000000-0000-4000-8000-000000000001', 'Live', 'live'),
+      ('00000000-0000-4000-8000-000000000002', 'Kept', 'kept');
+    INSERT INTO public.restaurants (name, google_place_id, is_merged, merged_into) VALUES
+      ('Old', 'merged', true, '00000000-0000-4000-8000-000000000002');
+    INSERT INTO public.restaurants (name, google_place_id, hidden_at) VALUES ('Gone', 'hidden', now());
+    INSERT INTO public.restaurant_blacklist (google_place_id, restaurant_name, reason, reason_category, expires_at) VALUES
+      ('blocked', 'B', 'x', 'spam', NULL), ('lapsed', 'L', 'x', 'spam', now() - interval '1 day');
+  `);
+  const listed = (n: number) => ({ outcome: "already_listed", restaurant_id: `00000000-0000-4000-8000-00000000000${n}` });
+  assert.deepEqual(await approve(await propose("live")), listed(1));
+  assert.deepEqual(await approve(await propose("merged")), listed(2));
+  const hidden = await propose("hidden");
+  const blocked = await propose("blocked");
+  await assert.rejects(() => approve(hidden), /admin hid this listing/);
+  await assert.rejects(() => approve(blocked), /do-not-add list/);
+  assert.equal((await rows("SELECT 1 FROM public.restaurants")).length, 4, "nothing was added");
+  assert.equal((await rows("SELECT 1 FROM public.restaurant_candidates WHERE status = 'pending'")).length, 2);
+  // Counter-case: an expired block no longer blocks.
+  assert.equal((await approve(await propose("lapsed"))).outcome, "added");
+});
+
+Deno.test("a unique violation resolves to the listing that won, and any other one still fails", async () => {
+  const { pg, propose, approve, rows } = await reviewDb();
+  // The index slice 3 adds. A row another session commits between the check
+  // and the insert is stood in for by a policy that hides it from the function
+  // until an insert has been tried (a sequence survives the rolled-back insert).
+  await pg.exec(`
+    CREATE UNIQUE INDEX one_place ON public.restaurants (google_place_id);
+    INSERT INTO public.restaurants (id, name, google_place_id)
+      VALUES ('00000000-0000-4000-8000-000000000001', 'Winner', 'raced');
+    CREATE SEQUENCE public.tried;
+    CREATE FUNCTION public.note_try() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN PERFORM nextval('public.tried'); RETURN NEW; END $$;
+    CREATE TRIGGER a_try BEFORE INSERT ON public.restaurants FOR EACH ROW EXECUTE FUNCTION public.note_try();
+    CREATE ROLE definer;
+    GRANT ALL ON ALL TABLES IN SCHEMA public TO definer;
+    GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO definer;
+    GRANT USAGE, CREATE ON SCHEMA public TO definer;
+    ALTER TABLE public.restaurants ENABLE ROW LEVEL SECURITY;
+    CREATE POLICY see ON public.restaurants FOR SELECT TO definer
+      USING (google_place_id <> 'raced' OR (SELECT is_called FROM public.tried));
+    CREATE POLICY add ON public.restaurants FOR INSERT TO definer WITH CHECK (true);
+    ALTER TABLE public.restaurant_candidates DISABLE ROW LEVEL SECURITY;
+    ALTER FUNCTION public.approve_restaurant_candidate(uuid) OWNER TO definer;
+  `);
+  assert.deepEqual(await approve(await propose("raced")), {
+    outcome: "already_listed",
+    restaurant_id: "00000000-0000-4000-8000-000000000001",
+  });
+  assert.equal((await rows("SELECT 1 FROM public.restaurants")).length, 1);
+
+  await pg.exec("CREATE UNIQUE INDEX one_name ON public.restaurants (name)");
+  const clash = await propose("different-place", "Winner");
+  await assert.rejects(() => approve(clash), /one_name/);
+  assert.deepEqual(await rows(`SELECT status FROM public.restaurant_candidates WHERE id = '${clash}'`), [
+    { status: "pending" },
+  ]);
+});
+
+Deno.test("reject blocks the place, and blocks the name only when the reason is about the name", async () => {
+  const { propose, reject, rows } = await reviewDb();
+  const listNow = async () =>
+    buildDoNotIngestList(await rows("SELECT google_place_id, restaurant_name FROM public.restaurant_blacklist"));
+  const branch = (id: string): DiscoveredPlace[] => [place(id, "Taco Spot")];
+
+  const far = await propose("far");
+  await assert.rejects(() => reject(far, "admin_hidden"), /Unknown reason/);
+  await assert.rejects(() => reject(far, "other", "  "), /Say why/);
+  await reject(far, "out_of_scope", "In Ames");
+  assert.equal(pickCandidates(branch("far"), [], await listNow()).rows.length, 0, "not proposed again");
+  assert.equal(pickCandidates(branch("near"), [], await listNow()).rows.length, 1, "the metro branch still is");
+
+  await reject(await propose("chain-1"), "chain");
+  assert.equal(pickCandidates(branch("near"), [], await listNow()).rows.length, 0, "a chain is blocked by name");
+  assert.deepEqual(await rows("SELECT reason, reason_category FROM public.restaurant_blacklist ORDER BY reason"), [
+    { reason: "In Ames", reason_category: "out_of_scope" },
+    { reason: "Rejected in the discovery queue", reason_category: "chain" },
+  ]);
+  assert.equal((await rows("SELECT 1 FROM public.restaurant_candidates WHERE status = 'rejected'")).length, 2);
+});
+
 // --- the function itself ---------------------------------------------------
 
 Deno.test("the function writes candidates only, and spends nothing while the queue is missing", async () => {

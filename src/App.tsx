@@ -271,6 +271,9 @@ const AdminEventSubmissions = lazyWithRetry(
 const AdminClosureReviews = lazyWithRetry(
   () => import("./pages/AdminClosureReviews"),
 );
+const AdminRestaurantCandidates = lazyWithRetry(
+  () => import("./pages/AdminRestaurantCandidates"),
+);
 const AdminBusinessClaims = lazyWithRetry(
   () => import("./pages/AdminBusinessClaims"),
 );
@@ -493,6 +496,7 @@ const App = () => (
               <Route path="/admin/event-submissions" element={<ProtectedRoute requireAdmin><AdminEventSubmissions /></ProtectedRoute>} />
               <Route path="/admin/business-claims" element={<ProtectedRoute requireAdmin><AdminBusinessClaims /></ProtectedRoute>} />
               <Route path="/admin/closure-reviews" element={<ProtectedRoute requireAdmin><AdminClosureReviews /></ProtectedRoute>} />
+              <Route path="/admin/restaurant-candidates" element={<ProtectedRoute requireAdmin><AdminRestaurantCandidates /></ProtectedRoute>} />
               <Route
                 path="/admin/articles/new"
                 element={<ProtectedRoute requireAdmin><AdminArticleEditor /></ProtectedRoute>}

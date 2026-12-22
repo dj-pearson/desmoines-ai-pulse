@@ -356,6 +356,10 @@ const PENDING_MIGRATIONS = [
   // The review queue restaurant-discovery fills (WEB-BE-088). Until it is
   // applied the function's first read fails and it stops before any paid call.
   { table: 'restaurant_candidates', migration: '20261221080010' },
+  // /admin/restaurant-candidates. Until it is applied each click is PGRST202:
+  // the page says the migration is missing and nothing is written.
+  { rpc: 'approve_restaurant_candidate', migration: '20261222150010' },
+  { rpc: 'reject_restaurant_candidate', migration: '20261222150010' },
   // LEAP-001: the digest's sponsor slot. Until applied, the digest reads
   // PGRST202 as "no sponsor", and checkout never makes the claim, because no
   // campaign can hold a placement the enum doesn't have.
