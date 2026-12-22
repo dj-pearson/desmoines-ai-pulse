@@ -12,6 +12,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { applyEventVisibility } from '@/lib/eventQuery';
 import { eventStatusOf, type EventStatus } from '@/lib/eventStatus';
 import type { Event } from '@/lib/types';
 
@@ -21,9 +22,7 @@ const NONE: ReadonlyMap<string, EventStatus> = new Map();
 
 async function fetchCalledOff(): Promise<ReadonlyMap<string, EventStatus>> {
   const since = new Date(Date.now() - LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString();
-  const { data, error } = await supabase
-    .from('events')
-    .select('id, event_status')
+  const { data, error } = await applyEventVisibility(supabase.from('events').select('id, event_status'))
     // .filter, not .in: the typed column list doesn't have event_status yet.
     .filter('event_status', 'in', '(cancelled,postponed)')
     .gte('date', since)

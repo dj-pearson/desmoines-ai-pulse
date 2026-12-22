@@ -101,7 +101,7 @@ Deno.test('a read that failed is an error, not a run that found nothing', async 
   for (const table of ['events', 'known_venues']) {
     clearKnownVenuesCache();
     const db = fakeDb({ events: [event('a', 'Blank Park Zoo')], known_venues: [venue('Blank Park Zoo')] }, [table]);
-    await assert.rejects(fillCoordinatesFromKnownVenues(db, NOW), new RegExp(table === 'events' ? 'upcoming events' : table));
+    await assert.rejects(() => fillCoordinatesFromKnownVenues(db, NOW), new RegExp(table === 'events' ? 'upcoming events' : table));
   }
 });
 

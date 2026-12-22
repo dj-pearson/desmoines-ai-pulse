@@ -110,7 +110,7 @@ const rpcClient = (pg: PGlite): RpcClient => ({
 Deno.test("nothing can be sold until the owner sets a rate", async () => {
   const pg = await db();
   const [date] = await openDates(pg);
-  await assert.rejects(draft(pg, date), /not on sale/, "the pricing trigger refuses the placement");
+  await assert.rejects(() => draft(pg, date), /not on sale/, "the pricing trigger refuses the placement");
 
   // Past the trigger (the service role is exempt), checkout still refuses.
   await pg.exec(`SELECT set_config('test.role', 'service_role', false)`);
@@ -147,7 +147,7 @@ Deno.test("a sold date is refused with the next open ones, and a released one is
 
   // The database refuses a second holder even without the claim function.
   await assert.rejects(
-    pg.query(`INSERT INTO public.newsletter_sponsor_issues (issue_date, campaign_id, held_until) VALUES ($1, $2, now())`, [first, b]),
+    () => pg.query(`INSERT INTO public.newsletter_sponsor_issues (issue_date, campaign_id, held_until) VALUES ($1, $2, now())`, [first, b]),
     /duplicate key/,
   );
 
@@ -199,10 +199,10 @@ Deno.test("the browser cannot reserve an issue or read who holds one", async () 
   const id = crypto.randomUUID();
   for (const role of ["anon", "authenticated"]) {
     await pg.exec(`SET ROLE ${role}`);
-    await assert.rejects(pg.query(`SELECT public.claim_newsletter_sponsor_issue($1)`, [id]), /permission denied/);
-    await assert.rejects(pg.query(`SELECT * FROM public.newsletter_sponsor_for_issue(current_date)`), /permission denied/);
+    await assert.rejects(() => pg.query(`SELECT public.claim_newsletter_sponsor_issue($1)`, [id]), /permission denied/);
+    await assert.rejects(() => pg.query(`SELECT * FROM public.newsletter_sponsor_for_issue(current_date)`), /permission denied/);
     await assert.rejects(
-      pg.query(`INSERT INTO public.newsletter_sponsor_issues VALUES (current_date, $1, now())`, [id]), /permission denied/);
+      () => pg.query(`INSERT INTO public.newsletter_sponsor_issues VALUES (current_date, $1, now())`, [id]), /permission denied/);
     // It can still be quoted.
     await pg.query(`SELECT * FROM public.calculate_campaign_pricing('top_banner', 1)`);
     await pg.exec(`RESET ROLE`);
@@ -282,7 +282,7 @@ Deno.test("a sponsor renews onto the next open Tuesday, and other campaigns rene
   assert.deepEqual([week.s, week.e, week.total], [addDays(first, 7), addDays(first, 13), 70]);
 
   await pg.exec(`UPDATE public.ad_rate_card SET is_active = false WHERE placement_type = 'newsletter_sponsor'`);
-  await assert.rejects(renew(ran), /not on sale right now/);
+  await assert.rejects(() => renew(ran), /not on sale right now/);
 });
 
 Deno.test("checkout reserves the issue before it touches Stripe", async () => {
