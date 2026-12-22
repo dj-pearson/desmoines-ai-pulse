@@ -330,6 +330,16 @@ serve(async (req) => {
         storedTotal,
         authoritativeTotal,
       });
+      // The page answers this by replacing the campaign, and the replacement
+      // wants the same issue. Give it back, unless a session opened earlier
+      // could still be paid for it.
+      if (sponsorsNewsletter && !campaign.stripe_session_id) {
+        const { error: releaseError } = await supabase
+          .from("newsletter_sponsor_issues")
+          .delete()
+          .eq("campaign_id", campaignId);
+        if (releaseError) console.error("[create-campaign-checkout] issue not released:", releaseError.message);
+      }
       return new Response(
         JSON.stringify({
           error: "PRICE_CHANGED",

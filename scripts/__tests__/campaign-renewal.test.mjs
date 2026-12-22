@@ -80,7 +80,8 @@ console.log('\nthe renewal window is seven days before the end, not after it');
 
 console.log('\nrenewing clones the campaign and NOT its price');
 {
-  const sql = codeOf('20260920000004_campaign_renewal.sql');
+  // The newest definer is the one that runs, as above.
+  const sql = codeOf(migrations.filter((f) => /FUNCTION public\.renew_campaign\(p_/.test(codeOf(f))).at(-1));
   const start = sql.indexOf('CREATE OR REPLACE FUNCTION public.renew_campaign(');
   const fn = sql.slice(start, sql.indexOf('\n$$;', start));
   check('renew_campaign exists', start !== -1);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { CreativeUploader, PlacementType } from "./CreativeUploader";
+import { CreativeUploader, type CreativeFile } from "./CreativeUploader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,6 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { createLogger } from '@/lib/logger';
 import { notifyAdmins } from "@/hooks/useCampaignNotifications";
 import { describeAutoReview } from "@/lib/creativeReviewVerdict";
+import { placementSpec, type CampaignPlacementType, type PlacementType } from "@/lib/placementSpecs";
 import { openExternalUrl, toSafeExternalUrl } from "@/lib/capacitorUtils";
 
 const log = createLogger('CreativeUploadForm');
@@ -70,7 +71,7 @@ async function pollAutoReview(creativeId: string) {
 
 interface CreativeUploadFormProps {
   campaignId: string;
-  placementType: PlacementType;
+  placementType: CampaignPlacementType;
   onSuccess?: () => void;
 }
 
@@ -90,7 +91,7 @@ export function CreativeUploadForm({
   const { toast } = useToast();
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [imageUrl, setImageUrl] = useState<string>("");
-  const [imageMetadata, setImageMetadata] = useState<any>(null);
+  const [imageMetadata, setImageMetadata] = useState<{ width: number; height: number } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [formData, setFormData] = useState<CreativeFormData>({
     title: "",
@@ -99,6 +100,8 @@ export function CreativeUploadForm({
     ctaText: "Learn More",
   });
   const [errors, setErrors] = useState<Partial<CreativeFormData>>({});
+  // The digest links straight from an email, so it takes https only.
+  const inNewsletter = placementSpec(placementType)?.soldPer === "issue";
   const [showPreview, setShowPreview] = useState(false);
 
   const validateForm = (): boolean => {
@@ -124,6 +127,8 @@ export function CreativeUploadForm({
       // anything else too (campaign_creatives_link_url_http, 20261003000004);
       // AdBanner's render-time guard covers rows older than that CHECK.
       newErrors.linkUrl = "Enter a full web address starting with https:// or http://";
+    } else if (inNewsletter && !/^https:\/\//i.test(formData.linkUrl.trim())) {
+      newErrors.linkUrl = "Newsletter links must start with https://";
     }
 
     if (!formData.ctaText.trim()) {
@@ -145,9 +150,9 @@ export function CreativeUploadForm({
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleFileUpload = (file: File, metadata: any) => {
-    setUploadedFile(file);
-    setImageMetadata(metadata);
+  const handleFilesReady = ([ready]: CreativeFile[]) => {
+    setUploadedFile(ready?.file ?? null);
+    setImageMetadata(ready ? { width: ready.width, height: ready.height } : null);
   };
 
   /**
@@ -224,7 +229,8 @@ export function CreativeUploadForm({
         .from('campaign_creatives')
         .insert({
           campaign_id: campaignId,
-          placement_type: placementType,
+          // types.ts predates newsletter_sponsor (20261221180010).
+          placement_type: placementType as PlacementType,
           title: formData.title,
           description: formData.description,
           image_url: null,
@@ -301,9 +307,8 @@ export function CreativeUploadForm({
         </CardHeader>
         <CardContent>
           <CreativeUploader
-            campaignId={campaignId}
             placementType={placementType}
-            onUploadComplete={handleFileUpload}
+            onFilesReady={handleFilesReady}
             maxFiles={1}
           />
         </CardContent>
@@ -449,7 +454,7 @@ export function CreativeUploadForm({
                     <img
                       src={URL.createObjectURL(uploadedFile)}
                       alt={formData.title}
-                      className="w-full h-auto"
+                      className={inNewsletter ? "m-4 h-auto w-[140px]" : "h-auto w-full"}
                     />
                     <div className="p-4 border-t">
                       <h3 className="font-bold text-lg mb-2">{formData.title}</h3>

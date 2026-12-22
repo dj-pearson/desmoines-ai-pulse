@@ -4,11 +4,13 @@
  * "Edge Function returned a non-2xx status code".
  */
 import { BUSINESS_CONTACT_EMAIL } from "@/lib/businessCopy";
+import { isDateOnly } from "@/lib/dateOnly";
 
 export type CheckoutFailure =
   | { kind: "verify_email" }
   | { kind: "price_changed"; currentTotal: number }
   | { kind: "not_payable" }
+  | { kind: "issue_date"; message: string; nextOpenDates: string[] }
   | { kind: "error"; message: string };
 
 const GENERIC_CHECKOUT_MESSAGE = "Checkout didn't start. Try again in a minute.";
@@ -18,6 +20,7 @@ interface CheckoutErrorBody {
   code?: unknown;
   message?: unknown;
   currentTotal?: unknown;
+  nextOpenDates?: unknown;
 }
 
 function responseOf(err: unknown): Response | null {
@@ -44,6 +47,8 @@ async function readBody(res: Response): Promise<CheckoutErrorBody | null> {
  * - 403 `email_verification_required` (index.ts:118-126)
  * - 409 `PRICE_CHANGED` with the server's `currentTotal` (index.ts:295-307)
  * - 400 "not in a payable state" (index.ts:149-157)
+ * - 409 `ISSUE_DATE_TAKEN` and 400 `NOT_AN_ISSUE_DATE`, with the newsletter
+ *   issues still open (_shared/newsletterSponsor.ts)
  */
 export async function readCheckoutFailure(err: unknown): Promise<CheckoutFailure> {
   const res = responseOf(err);
@@ -58,6 +63,14 @@ export async function readCheckoutFailure(err: unknown): Promise<CheckoutFailure
     if (errorText === "PRICE_CHANGED") {
       const currentTotal = Number(body?.currentTotal);
       if (Number.isFinite(currentTotal)) return { kind: "price_changed", currentTotal };
+    }
+    if (body?.code === "ISSUE_DATE_TAKEN" || body?.code === "NOT_AN_ISSUE_DATE") {
+      const dates = Array.isArray(body.nextOpenDates) ? body.nextOpenDates : [];
+      return {
+        kind: "issue_date",
+        message: errorText || GENERIC_CHECKOUT_MESSAGE,
+        nextOpenDates: dates.filter((d): d is string => typeof d === "string" && isDateOnly(d)),
+      };
     }
     if (/not in a payable state/i.test(errorText)) {
       return { kind: "not_payable" };

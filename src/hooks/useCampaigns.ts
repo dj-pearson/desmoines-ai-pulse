@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "./useAuth";
 import { createLogger } from "@/lib/logger";
+import { NEWSLETTER_SPONSOR } from "@/lib/placementSpecs";
+import type { CampaignPlacementType, PlacementType } from "@/lib/placementSpecs";
 
 const logger = createLogger("useCampaigns");
 
@@ -30,7 +32,7 @@ export interface Campaign {
 export interface CampaignPlacement {
   id: string;
   campaign_id: string;
-  placement_type: 'top_banner' | 'featured_spot' | 'below_fold' | 'sponsored_listing';
+  placement_type: CampaignPlacementType;
   daily_cost: number;
   days_count: number;
   total_cost: number;
@@ -40,7 +42,7 @@ export interface CampaignPlacement {
 export interface CampaignCreative {
   id: string;
   campaign_id: string;
-  placement_type: 'top_banner' | 'featured_spot' | 'below_fold' | 'sponsored_listing';
+  placement_type: PlacementType;
   title?: string;
   description?: string;
   image_url?: string;
@@ -131,6 +133,8 @@ export async function fetchRateCard(): Promise<RateCardEntry[]> {
  */
 export function lowestDailyRate(rates: RateCardEntry[]): number | null {
   const values = rates
+    // Priced per issue, so it is not a daily rate.
+    .filter((rate) => rate.placement_type !== NEWSLETTER_SPONSOR)
     .map((rate) => Number(rate.base_daily_rate))
     .filter((value) => Number.isFinite(value) && value > 0);
   return values.length > 0 ? Math.min(...values) : null;
@@ -229,11 +233,12 @@ export function useCampaigns(options: UseCampaignsOptions = {}) {
    * not created on a guess.
    */
   const getCurrentPricing = async (
-    placementType: 'top_banner' | 'featured_spot' | 'below_fold' | 'sponsored_listing',
+    placementType: CampaignPlacementType,
     daysCount: number
   ): Promise<PricingInfo> => {
     const { data, error } = await supabase.rpc("calculate_campaign_pricing", {
-      p_placement_type: placementType,
+      // types.ts predates newsletter_sponsor (20261221180010).
+      p_placement_type: placementType as PlacementType,
       p_days_count: daysCount,
     });
 
@@ -247,7 +252,7 @@ export function useCampaigns(options: UseCampaignsOptions = {}) {
   const createCampaign = async (campaignData: {
     name: string;
     placements: Array<{
-      placement_type: 'top_banner' | 'featured_spot' | 'below_fold' | 'sponsored_listing';
+      placement_type: CampaignPlacementType;
       days_count: number;
     }>;
     start_date: string;
@@ -295,7 +300,7 @@ export function useCampaigns(options: UseCampaignsOptions = {}) {
       // database without the trigger stores something sensible.
       const placementInserts = placementPricing.map(({ placement, pricing }) => ({
         campaign_id: campaign.id,
-        placement_type: placement.placement_type,
+        placement_type: placement.placement_type as PlacementType,
         daily_cost: pricing.daily_price,
         days_count: placement.days_count,
         total_cost: pricing.total_price,

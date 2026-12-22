@@ -35,6 +35,7 @@ async function db(): Promise<PGlite> {
     CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
     CREATE SCHEMA auth;
     CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql AS $$ SELECT current_setting('test.role', true) $$;
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT nullif(current_setting('test.uid', true), '')::uuid $$;
     CREATE FUNCTION public.is_admin() RETURNS boolean LANGUAGE sql AS 'SELECT false';
     CREATE TYPE public.placement_type AS ENUM ('top_banner', 'featured_spot', 'below_fold', 'sponsored_listing');
     CREATE TABLE public.ad_rate_card (
@@ -44,7 +45,8 @@ async function db(): Promise<PGlite> {
       CONSTRAINT ad_rate_card_placement_type_check CHECK (placement_type IN ('top_banner', 'sponsored_listing')));
     INSERT INTO public.ad_rate_card (placement_type, base_daily_rate) VALUES ('top_banner', 10);
     CREATE TABLE public.campaigns (
-      id uuid PRIMARY KEY, status text NOT NULL DEFAULT 'draft', start_date date, end_date date);
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), status text NOT NULL DEFAULT 'draft', start_date date, end_date date,
+      user_id uuid, name text, original_campaign_id uuid, traffic_tier text, renewal_eligible boolean, updated_at timestamptz);
     CREATE TABLE public.campaign_placements (
       campaign_id uuid REFERENCES public.campaigns, placement_type public.placement_type,
       daily_cost numeric, days_count int, total_cost numeric);
@@ -53,6 +55,8 @@ async function db(): Promise<PGlite> {
       placement_type public.placement_type, is_approved boolean, title text, description text, image_url text,
       link_url text, cta_text text, reviewed_at timestamptz, created_at timestamptz DEFAULT now());
     CREATE TABLE public.newsletter_campaigns (id uuid PRIMARY KEY);
+    CREATE TABLE public.newsletter_subscribers (email text PRIMARY KEY, status text, confirmed_at timestamptz);
+    CREATE TABLE public.email_suppressions (email text PRIMARY KEY);
     CREATE FUNCTION public.calculate_campaign_pricing(p_placement_type public.placement_type, p_days_count integer)
     RETURNS TABLE (daily_price numeric, total_price numeric, base_price numeric, traffic_multiplier numeric, demand_multiplier numeric)
     LANGUAGE plpgsql AS $$
@@ -69,6 +73,7 @@ async function db(): Promise<PGlite> {
   const slot = await migration("20261221180011_newsletter_sponsor_issues.sql");
   await pg.exec(slot);
   await pg.exec(slot); // safe to run twice
+  await pg.exec(await migration("20261223120010_newsletter_sponsor_offer.sql"));
   return pg;
 }
 
@@ -204,12 +209,92 @@ Deno.test("the browser cannot reserve an issue or read who holds one", async () 
   }
 });
 
+interface Offer { issue_price: number; subscribers: number | null; issues: { date: string; open: boolean }[] }
+/** Read as the signed-out browser reads it. */
+async function offer(pg: PGlite): Promise<Offer | null> {
+  await pg.exec(`SET ROLE anon`);
+  try {
+    return (await pg.query<{ o: Offer | null }>(`SELECT public.newsletter_sponsor_offer() AS o`)).rows[0].o;
+  } finally {
+    await pg.exec(`RESET ROLE`);
+  }
+}
+
+Deno.test("the page is offered nothing until the slot is on sale, then every Tuesday with its state", async () => {
+  const pg = await db();
+  assert.equal(await offer(pg), null, "inactive rate");
+  await setRate(pg, 150);
+  await pg.exec(`UPDATE public.ad_rate_card SET is_active = false WHERE placement_type = 'newsletter_sponsor'`);
+  assert.equal(await offer(pg), null, "switched off again with a price left on it");
+
+  await setRate(pg, 150);
+  const [first, second] = await openDates(pg);
+  await claimSponsorIssue(rpcClient(pg), await draft(pg, first));
+  const on = await offer(pg);
+  assert.equal(on?.issue_price, 150);
+  assert.deepEqual(on?.issues.slice(0, 2), [{ date: first, open: false }, { date: second, open: true }]);
+  assert.ok(on!.issues.length >= 25 && on!.issues.every((i) => new Date(`${i.date}T00:00:00Z`).getUTCDay() === 2));
+});
+
+Deno.test("the subscriber count is confirmed, mailable readers, and null when it can't be read", async () => {
+  const pg = await db();
+  await setRate(pg, 150);
+  assert.equal((await offer(pg))?.subscribers, 0, "a measured zero is a zero");
+  await pg.exec(`
+    INSERT INTO public.newsletter_subscribers VALUES
+      ('a@x.test', 'active', now()), ('B@x.test', 'active', now()), ('old@x.test', 'active', NULL),
+      ('p@x.test', 'pending', NULL), ('gone@x.test', 'unsubscribed', now()), ('c@x.test', 'active', now());
+    INSERT INTO public.email_suppressions VALUES ('b@x.test')`);
+  assert.equal((await offer(pg))?.subscribers, 2);
+  await pg.exec(`DROP TABLE public.newsletter_subscribers`);
+  const blind = await offer(pg);
+  assert.equal(blind?.subscribers, null);
+  assert.equal(blind?.issue_price, 150, "the slot is still for sale");
+});
+
+Deno.test("a sponsor renews onto the next open Tuesday, and other campaigns renew as before", async () => {
+  const pg = await db();
+  const rpc = rpcClient(pg);
+  await setRate(pg, 150);
+  const user = crypto.randomUUID();
+  await pg.query(`SELECT set_config('test.uid', $1, false)`, [user]);
+  const [first, second, third] = await openDates(pg);
+  const ran = await draft(pg, first);
+  await claimSponsorIssue(rpc, ran);
+  await pg.query(`UPDATE public.campaigns SET user_id = $2, status = 'active' WHERE id = $1`, [ran, user]);
+  await claimSponsorIssue(rpc, await draft(pg, second)); // sold to somebody else
+
+  const renew = async (id: string) => {
+    const newId = (await pg.query<{ id: string }>(`SELECT public.renew_campaign($1) AS id`, [id])).rows[0].id;
+    return (await pg.query<{ id: string; s: string; e: string; total: number }>(
+      `SELECT c.id, c.start_date::text s, c.end_date::text e, p.total_cost::float total
+         FROM public.campaigns c JOIN public.campaign_placements p ON p.campaign_id = c.id WHERE c.id = $1`, [newId])).rows[0];
+  };
+  const copy = await renew(ran);
+  assert.deepEqual([copy.s, copy.e, copy.total], [third, third, 150]);
+  assert.equal(await claimSponsorIssue(rpc, copy.id), null, "checkout accepts the date");
+
+  const banner = crypto.randomUUID();
+  await pg.query(`INSERT INTO public.campaigns (id, user_id, status, start_date, end_date) VALUES ($1, $2, 'active', $3, $4)`,
+    [banner, user, first, addDays(first, 6)]);
+  await pg.query(`INSERT INTO public.campaign_placements (campaign_id, placement_type) VALUES ($1, 'top_banner')`, [banner]);
+  const week = await renew(banner);
+  assert.deepEqual([week.s, week.e, week.total], [addDays(first, 7), addDays(first, 13), 70]);
+
+  await pg.exec(`UPDATE public.ad_rate_card SET is_active = false WHERE placement_type = 'newsletter_sponsor'`);
+  await assert.rejects(renew(ran), /not on sale right now/);
+});
+
 Deno.test("checkout reserves the issue before it touches Stripe", async () => {
   const src = await read("supabase/functions/create-campaign-checkout/index.ts");
   const at = src.indexOf("await claimSponsorIssue(supabase, campaignId)");
   assert.ok(at > 0 && at < src.indexOf("new Stripe("), "the claim comes first");
   assert.match(src, /=== NEWSLETTER_SPONSOR,\s*\);\s*if \(sponsorsNewsletter\) \{\s*const refusal = await claimSponsorIssue\(/);
   assert.match(src.slice(at, at + 200), /if \(refusal\) \{\s*return new Response/);
+  // A changed price is answered with a replacement campaign for the same date,
+  // so the refused one must not keep holding it.
+  const changed = src.slice(src.indexOf("> 0.01) {"), src.indexOf('error: "PRICE_CHANGED"'));
+  assert.match(changed, /if \(sponsorsNewsletter && !campaign\.stripe_session_id\)[\s\S]*newsletter_sponsor_issues"\)\s*\.delete\(\)\s*\.eq\("campaign_id", campaignId\)/);
 });
 
 Deno.test("the issue date is the digest cron's weekday, for late and early runs too", async () => {

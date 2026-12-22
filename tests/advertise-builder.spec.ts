@@ -95,7 +95,19 @@ const json = (route: Route, body: unknown, status = 200) =>
     body: JSON.stringify(body),
   });
 
+/** newsletter_sponsor_offer() while the digest slot is on sale. The dates are Tuesdays. */
+const NEWSLETTER_OFFER = {
+  issue_price: 150,
+  subscribers: 1240 as number | null,
+  issues: [
+    { date: '2026-09-29', open: false },
+    { date: '2026-10-06', open: true },
+    { date: '2026-10-13', open: true },
+  ],
+};
+
 interface Recorded {
+  campaignBodies: Array<Record<string, unknown>>;
   campaignPosts: number;
   cancelledIds: string[];
   placementBodies: Array<Array<Record<string, unknown>>>;
@@ -105,16 +117,18 @@ interface Recorded {
 interface MockOptions {
   signedIn?: boolean;
   checkout?: (call: number) => { status: number; body: unknown };
+  /** Omitted: the RPC isn't deployed (PGRST202). */
+  newsletter?: typeof NEWSLETTER_OFFER | null;
 }
 
 async function mockBuilder(page: Page, options: MockOptions = {}): Promise<Recorded> {
-  const { signedIn = true, checkout } = options;
+  const { signedIn = true, checkout, newsletter } = options;
   await page.clock.setFixedTime(NOW);
   await seedConsent(page);
   if (signedIn) await seedSession(page);
   await installFixtureBackend(page);
 
-  const recorded: Recorded = { campaignPosts: 0, cancelledIds: [], placementBodies: [], checkoutCalls: 0 };
+  const recorded: Recorded = { campaignBodies: [], campaignPosts: 0, cancelledIds: [], placementBodies: [], checkoutCalls: 0 };
 
   if (signedIn) {
     await page.route('**/auth/v1/**', (route) => {
@@ -136,10 +150,16 @@ async function mockBuilder(page: Page, options: MockOptions = {}): Promise<Recor
     const url = request.url();
     const method = request.method();
 
+    if (url.includes('/rpc/newsletter_sponsor_offer')) {
+      return newsletter === undefined
+        ? json(route, { code: 'PGRST202', message: 'Could not find the function' }, 404)
+        : json(route, newsletter);
+    }
     if (url.includes('/rpc/calculate_campaign_pricing')) {
       const body = (request.postDataJSON() ?? {}) as { p_placement_type?: string; p_days_count?: number };
       const days = Number(body.p_days_count);
-      const rate = RATE_CARD.find((r) => r.placement_type === body.p_placement_type)!;
+      const rate = [...RATE_CARD, { placement_type: 'newsletter_sponsor', base_daily_rate: 150 }]
+        .find((r) => r.placement_type === body.p_placement_type)!;
       // A known answer for the acceptance case; anything else is a plain
       // product, which the page must print as given.
       const total = body.p_placement_type === 'top_banner' && days === 30 ? TOP_BANNER_30_DAYS : rate.base_daily_rate * days;
@@ -155,6 +175,7 @@ async function mockBuilder(page: Page, options: MockOptions = {}): Promise<Recor
     if (url.includes('/rest/v1/ad_rate_card')) return json(route, RATE_CARD);
     if (url.includes('/rest/v1/campaigns') && method === 'POST') {
       recorded.campaignPosts += 1;
+      recorded.campaignBodies.push(request.postDataJSON() as Record<string, unknown>);
       return json(route, {
         id: CAMPAIGN_ID, user_id: USER_ID, name: 'Patio season', status: 'draft',
         start_date: '2026-10-01', end_date: '2026-10-30', total_cost: TOP_BANNER_30_DAYS,
@@ -275,6 +296,129 @@ test.describe('/advertise builder (business WP1)', () => {
     const text = await page.locator('body').innerText();
     expect(text).not.toMatch(/50K\+|15K\+|95%|thousands|555-|CPM|every hour|Demographics/);
   });
+});
+
+test.describe('weekly digest sponsor (LEAP-001)', () => {
+  const NAME = 'Weekly Digest Sponsor';
+
+  for (const [state, newsletter] of [['not deployed', undefined], ['switched off', null]] as const) {
+    test(`is nowhere on the page while it is ${state}, even for a saved draft`, async ({ page }) => {
+      await mockBuilder(page, { newsletter });
+      await page.addInitScript(() => {
+        localStorage.setItem('dmi_advertise_draft_v1', JSON.stringify({
+          name: 'Digest', startDate: '2026-10-06', endDate: '2026-10-06', placements: ['newsletter_sponsor'], listing: null,
+        }));
+      });
+      const answered = page.waitForResponse(/newsletter_sponsor_offer/);
+      await page.goto('/advertise');
+      await answered;
+      // The draft was read, so its placement was there to be shown.
+      await expect(page.getByRole('button', { name: 'Start date, October 6, 2026' })).toBeVisible();
+      await expect(page.getByRole('checkbox')).toHaveCount(4);
+      await expect(page.getByRole('main')).not.toContainText(/digest sponsor|per issue|subscriber/i);
+      await expect(page.getByRole('region', { name: 'Total' })).toContainText('Pick a placement');
+    });
+  }
+
+  test('sells one open Tuesday, alone, and recovers when that issue goes first', async ({ page }) => {
+    const recorded = await mockBuilder(page, {
+      newsletter: NEWSLETTER_OFFER,
+      checkout: (call) => call === 1
+        ? { status: 409, body: { error: 'That newsletter issue already has a sponsor.', code: 'ISSUE_DATE_TAKEN', nextOpenDates: ['2026-10-13'] } }
+        : { status: 200, body: { url: '/advertise/success?test=1' } },
+    });
+    await page.goto('/advertise');
+    await expect(page.getByText('1,240 confirmed subscribers today.')).toBeVisible();
+    await expect(page.getByText('$150.00 per issue')).toBeVisible();
+
+    await page.getByRole('checkbox', { name: 'Top Banner' }).click();
+    await page.getByRole('checkbox', { name: NAME }).click();
+    await expect(page.getByRole('checkbox', { name: 'Top Banner' })).not.toBeChecked();
+    await expect(page.getByRole('button', { name: /^Start date,/ })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Total' })).not.toContainText('/day');
+
+    await page.getByRole('combobox', { name: 'Issue date' }).click();
+    await expect(page.getByRole('option', { name: 'September 29, 2026 (sold)' })).toBeDisabled();
+    await page.getByRole('option', { name: 'October 6, 2026' }).click();
+    await expect(page.locator('#advertise-total')).toHaveText('$150.00');
+
+    await page.getByLabel('Only you and our reviewers see it.').fill('Digest');
+    await page.getByRole('button', { name: 'Continue to payment' }).click();
+    await page.getByRole('button', { name: 'October 13' }).click();
+    await page.getByRole('button', { name: 'Continue to payment' }).click();
+
+    await expect.poll(() => recorded.checkoutCalls).toBe(2);
+    expect(recorded.campaignBodies.map((b) => [b.start_date, b.end_date])).toEqual([
+      ['2026-10-06', '2026-10-06'],
+      ['2026-10-13', '2026-10-13'],
+    ]);
+    expect(recorded.placementBodies[1]).toEqual([
+      expect.objectContaining({ placement_type: 'newsletter_sponsor', days_count: 1 }),
+    ]);
+    expect(recorded.cancelledIds).toEqual([CAMPAIGN_ID]);
+  });
+
+  test('says the subscriber count is unavailable instead of printing a number', async ({ page }) => {
+    await mockBuilder(page, { newsletter: { ...NEWSLETTER_OFFER, subscribers: null } });
+    await page.goto('/advertise');
+    await expect(page.getByText('The subscriber count is unavailable right now.')).toBeVisible();
+    await expect(page.getByRole('main')).not.toContainText(/\d confirmed subscriber/);
+  });
+});
+
+/** The form never received the chosen file, so Submit stayed disabled for every placement. */
+test.describe('creative upload (LEAP-001)', () => {
+  for (const [type, name, width, height] of [
+    ['newsletter_sponsor', 'Weekly Digest Sponsor', 280, 120],
+    ['below_fold', 'Below the Fold', 728, 90],
+  ] as const) {
+    test(`a paid ${type} campaign can upload its creative`, async ({ page }) => {
+      await mockBuilder(page, { newsletter: NEWSLETTER_OFFER });
+      const campaign = {
+        id: CAMPAIGN_ID, user_id: USER_ID, name: 'Digest', status: 'pending_creative', start_date: '2026-10-06',
+        end_date: '2026-10-06', total_cost: 150, rejected_reason: null, renewal_eligible: false,
+        created_at: NOW.toISOString(), updated_at: NOW.toISOString(), campaign_creatives: [],
+        campaign_placements: [{ id: 'p1', placement_type: type, days_count: 1, daily_cost: 150, total_cost: 150 }],
+      };
+      await page.route('**/rest/v1/campaigns**', (route) => {
+        const one = (route.request().headers().accept ?? '').includes('vnd.pgrst.object');
+        return json(route, one ? campaign : [campaign]);
+      });
+      await page.route('**/storage/v1/object/ad-creatives-review/**', (route) => json(route, { Key: 'k', path: 'k' }));
+      const creatives: Array<Record<string, unknown>> = [];
+      await page.route('**/rest/v1/campaign_creatives**', (route) => {
+        if (route.request().method() === 'POST') creatives.push(route.request().postDataJSON() as Record<string, unknown>);
+        return json(route, { id: 'c1', auto_reviewed: true, is_approved: true });
+      });
+
+      await page.goto(`/campaigns/${CAMPAIGN_ID}/creatives`);
+      await expect(page.getByRole('heading', { name })).toBeVisible();
+      const png = await page.evaluate(([w, h]) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d')!.fillRect(10, 10, w - 20, h - 20);
+        return canvas.toDataURL('image/png').split(',')[1];
+      }, [width, height]);
+      await page.locator('input[type="file"]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+      await page.getByRole('button', { name: 'Continue to Upload Details' }).click();
+      await page.getByLabel(/^Ad Title/).fill('Local Brewery');
+      await page.getByLabel(/^Description/).fill('Two for one on Fridays.');
+      if (type === 'newsletter_sponsor') {
+        await page.getByLabel(/^Destination URL/).fill('http://beer.example');
+        await page.getByRole('button', { name: 'Submit for Review' }).click();
+        await expect(page.getByText('Newsletter links must start with https://')).toBeVisible();
+      }
+      await page.getByLabel(/^Destination URL/).fill('https://beer.example');
+      await page.getByRole('button', { name: 'Submit for Review' }).click();
+
+      await expect.poll(() => creatives.length).toBe(1);
+      expect(creatives[0]).toMatchObject({
+        placement_type: type, title: 'Local Brewery', link_url: 'https://beer.example',
+        dimensions_width: width, dimensions_height: height, is_approved: false,
+      });
+    });
+  }
 });
 
 test.describe('/advertise builder on a phone', () => {

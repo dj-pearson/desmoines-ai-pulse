@@ -25,6 +25,16 @@
  */
 export type PlacementType = 'top_banner' | 'featured_spot' | 'below_fold' | 'sponsored_listing';
 
+/**
+ * The weekly digest's presenting sponsor (LEAP-001). Kept out of PlacementType
+ * and PLACEMENT_SPECS because everything in there is on sale unconditionally;
+ * this one is sold only while newsletter_sponsor_offer() answers with an offer.
+ */
+export const NEWSLETTER_SPONSOR = 'newsletter_sponsor';
+
+/** Any placement a campaign can hold. */
+export type CampaignPlacementType = PlacementType | typeof NEWSLETTER_SPONSOR;
+
 export interface PlacementDimension {
   width: number;
   height: number;
@@ -49,7 +59,7 @@ export type PlacementPage = 'Home' | 'Events' | 'Restaurants' | 'Attractions';
  * fetchRateCard(), and the amount charged is computed server-side.
  */
 export interface PlacementSpec {
-  type: PlacementType;
+  type: CampaignPlacementType;
   name: string;
   /** Where it shows, built from `pages`. */
   description: string;
@@ -65,6 +75,10 @@ export interface PlacementSpec {
   specifications: string[];
   /** When true, no image creative upload is required - uses the listing's own image */
   noCreativeRequired?: boolean;
+  /** 'issue' when it's sold per newsletter issue instead of per day. */
+  soldPer?: 'issue';
+  /** Upload types, when narrower than ALLOWED_MIME_TYPES. */
+  mimeTypes?: string[];
 }
 
 /** "Home", "Home and Events", "Home, Events and Restaurants". */
@@ -84,7 +98,7 @@ const BELOW_FOLD_PAGES: PlacementPage[] = ['Events', 'Restaurants', 'Attractions
 /** Not an AdBanner slot: arrangeSponsored() lifts the listing in these lists. */
 const SPONSORED_LISTING_PAGES: PlacementPage[] = ['Events', 'Restaurants'];
 
-export const PLACEMENT_SPECS: Record<PlacementType, PlacementSpec> = {
+export const PLACEMENT_SPECS: Record<PlacementType, PlacementSpec & { type: PlacementType }> = {
   top_banner: {
     type: 'top_banner',
     name: 'Top Banner',
@@ -178,5 +192,54 @@ export const PLACEMENT_SPECS: Record<PlacementType, PlacementSpec> = {
     ],
   },
 };
+
+/** Rendered by renderSponsor() in supabase/functions/_shared/newsletterSponsor.ts. */
+export const NEWSLETTER_SPONSOR_SPEC: PlacementSpec = {
+  type: NEWSLETTER_SPONSOR,
+  name: 'Weekly Digest Sponsor',
+  description:
+    'The only sponsor in one issue of our Tuesday email digest: your logo, two lines of copy and a link above the first section.',
+  pages: [],
+  dimensions: [
+    { width: 280, height: 120, label: '280x120 (Wide logo)' },
+    { width: 280, height: 280, label: '280x280 (Square logo)' },
+  ],
+  maxSize: 102400, // 100KB: every reader's mail client downloads it
+  maxSizeLabel: '100KB',
+  aspectRatio: '7:3 or 1:1',
+  // Outlook on Windows does not draw WebP.
+  formats: ['JPG', 'PNG'],
+  mimeTypes: ['image/jpeg', 'image/png'],
+  animationType: 'Static images only',
+  features: ['One sponsor per issue', 'Static logo'],
+  specifications: [
+    PIXEL_SIZE_NOTE,
+    'Shown 140 pixels wide, labelled Sponsored',
+    'The link must start with https://',
+    'Bought on its own, because it runs in one issue and not over a range of dates',
+    "Opens and clicks aren't measured yet, so your campaign page won't show them",
+  ],
+  soldPer: 'issue',
+};
+
+/** The spec for a stored placement_type, or undefined for one this build doesn't know. */
+export function placementSpec(type: string): PlacementSpec | undefined {
+  return type === NEWSLETTER_SPONSOR ? NEWSLETTER_SPONSOR_SPEC : PLACEMENT_SPECS[type as PlacementType];
+}
+
+/**
+ * The selection after ticking or unticking `type`. A campaign has one set of
+ * dates and the digest sponsor's is a single Tuesday, so it never shares a
+ * campaign with a placement that runs over a range.
+ */
+export function withPlacement(
+  current: CampaignPlacementType[],
+  type: CampaignPlacementType,
+  on: boolean,
+): CampaignPlacementType[] {
+  const rest = current.filter((p) => p !== type);
+  if (!on) return rest;
+  return [...rest.filter((p) => (p === NEWSLETTER_SPONSOR) === (type === NEWSLETTER_SPONSOR)), type];
+}
 
 export const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
