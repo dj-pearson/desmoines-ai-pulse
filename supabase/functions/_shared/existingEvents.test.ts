@@ -14,7 +14,7 @@ import {
   type ExistingEvent,
 } from "./eventDedup.ts";
 import { dedupWindow, loadExistingEvents } from "./existingEvents.ts";
-import { calledOffStatus, schemaEventStatus, splitTitleStatus, writeEventStatuses } from "./eventStatus.ts";
+import { statusToWrite, schemaEventStatus, splitTitleStatus, writeEventStatuses } from "./eventStatus.ts";
 import cases from "./eventStatusCases.json" with { type: "json" };
 
 function existing(id: string, title: string, date: string, venue: string, source_url = "https://a.example/x"): ExistingEvent {
@@ -290,17 +290,25 @@ Deno.test("a show re-listed as cancelled is the stored row, not a second one (WE
 
 Deno.test("only the event that was called off is marked (WEB-BE-082)", () => {
   const item = { title: "Morning Yoga in the Park with Ann/CANCELLED" };
-  assertEquals(calledOffStatus(item, { title: "Morning Yoga in the Park with Ann" }), "cancelled");
-  assertEquals(calledOffStatus(item, { title: "Morning Yoga in the Park with Amy" }), null);
-  assertEquals(calledOffStatus({ title: "Jazz", event_status: "postponed" }), "postponed");
-  assertEquals(calledOffStatus({ title: "Jazz", event_status: "scheduled" }), null);
+  assertEquals(statusToWrite(item, { title: "Morning Yoga in the Park with Ann" }), "cancelled");
+  assertEquals(statusToWrite(item, { title: "Morning Yoga in the Park with Amy" }), null);
+  assertEquals(statusToWrite({ title: "Jazz", event_status: "postponed" }), "postponed");
+  assertEquals(statusToWrite({ title: "Jazz", event_status: "scheduled" }), null);
+  // A typed notice beats the template's EventScheduled.
+  assertEquals(statusToWrite({ title: "CANCELLED: Jazz", event_status: "scheduled" }, { title: "Jazz" }), "cancelled");
+  // Back on: only when the row's own site says so, and never by silence.
+  const row = { title: "Jazz", source_url: "https://www.venue.example/jazz" };
+  const back = { title: "Jazz", event_status: "scheduled", source_url: "https://venue.example/calendar" };
+  assertEquals(statusToWrite(back, row), "scheduled");
+  assertEquals(statusToWrite({ ...back, source_url: "https://tickets.example/jazz" }, row), null);
+  assertEquals(statusToWrite({ ...back, event_status: undefined }, row), null);
 });
 
 Deno.test("statuses are written one row at a time and stop at a missing column (WEB-BE-082)", async () => {
   const calls: unknown[][] = [];
   const client = (error: { message: string } | null) => {
     const query: Record<string, unknown> = {};
-    for (const m of ["from", "update", "eq", "or", "is"]) {
+    for (const m of ["from", "update", "eq", "or", "is", "in"]) {
       query[m] = (...args: unknown[]) => (calls.push([m, ...args]), query);
     }
     query.select = () => Promise.resolve({ data: error ? null : [{ id: "x" }], error });
@@ -312,6 +320,13 @@ Deno.test("statuses are written one row at a time and stop at a missing column (
   // An admin's lock is part of the statement, so a locked row is not matched.
   assertEquals(calls.filter((c) => c[0] === "is").length, 2);
   assertEquals(calls.find((c) => c[0] === "is"), ["is", "locked_fields->status", null]);
+
+  // Back on: one statement for all of them, touching called-off rows only.
+  calls.length = 0;
+  const backOn = new Map([["c", "scheduled"], ["d", "scheduled"]] as const);
+  await writeEventStatuses(client(null), backOn);
+  assertEquals(calls.filter((c) => c[0] === "update").length, 1);
+  assertEquals(calls.filter((c) => c[0] === "in"), [["in", "id", ["c", "d"]], ["in", "event_status", ["cancelled", "postponed"]]]);
 
   calls.length = 0;
   const missing = await writeEventStatuses(client({ message: "column events.event_status does not exist" }), statuses);

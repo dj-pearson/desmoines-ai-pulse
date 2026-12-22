@@ -39,7 +39,7 @@ import {
   rowName,
 } from "./existingRows.ts";
 import { normalizeCategory } from "../_shared/eventCategories.ts";
-import { calledOffStatus, writeEventStatuses, type EventStatus } from "../_shared/eventStatus.ts";
+import { statusToWrite, writeEventStatuses, type EventStatus } from "../_shared/eventStatus.ts";
 import { checkEventTitle } from "../_shared/scheduleTitleGuard.ts";
 import {
   centralCalendarDate,
@@ -933,9 +933,14 @@ serve(async (req) => {
               });
               if (verdict.isDuplicate && verdict.existingEvent) {
                 existingItems = [verdict.existingEvent];
-                const status = calledOffStatus(item, verdict.existingEvent);
+                const status = statusToWrite(
+                  { title: item.title, event_status: item.event_status, source_url: transformedData.source_url },
+                  verdict.existingEvent,
+                );
                 // One day called off inside a longer run says nothing about the run.
-                if (status && verdict.reason !== 'covered_by_running_event') {
+                // A notice elsewhere in this batch outranks a plain "scheduled".
+                const outranked = status === 'scheduled' && calledOff.has(verdict.existingEvent.id);
+                if (status && !outranked && verdict.reason !== 'covered_by_running_event') {
                   calledOff.set(verdict.existingEvent.id, status);
                 }
                 console.log(`🔁 Duplicate (${verdict.reason}): ${transformedData.title}`);
@@ -1094,7 +1099,7 @@ serve(async (req) => {
               if (category === 'events' && dedupIndex) {
                 pendingEventRows.push(transformedData);
                 pendingIds.add(transformedData.id);
-                const status = calledOffStatus(item);
+                const status = statusToWrite(item);
                 if (status) calledOff.set(transformedData.id, status);
                 dedupIndex.add({
                   id: transformedData.id,

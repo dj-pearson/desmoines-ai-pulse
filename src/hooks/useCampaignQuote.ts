@@ -30,9 +30,10 @@ export interface CampaignQuote {
 }
 
 async function quotePlacement(placement: CampaignPlacementType, days: number): Promise<QuoteLine> {
+  // types.ts predates newsletter_sponsor (20261221180010).
+  const placementType = placement as PlacementType;
   const { data, error } = await supabase.rpc("calculate_campaign_pricing", {
-    // types.ts predates newsletter_sponsor (20261221180010).
-    p_placement_type: placement as PlacementType,
+    p_placement_type: placementType,
     p_days_count: days,
   });
   if (error) throw error;

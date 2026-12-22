@@ -61,23 +61,50 @@ export function eventStatusOf(event: { event_status?: string | null; title?: str
 const titleKey = (title: string | null | undefined) =>
   splitTitleStatus(title).title.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-/**
- * The status to write for a scraped item, or null for one that is on. With the
- * stored row it matched, the titles must also be equal apart from the notice:
- * the dedupe accepts an 80% similar title from one listing page, which is good
- * enough to skip an insert and not to call another class off.
- */
-export function calledOffStatus(
-  item: { event_status?: string | null; title?: string | null },
-  row?: { title?: string | null },
-): EventStatus | null {
-  const status = eventStatusOf(item);
-  if (status === "scheduled") return null;
-  return row && titleKey(item.title) !== titleKey(row.title) ? null : status;
+const hostOf = (url: string | null | undefined): string | null => {
+  try {
+    return new URL(url ?? "").hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+};
+
+interface StatusItem {
+  event_status?: string | null;
+  title?: string | null;
+  source_url?: string | null;
 }
 
 /**
- * Record cancellations and postponements on stored rows, one UPDATE each.
+ * The status to write for a scraped item, or null to leave the row alone. With
+ * the stored row it matched, the titles must also be equal apart from the
+ * notice: the dedupe accepts an 80% similar title from one listing page, which
+ * is good enough to skip an insert and not to call another class off.
+ *
+ * The title's notice wins over the page's own field, as in the Python crawler's
+ * status_change: templates say EventScheduled on every page, a person typed
+ * CANCELLED.
+ *
+ * "scheduled" is returned only for a stored row read from the same site, whose
+ * page now says so itself; writeEventStatuses puts it only over a cancelled or
+ * postponed row. Another site's default must not undo a cancellation.
+ */
+export function statusToWrite(
+  item: StatusItem,
+  row?: { title?: string | null; source_url?: string | null },
+): EventStatus | null {
+  const status = splitTitleStatus(item.title).status ?? eventStatusOf({ event_status: item.event_status });
+  if (row && titleKey(item.title) !== titleKey(row.title)) return null;
+  if (status !== "scheduled") return status;
+  const host = hostOf(item.source_url);
+  return row && item.event_status === "scheduled" && host !== null && host === hostOf(row.source_url)
+    ? "scheduled"
+    : null;
+}
+
+/**
+ * Record cancellations and postponements on stored rows, and their being
+ * lifted.
  *
  * Separate from the insert on purpose: until the migration is applied the
  * column is a 42703, which here costs the status and in the insert would cost
@@ -91,11 +118,26 @@ export async function writeEventStatuses(
 ): Promise<{ written: number; error: string | null }> {
   let written = 0;
   for (const [id, status] of statuses) {
+    if (status === "scheduled") continue;
     const { data, error } = await supabase
       .from("events")
       .update({ event_status: status, updated_at: new Date().toISOString() })
       .eq("id", id)
       .or(`event_status.is.null,event_status.neq.${status}`)
+      .is("locked_fields->status", null)
+      .select("id");
+    if (error) return { written, error: error.message ?? String(error) };
+    written += (data ?? []).length;
+  }
+  // Nearly every matched row is "scheduled", so these go in one statement. Null
+  // already means scheduled: only a called-off row changes.
+  const backOn = [...statuses].filter(([, status]) => status === "scheduled").map(([id]) => id);
+  if (backOn.length > 0) {
+    const { data, error } = await supabase
+      .from("events")
+      .update({ event_status: "scheduled", updated_at: new Date().toISOString() })
+      .in("id", backOn)
+      .in("event_status", ["cancelled", "postponed"])
       .is("locked_fields->status", null)
       .select("id");
     if (error) return { written, error: error.message ?? String(error) };
