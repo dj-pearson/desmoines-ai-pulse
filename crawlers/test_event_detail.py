@@ -50,7 +50,7 @@ def load_enricher():
         "from datetime import datetime\nfrom typing import Optional\nfrom zoneinfo import ZoneInfo\n"
         "from urllib.robotparser import RobotFileParser\nfrom urllib.parse import urlsplit\n"
         "from urllib.request import Request, urlopen\n"
-        "from event_detail import detail_fields, event_end_date, is_event_detail_url, visit_website_url\n"
+        "from event_detail import EVENT_PATH_PATTERN, detail_fields, event_end_date, is_event_detail_url, visit_website_url\n"
         "from venue_match import ingest_coordinates, match_known_venue\n"
         "logger = logging.getLogger('test')\ndate_parser = None\nClient = object\n"
         "class anthropic:\n    Anthropic = object\n"

@@ -12,6 +12,10 @@
  */
 
 import { strict as assert } from 'node:assert';
+import eventPaths from './fixtures/catchdesmoines-event-paths.json' with { type: 'json' };
+import { catchDetailId, selectDetailUrls } from '../_shared/domain-adapters/catchdesmoinesParse.ts';
+import { EVENT_SOURCE_PROFILES, isDetailPath } from '../_shared/eventSourceProfiles.ts';
+import { catchDetailUrl } from '../_shared/sourceLinks.ts';
 import {
   centralHorizonDay,
   extractDetailUrls,
@@ -58,6 +62,36 @@ Deno.test('detail links: relative and absolute, trailing slash added, others ign
     'https://www.catchdesmoines.com/event/a-b/1/',
     'https://www.catchdesmoines.com/event/c/22/',
   ]);
+});
+
+// WEB-BE-106. The slug keeps the title's punctuation, and 160 of the 540 event
+// URLs in the site's sitemap on 2026-12-22 had some. These are real ones.
+Deno.test('real slugs with punctuation are listed, identified and recognised everywhere', async () => {
+  const site = 'https://www.catchdesmoines.com';
+  const paths = eventPaths.events.map((e) => e.path);
+  const html = paths.map((p, i) => i % 2 ? `<a href="${p}">x</a>` : `<a class='card' href='${site}${p}'>x</a>`).join('');
+  const { urls } = await walkListing(BASE, () => Promise.resolve({ ok: true, html }), { ...OPTS, maxPages: 1 });
+  assert.deepEqual(urls, paths.map((p) => site + p));
+
+  const profile = EVENT_SOURCE_PROFILES.find((p) => p.id === 'catchdesmoines')!;
+  for (const { path, id } of eventPaths.events) {
+    assert.equal(catchDetailUrl(site + path), site + path);
+    assert.equal(catchDetailId(site + path), id, path);
+    assert.equal(catchDetailId(`${site}${path}?utm_source=a`), id, path);
+    assert.equal(isDetailPath(profile, path), true, path);
+  }
+
+  // A listing already stored under a punctuated slug is not fetched again.
+  const known = new Set(eventPaths.events.slice(1).map((e) => e.id));
+  assert.deepEqual(selectDetailUrls(urls, known, 100), { toFetch: [urls[0]], skippedKnown: known.size });
+});
+
+Deno.test('a listing page, a missing id and an extra path segment are not events', () => {
+  assert.deepEqual(extractDetailUrls(eventPaths.notEvents.map((p) => `<a href="${p}">x</a>`).join('')), []);
+  for (const path of eventPaths.notEvents) {
+    assert.equal(catchDetailUrl(path), null, path);
+    assert.equal(catchDetailId(`https://www.catchdesmoines.com${path}`), null, path);
+  }
 });
 
 Deno.test('a page that adds nothing new ends the walk as end_of_listing', async () => {

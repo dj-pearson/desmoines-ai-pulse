@@ -406,7 +406,14 @@ def visit_website_url(html: str, page_url: str) -> Optional[str]:
     return None
 
 
-_DETAIL_URL_RE = re.compile(r"https?://(?:www\.)?catchdesmoines\.com/event/[^/?#]+/\d+", re.IGNORECASE)
+# /event/<slug>/<id>. The slug is anything up to the next slash: the site keeps
+# the title's punctuation ("trivia-night-%40-the-merc", "live!"), and on
+# 2026-12-22 160 of its 540 sitemap event URLs had some (WEB-BE-106). The
+# TypeScript copy is CATCH_EVENT_PATH in supabase/functions/_shared/sourceLinks.ts;
+# both are tested against _tests/fixtures/catchdesmoines-event-paths.json.
+EVENT_PATH_PATTERN = r"/event/[^/?#\"'<>\s]+/\d+"
+
+_DETAIL_URL_RE = re.compile(r"https?://(?:www\.)?catchdesmoines\.com" + EVENT_PATH_PATTERN, re.IGNORECASE)
 
 
 def is_event_detail_url(url) -> bool:

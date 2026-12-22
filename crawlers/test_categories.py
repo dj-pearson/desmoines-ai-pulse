@@ -30,6 +30,7 @@ import json, logging, os, re
 from datetime import datetime, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
+from event_detail import EVENT_PATH_PATTERN
 from urllib.robotparser import RobotFileParser
 from urllib.parse import urlsplit
 from urllib.request import urlopen

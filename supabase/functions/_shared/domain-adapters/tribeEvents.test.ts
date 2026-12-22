@@ -358,6 +358,24 @@ Deno.test("Art Center and Living History Farms entries read cleanly", async () =
   assert(farm[0].image_url!.endsWith("-1024x768.jpg"), `string widths still rank, got ${farm[0].image_url}`);
 });
 
+Deno.test("a feed that names the city as its venue gets the profile's venue", async () => {
+  // Horizon's own venue record as its feed served it on 2026-12-22.
+  const venue = { venue: "Clive", address: "2100 NW 100th St", city: "Clive", stateprovince: "Iowa", zip: "50325" };
+  const read = async (v: unknown) =>
+    (await readFeed("https://www.horizoneventscenter.com/upcoming-events/", {
+      events: [{
+        title: "West Des Moines Home Show",
+        start_date: "2099-01-15 12:00:00",
+        url: "https://www.horizoneventscenter.com/event/west-des-moines-home-show/",
+        venue: v,
+      }],
+    }))[0];
+  const item = await read(venue);
+  equal(item.venue, "Horizon Events Center", "venue");
+  equal(item.location, "2100 NW 100th St, Clive, Iowa, 50325", "the feed's address stands");
+  equal((await read({ ...venue, venue: "Clive Community Hall" })).venue, "Clive Community Hall", "a real name wins");
+});
+
 Deno.test("venue feed rows take known-venue coordinates and the shared dedup", async () => {
   // name, aliases and coordinates as production held them on 2026-12-21.
   const rows = [

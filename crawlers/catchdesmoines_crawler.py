@@ -35,6 +35,7 @@ from urllib.request import Request, urlopen
 # them before the dependency install).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from event_detail import (  # noqa: E402
+    EVENT_PATH_PATTERN,
     detail_fields,
     event_end_date,
     is_event_detail_url,
@@ -204,7 +205,7 @@ CLAUDE_MODEL = "claude-sonnet-5-6"
 # Event detail links on the listing page: /event/<slug>/<id>. Used both to build
 # the extraction window and to tell "the listing did not render" apart from
 # "there are no events today" - two outcomes that used to look identical.
-EVENT_LINK_RE = re.compile(r"/event/[a-z0-9-]+/\d+")
+EVENT_LINK_RE = re.compile(EVENT_PATH_PATTERN)
 
 # How the listing page is fetched (WEB-BE-078). It used wait_until="networkidle"
 # with a 30s timeout, and from 2026-11-16 page 1 timed out on most days: the

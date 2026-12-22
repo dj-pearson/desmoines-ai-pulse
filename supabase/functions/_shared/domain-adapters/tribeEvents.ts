@@ -273,7 +273,11 @@ function toAdapterEvent(
   if (!date) return null;
 
   const venueRecord = Array.isArray(evt.venue) ? evt.venue[0] : evt.venue;
-  const venueName = venueRecord?.venue?.trim();
+  const named = venueRecord?.venue?.trim();
+  // Horizon Events Center's feed calls its venue "Clive", the city. That names
+  // no place, and no known venue or coordinates come from it (WEB-BE-106).
+  const isCity = named?.toLowerCase() === venueRecord?.city?.trim().toLowerCase();
+  const venueName = isCity ? undefined : named;
   const location = buildLocation(venueRecord) ?? profile.venue?.location ??
     "Des Moines, IA";
 
@@ -283,7 +287,8 @@ function toAdapterEvent(
       .substring(0, 500),
     date,
     location: location.substring(0, 200),
-    // The plugin's own venue name wins; the profile default only fills a blank.
+    // The plugin's own venue name wins; the profile default only fills a blank
+    // or a city standing in for the name.
     venue: (venueName || profile.venue?.name || "TBD").substring(0, 100),
     // WEB-BE-049: the canonical fallback, not "General".
     category: normalizeCategory(mapCategory(evt.categories) ?? profile.defaultCategory),

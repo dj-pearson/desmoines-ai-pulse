@@ -49,14 +49,27 @@ function catchUrl(url: string | null | undefined): URL | null {
   }
 }
 
-// Slugs carry more than letters: "every-thursday!", "%245-55-movie-ticket".
-const EVENT_PATH = /^\/event\/([^/]+)\/(\d+)\/?$/i;
+/**
+ * `/event/<slug>/<id>`: the one rule for a Catch Des Moines event path. Group 1
+ * is the slug, group 2 the listing id.
+ *
+ * The slug is anything up to the next slash. Simpleview keeps the title's
+ * punctuation ("trivia-night-%40-the-merc", "live!", "(ages-2-5)"), and on
+ * 2026-12-22 160 of the 540 event URLs in the site's sitemap had some. The list
+ * walk accepted letters, digits and hyphens only and never fetched them
+ * (WEB-BE-106). Build on this rather than writing another slug pattern;
+ * crawlers/event_detail.py holds the Python copy, and both are tested against
+ * _tests/fixtures/catchdesmoines-event-paths.json.
+ */
+export const CATCH_EVENT_PATH = "\\/event\\/([^/?#\"<>\\s]+)\\/(\\d+)";
+/** A pathname that is exactly one event's page. */
+export const CATCH_EVENT_PATHNAME = new RegExp(`^${CATCH_EVENT_PATH}\\/?$`, "i");
 
 /** A catchdesmoines.com page that is not one event's page: /events/ with any
  *  filter, or the home page. It says nothing about which event a row is. */
 export function isCatchListingUrl(url: string | null | undefined): boolean {
   const u = catchUrl(url);
-  return u !== null && !EVENT_PATH.test(u.pathname);
+  return u !== null && !CATCH_EVENT_PATHNAME.test(u.pathname);
 }
 
 /** `/event/<slug>/<id>/`, absolute and without its query, or null. */
@@ -64,7 +77,7 @@ export function catchDetailUrl(href: unknown): string | null {
   if (typeof href !== "string" || !href.trim()) return null;
   try {
     const u = catchUrl(new URL(href.trim(), "https://www.catchdesmoines.com/").toString());
-    return u && EVENT_PATH.test(u.pathname)
+    return u && CATCH_EVENT_PATHNAME.test(u.pathname)
       ? `https://www.catchdesmoines.com${u.pathname.replace(/\/?$/, "/")}`
       : null;
   } catch {
@@ -107,7 +120,7 @@ export function linkCatchItems<T extends object>(items: T[], html: string, pageU
     const url = catchDetailUrl(href);
     if (!url) continue;
     onPage.add(url);
-    const key = titleKey(EVENT_PATH.exec(new URL(url).pathname)![1]);
+    const key = titleKey(CATCH_EVENT_PATHNAME.exec(new URL(url).pathname)![1]);
     byTitle.set(key, (byTitle.get(key) ?? new Set()).add(url));
   }
   return items.map((item) => {

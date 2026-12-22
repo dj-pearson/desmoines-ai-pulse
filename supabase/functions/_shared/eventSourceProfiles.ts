@@ -26,6 +26,8 @@
  * events.
  */
 
+import { CATCH_EVENT_PATHNAME } from "./sourceLinks.ts";
+
 /**
  * DMI-013 — which producer is responsible for scraping a source.
  *
@@ -155,7 +157,7 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
     hosts: ["catchdesmoines.com"],
     listingUrls: ["https://www.catchdesmoines.com/events/"],
     strategy: ["adapter"],
-    detailPathPatterns: [/^\/event\/[a-z0-9-]+\/\d+\/?$/i],
+    detailPathPatterns: [CATCH_EVENT_PATHNAME],
     defaultCategory: "Community",
     preserveSourceUrl: true,
     notes:

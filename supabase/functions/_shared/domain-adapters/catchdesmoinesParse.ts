@@ -19,7 +19,7 @@ import type { AdapterEvent } from "./types.ts";
 import { categoryForEventType } from "./catchdesmoinesCategory.ts";
 import { schemaEventStatus } from "../eventStatus.ts";
 import { priceFromOffers } from "../jsonLdOffers.ts";
-import { isDeniedSourceUrl, visitWebsiteHrefs } from "../sourceLinks.ts";
+import { CATCH_EVENT_PATH, isDeniedSourceUrl, visitWebsiteHrefs } from "../sourceLinks.ts";
 
 export interface SchemaOrgEvent {
   "@type"?: string | string[];
@@ -279,7 +279,7 @@ export function toAdapterEvent(
   };
 }
 
-const DETAIL_ID_RE = /catchdesmoines\.com\/event\/[a-z0-9-]+\/(\d+)\/?(?:[?#].*)?$/i;
+const DETAIL_ID_RE = new RegExp(`catchdesmoines\\.com${CATCH_EVENT_PATH}\\/?(?:[?#].*)?$`, "i");
 
 /**
  * The Simpleview listing id in a Catch Des Moines detail URL
@@ -291,7 +291,7 @@ const DETAIL_ID_RE = /catchdesmoines\.com\/event\/[a-z0-9-]+\/(\d+)\/?(?:[?#].*)
 export function catchDetailId(url: string | null | undefined): string | null {
   if (!url) return null;
   const m = DETAIL_ID_RE.exec(url.trim());
-  return m ? m[1] : null;
+  return m ? m[2] : null;
 }
 
 /**
