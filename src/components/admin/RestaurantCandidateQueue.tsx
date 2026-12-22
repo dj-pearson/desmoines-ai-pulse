@@ -12,11 +12,13 @@ import {
   candidateMapsLink,
   enrichListings,
   fetchCandidates,
+  fetchRejected,
   REJECT_REASONS,
   rejectCandidate,
   type RejectReason,
   type RelatedListing,
   type RestaurantCandidate,
+  undoRejection,
 } from "@/lib/restaurantCandidates";
 import { toast } from "@/lib/toast";
 
@@ -98,6 +100,80 @@ function RejectForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The latest rejections, read only when opened. */
+function RejectedList() {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const { data, error, isLoading } = useQuery({
+    queryKey: [KEY, "rejected"],
+    queryFn: fetchRejected,
+    enabled: open,
+    retry: false,
+  });
+
+  async function undo(id: string, name: string) {
+    setBusyId(id);
+    try {
+      const { still_blocked } = await undoRejection(id);
+      toast.success(
+        still_blocked
+          ? `${name} is back in the queue. A separate block on it is still on the do-not-add list.`
+          : `${name} is back in the queue`,
+      );
+    } catch (e) {
+      toast.error(`${name}: ${message(e)}`);
+    }
+    await queryClient.invalidateQueries({ queryKey: [KEY] });
+    setBusyId(null);
+  }
+
+  return (
+    <section aria-labelledby="rejected-heading" className="space-y-3">
+      <h2 id="rejected-heading" className="text-lg font-semibold">
+        Rejected
+      </h2>
+      <Button variant="outline" className="min-h-11" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? "Hide rejected places" : "Show rejected places"}
+      </Button>
+      {open && isLoading && <Skeleton className="h-16 w-full" />}
+      {open && error && (
+        <p role="alert" className="text-sm text-destructive">
+          Could not load rejected places: {message(error)}
+        </p>
+      )}
+      {open && !error && data && (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {data.total === 0
+              ? "Nothing has been rejected."
+              : `Showing ${data.rows.length} of ${data.total}, latest first. Undo also lifts the block.`}
+          </p>
+          <ul className="divide-y">
+            {data.rows.map((r) => (
+              <li key={r.id} aria-label={r.name} className="flex items-center justify-between gap-3 py-3 text-sm">
+                <div className="min-w-0">
+                  <p className="break-words font-medium">{r.name}</p>
+                  <p className="text-muted-foreground">{r.formatted_address ?? "No address from Google"}</p>
+                </div>
+                <Button
+                  variant="outline"
+                  className="min-h-11 shrink-0"
+                  aria-label={`Undo rejecting ${r.name}`}
+                  disabled={busyId !== null}
+                  onClick={() => void undo(r.id, r.name)}
+                >
+                  Undo
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -296,6 +372,8 @@ export function RestaurantCandidateQueue() {
           )}
         </>
       )}
+
+      <RejectedList />
     </section>
   );
 }

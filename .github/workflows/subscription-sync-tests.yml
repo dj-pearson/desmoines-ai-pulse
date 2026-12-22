@@ -900,3 +900,7 @@ jobs:
       # proposes only unlisted, unblocked places; the opening scraper still
       # recognises a row whose location enrichment rewrote to a street address.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-discovery.test.ts
+      # A failed Place Details call is reported as failed, never as enriched, and
+      # the geocoder does not put a Des Moines address in another state.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/bulk-update-failed-details.test.ts
+      - run: deno test --allow-read supabase/functions/_tests/geocode-text.test.ts

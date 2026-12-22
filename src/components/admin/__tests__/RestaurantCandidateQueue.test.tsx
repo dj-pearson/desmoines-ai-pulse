@@ -47,6 +47,7 @@ const candidate = (n: number, over: Record<string, unknown> = {}) => ({
 });
 
 let pending: ReturnType<typeof candidate>[];
+let rejected: ReturnType<typeof candidate>[];
 let listings: Record<string, unknown>[];
 let candidateError: Result["error"];
 
@@ -54,10 +55,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   candidateError = null;
   listings = [];
+  rejected = [];
   h.read.mockImplementation((table: string, filters: [string, unknown][]): Result => {
     if (table === "restaurant_candidates") {
       const limit = filters.find(([c]) => c === "limit")![1] as number;
-      return { data: candidateError ? null : pending.slice(0, limit), error: candidateError, count: pending.length };
+      const rows = filters.some(([, v]) => v === "rejected") ? rejected : pending;
+      return { data: candidateError ? null : rows.slice(0, limit), error: candidateError, count: rows.length };
     }
     const [column, values] = filters[0] as [string, string[]];
     return { data: listings.filter((l) => values.includes(l[column] as string)), error: null };
@@ -142,6 +145,27 @@ describe("RestaurantCandidateQueue", () => {
       ["reject_restaurant_candidate", { p_candidate_id: "c1", p_reason_category: "out_of_scope", p_note: "Ames" }],
     ]);
     expect(h.invoke).not.toHaveBeenCalled();
+  });
+
+  it("lists rejected places only when asked, and undo puts one back in the queue", async () => {
+    pending = [];
+    rejected = [candidate(3), candidate(4)];
+    h.rpc.mockImplementation(async (_fn: string, args: { p_candidate_id: string }) => {
+      pending = rejected.filter((c) => c.id === args.p_candidate_id);
+      rejected = rejected.filter((c) => c.id !== args.p_candidate_id);
+      return { data: { still_blocked: true }, error: null };
+    });
+    renderQueue();
+    await screen.findByText(/Nothing to review/);
+    expect(h.read).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show rejected places" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo rejecting Cafe 3" }));
+
+    expect(await screen.findByRole("button", { name: "Approve Cafe 3" })).toBeTruthy();
+    expect(h.rpc.mock.calls).toEqual([["undo_restaurant_candidate_rejection", { p_candidate_id: "c3" }]]);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Undo rejecting Cafe 3" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Undo rejecting Cafe 4" })).toBeTruthy();
+    expect(h.toast.success.mock.calls[0][0]).toMatch(/separate block on it is still/);
   });
 
   it("shows a same-name listing, and flags one that has no place id as a possible duplicate", async () => {

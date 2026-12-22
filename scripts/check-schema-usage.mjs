@@ -368,6 +368,7 @@ const PENDING_MIGRATIONS = [
   // the page says the migration is missing and nothing is written.
   { rpc: 'approve_restaurant_candidate', migration: '20261222150010' },
   { rpc: 'reject_restaurant_candidate', migration: '20261222150010' },
+  { rpc: 'undo_restaurant_candidate_rejection', migration: '20261224170010' },
   // LEAP-001: the digest's sponsor slot. Until applied, the digest reads
   // PGRST202 as "no sponsor", and checkout never makes the claim, because no
   // campaign can hold a placement the enum doesn't have.

@@ -2,8 +2,8 @@ import { supabase } from "@/integrations/supabase/client";
 
 /**
  * WEB-BE-088: the review queue restaurant-discovery fills. The table is
- * admin-read only; both decisions go through SECURITY DEFINER RPCs
- * (migration 20261222150010).
+ * admin-read only; every decision goes through SECURITY DEFINER RPCs
+ * (migrations 20261222150010 and 20261224170010).
  */
 
 /** The listing a candidate may be, or may be another branch of. */
@@ -56,7 +56,7 @@ const LISTING_COLUMNS = "id, name, slug, location, google_place_id";
 
 function fail(error: { code?: string; message: string }): never {
   // The page can ship before `supabase db push` runs.
-  if (["42P01", "PGRST205", "PGRST202"].includes(error.code ?? "")) {
+  if (["42P01", "42703", "PGRST205", "PGRST202"].includes(error.code ?? "")) {
     throw new Error("the review queue's database migration has not been applied yet");
   }
   throw new Error(error.message);
@@ -114,6 +114,36 @@ export async function rejectCandidate(id: string, reason: RejectReason, note: st
     p_note: note.trim() || null,
   } as never);
   if (error) fail(error);
+}
+
+export type RejectedCandidate = Pick<RestaurantCandidate, "id" | "name" | "formatted_address"> & {
+  reviewed_at: string | null;
+};
+
+export const REJECTED_PAGE = 20;
+
+/** The latest rejections, and how many there are in all. */
+export async function fetchRejected(): Promise<{ rows: RejectedCandidate[]; total: number }> {
+  const { data, error, count } = await supabase
+    .from("restaurant_candidates" as never)
+    .select("id, name, formatted_address, reviewed_at", { count: "exact" })
+    .eq("status", "rejected")
+    .order("reviewed_at", { ascending: false, nullsFirst: false })
+    .order("id")
+    .limit(REJECTED_PAGE);
+  if (error) fail(error);
+  const rows = (data ?? []) as unknown as RejectedCandidate[];
+  return { rows, total: count ?? rows.length };
+}
+
+/** Puts a rejected candidate back in the queue and lifts the block its rejection added. */
+export async function undoRejection(id: string): Promise<{ still_blocked: boolean }> {
+  const { data, error } = await supabase.rpc(
+    "undo_restaurant_candidate_rejection" as never,
+    { p_candidate_id: id } as never,
+  );
+  if (error) fail(error);
+  return data as unknown as { still_blocked: boolean };
 }
 
 /**

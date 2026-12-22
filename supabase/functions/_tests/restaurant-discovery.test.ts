@@ -252,6 +252,7 @@ Deno.test("the queue is readable by admins only, and a rejected place cannot be 
 
 const SLUGS = "supabase/migrations/20260822000018_slug_city_suffix.sql";
 const REVIEW = "supabase/migrations/20261222150010_restaurant_candidate_review.sql";
+const UNDO = "supabase/migrations/20261224170010_undo_restaurant_candidate_rejection.sql";
 
 /** The queue, the tables the RPCs touch, the real slug trigger, and an admin signed in. */
 async function reviewDb() {
@@ -283,6 +284,7 @@ async function reviewDb() {
   await pg.exec(await sql("supabase/migrations/20261221080010_restaurant_candidates.sql"));
   await pg.exec(await sql(REVIEW));
   await pg.exec(await sql(REVIEW)); // safe to apply twice
+  await pg.exec(await sql(UNDO));
 
   const propose = async (placeId: string, name = "Taco Spot", address = "5 Oak St, Ankeny, IA 50023, USA") =>
     (await pg.query<{ id: string }>(`INSERT INTO public.restaurant_candidates
@@ -300,7 +302,8 @@ async function reviewDb() {
   const reject = (id: string, reason: string, note = "") =>
     rpc(`reject_restaurant_candidate('${id}', '${reason}', '${note}')`);
   const rows = async (query: string) => (await pg.query<Record<string, unknown>>(query)).rows;
-  return { pg, admin, propose, approve, reject, rows };
+  const undo = (id: string, role?: string) => rpc(`undo_restaurant_candidate_rejection('${id}')`, role);
+  return { pg, admin, propose, approve, reject, undo, rows };
 }
 
 Deno.test("approve adds the listing once, with the town and coordinates, and only for an admin", async () => {
@@ -423,6 +426,37 @@ Deno.test("reject blocks the place, and blocks the name only when the reason is 
     { reason: "Rejected in the discovery queue", reason_category: "chain" },
   ]);
   assert.equal((await rows("SELECT 1 FROM public.restaurant_candidates WHERE status = 'rejected'")).length, 2);
+});
+
+Deno.test("undo returns a rejected place to the queue and lifts only the block its rejection added", async () => {
+  const { pg, propose, approve, reject, undo, rows } = await reviewDb();
+  const names = () => rows("SELECT restaurant_name AS n FROM public.restaurant_blacklist ORDER BY 1");
+  const id = await propose("p1");
+  await assert.rejects(() => undo(id), /Not rejected, it is pending/);
+  await reject(await propose("p2", "Other Spot"), "chain");
+  await reject(id, "chain");
+
+  await assert.rejects(() => undo(id, "anon"), /permission denied/);
+  await pg.exec("UPDATE public.who SET admin = false");
+  await assert.rejects(() => undo(id), /Admins only/);
+  await pg.exec("UPDATE public.who SET admin = true");
+  assert.deepEqual(await names(), [{ n: "Other Spot" }, { n: "Taco Spot" }]);
+
+  assert.deepEqual(await undo(id), { still_blocked: false });
+  assert.deepEqual(await names(), [{ n: "Other Spot" }]);
+  assert.deepEqual(await rows(`SELECT status, reviewed_at, reviewed_by FROM public.restaurant_candidates WHERE id = '${id}'`), [
+    { status: "pending", reviewed_at: null, reviewed_by: null },
+  ]);
+
+  // A block someone added separately is not this rejection's to lift.
+  // Dated, because PGlite's clock ticks in milliseconds and now() could tie.
+  await pg.exec(`INSERT INTO public.restaurant_blacklist (google_place_id, restaurant_name, reason, reason_category, blocked_at)
+    VALUES ('p1', 'Added by hand', 'x', 'spam', now() - interval '1 day')`);
+  await reject(id, "duplicate");
+  assert.deepEqual(await undo(id), { still_blocked: true });
+  assert.deepEqual(await names(), [{ n: "Added by hand" }, { n: "Other Spot" }]);
+  await pg.exec("DELETE FROM public.restaurant_blacklist WHERE restaurant_name = 'Added by hand'");
+  assert.equal((await approve(id)).outcome, "added", "and it can be approved again");
 });
 
 // --- the function itself ---------------------------------------------------

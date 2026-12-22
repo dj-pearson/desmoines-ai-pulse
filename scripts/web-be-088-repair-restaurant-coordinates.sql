@@ -1,0 +1,50 @@
+-- WEB-BE-088: move three Des Moines restaurants back from other places.
+-- NOT RUN. Writes to production; needs the owner's approval (prd.json note).
+--
+-- WHAT WROTE THEM. geocode-location took the first Nominatim hit in the world,
+-- and data-quality-heal and backfill-all-coordinates store what it returns.
+-- Asked again on 2026-12-22 the old way:
+--   "Pleasant Hill"                -> 37.9480,-122.0608 (Pleasant Hill, CA),
+--                                     the point on taste-of-new-york-pizza-bar.
+--   "208 Third St., Des Moines, IA" -> Burlington, in Des Moines County;
+--                                     208 S 3rd St there is 40.8069,-91.1035,
+--                                     the point on stuffed-olive.
+--   the-empire's 47.4022,-122.325 is Des Moines, WA. Its location text at the
+--   time is not kept, so that one is inferred from the point.
+-- Enrichment later rewrote two of the addresses and left the coordinates, and
+-- the nightly job only fills nulls, so none of the three corrects itself.
+--
+-- CHECK FIRST: judges-dsm is live at 208 3rd St too, so The Stuffed Olive may
+-- have closed or moved. OpenStreetMap still names it there.
+--
+-- SOURCES, read 2026-12-22. OpenStreetMap (ODbL), by address through Nominatim:
+--   the-empire                   node 790684709, 223 4th Street
+--   taste-of-new-york-pizza-bar  "Taste of New York Pizza", 165 S Jordan Creek
+--   stuffed-olive                way 103850392, "The Stuffed Olive", 208 3rd St
+-- Cross-check, US Census geocoder (Public_AR_Current), each within 170 m:
+--   41.585399,-93.621702   41.566143,-93.809396   41.585383,-93.620541
+--
+-- HOW TO RUN: read the SELECT, then run the block. It stops unless exactly
+-- three rows still hold the wrong point. geom follows through its trigger.
+
+SELECT slug, location, latitude, longitude FROM public.restaurants
+ WHERE slug IN ('the-empire', 'taste-of-new-york-pizza-bar', 'stuffed-olive');
+
+-- BEGIN;
+-- DO $$
+-- DECLARE n int;
+-- BEGIN
+--   UPDATE public.restaurants r SET latitude = v.lat, longitude = v.lng
+--     FROM (VALUES
+--       ('the-empire',                  41.5859275, -93.6218171, 47.4022, -122.325),
+--       ('taste-of-new-york-pizza-bar', 41.5670535, -93.8110215, 37.948,  -122.061),
+--       ('stuffed-olive',               41.5856717, -93.6208259, 40.8069, -91.1035)
+--     ) AS v(slug, lat, lng, old_lat, old_lng)
+--    WHERE r.slug = v.slug
+--      AND abs(r.latitude - v.old_lat) < 0.001 AND abs(r.longitude - v.old_lng) < 0.001;
+--   GET DIAGNOSTICS n = ROW_COUNT;
+--   IF n <> 3 THEN RAISE EXCEPTION 'expected 3 rows, matched %', n; END IF;
+-- END $$;
+-- COMMIT;   -- or ROLLBACK;
+--
+-- To reverse, swap the new and old pairs in the VALUES list.

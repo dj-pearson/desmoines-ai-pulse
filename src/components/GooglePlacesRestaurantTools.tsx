@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -128,6 +128,7 @@ const STATUS_CHECK_BATCH = 50;
 export default function GooglePlacesRestaurantTools() {
   const [searchLocation, setSearchLocation] = useState("Des Moines, IA");
   const [searchRadius, setSearchRadius] = useState("5000");
+  const adding = useRef(new Set<string>());
   const [newRestaurants, setNewRestaurants] = useState<GooglePlacesResult[]>(
     []
   );
@@ -386,7 +387,26 @@ export default function GooglePlacesRestaurantTools() {
   };
 
   const addRestaurant = async (restaurant: GooglePlacesResult) => {
+    // WEB-BE-088: a second click, or a result list older than the listing,
+    // published the same place twice. google_place_id has no unique index yet.
+    if (adding.current.has(restaurant.place_id)) return;
+    adding.current.add(restaurant.place_id);
     try {
+      const { data: stored, error: storedError } = await supabase
+        .from("restaurants")
+        .select("name")
+        .eq("google_place_id", restaurant.place_id)
+        .limit(1);
+      if (storedError) throw storedError;
+      if (stored.length > 0) {
+        toast({
+          title: "Already in the database",
+          description: `${restaurant.formatted_address} is stored as ${stored[0].name}. Nothing was added.`,
+        });
+        setNewRestaurants((prev) => prev.filter((r) => r.place_id !== restaurant.place_id));
+        return;
+      }
+
       // Only what Google said. A missing cuisine or price stays null so the
       // site shows nothing rather than "American" and "$$" it made up, and
       // the description is left for a writer, not filled with provenance text.
@@ -439,6 +459,8 @@ export default function GooglePlacesRestaurantTools() {
         description: "Could not add restaurant to database",
         variant: "destructive",
       });
+    } finally {
+      adding.current.delete(restaurant.place_id);
     }
   };
 
