@@ -24,6 +24,10 @@
 # headed with today's Central date; if that does not happen the run fails. A
 # failed run opens or comments on one issue and a green one closes it.
 #
+# WEB-OPS-037: a page can carry today's date and the site still be broken, so
+# verify then runs the check that post-deploy.yml runs after a merge. On failure
+# the issue names this deployment and the last good one.
+#
 # INDEXNOW (SEO-047). After the hook fires, the second job waits for the new
 # sitemaps to go live, diffs every URL's lastmod against the last run's
 # snapshot (kept in the Actions cache) and submits what changed to IndexNow,
@@ -54,6 +58,7 @@ jobs:
       triggered: ${{ steps.deploy.outputs.triggered }}
       triggered_at: ${{ steps.deploy.outputs.triggered_at }}
       reason: ${{ steps.deploy.outputs.reason }}
+      deployment: ${{ steps.deploy.outputs.deployment }}
     timeout-minutes: 5
     steps:
       - name: POST the deploy hook
@@ -78,6 +83,8 @@ jobs:
           if [ "${code}" != "200" ] && [ "${code}" != "201" ]; then
             fail "The deploy hook returned HTTP ${code}, so nothing was rebuilt."
           fi
+          deployment=$(grep -oE '"id": *"[0-9a-f-]{36}"' /tmp/deploy.json | head -1 | grep -oE '[0-9a-f-]{36}') || true
+          echo "deployment=${deployment}" >> "$GITHUB_OUTPUT"
           echo "triggered=true" >> "$GITHUB_OUTPUT"
           echo "triggered_at=${triggered_at}" >> "$GITHUB_OUTPUT"
 
@@ -90,12 +97,19 @@ jobs:
           echo "- The build regenerates sitemap-*.xml and re-runs the prerenderer against current events." >> "$GITHUB_STEP_SUMMARY"
 
   verify:
-    name: Check the live page is today's
+    name: Check the live page is today's and the site works
     needs: rebuild
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
+    permissions:
+      contents: read
+      checks: read
     outputs:
-      reason: ${{ steps.freshness.outputs.reason }}
+      reason: ${{ steps.freshness.outputs.reason }} ${{ steps.site.outputs.reason }}
+      rollback: ${{ steps.rollback.outputs.rollback }}
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
     steps:
       # Deliberately not ref: main. This job only reads a public page, and the
       # script has to match this file, which a scheduled run takes from develop.
@@ -113,6 +127,19 @@ jobs:
         env:
           SINCE: ${{ needs.rebuild.outputs.triggered_at }}
         run: node scripts/check-live-freshness.mjs --since "${SINCE}" --wait-minutes 35
+
+      - name: Request the live site
+        id: site
+        if: ${{ !cancelled() && steps.freshness.outcome != 'skipped' }}
+        run: node scripts/check-live-site.mjs --retry-after 60
+
+      - name: Find the deployment to go back to
+        id: rollback
+        if: failure() && steps.site.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOYMENT: ${{ needs.rebuild.outputs.deployment }}
+        run: node scripts/find-rollback-target.mjs pages "${DEPLOYMENT}"
 
   indexnow:
     name: Submit changed URLs to IndexNow
@@ -180,4 +207,4 @@ jobs:
       # verify is skipped only when rebuild failed, so skipped is not checked.
       outcome: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 'failure' || 'success' }}
       title: Daily prerender rebuild is failing (WEB-OPS-047)
-      summary: "${{ needs.rebuild.outputs.reason || needs.verify.outputs.reason }} Jobs: rebuild ${{ needs.rebuild.result }}, live page check ${{ needs.verify.result }}, IndexNow ${{ needs.indexnow.result }}."
+      summary: "${{ needs.rebuild.outputs.reason || needs.verify.outputs.reason }} ${{ needs.verify.outputs.rollback }} Deployment: ${{ needs.rebuild.outputs.deployment || 'none reported' }}. Jobs: rebuild ${{ needs.rebuild.result }}, live page check ${{ needs.verify.result }}, IndexNow ${{ needs.indexnow.result }}."

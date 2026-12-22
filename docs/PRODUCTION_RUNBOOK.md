@@ -168,7 +168,7 @@ git push origin "v${VERSION}"
 #### Monitoring the Build
 
 - Build logs: Cloudflare Dashboard > Pages > Project > Deployments > Click build
-- Expected build time: 2-5 minutes
+- Expected build time: about 17 minutes; Pages stops one at 20
 - Build command: `npm run build`
 - Output directory: `dist`
 - Node version: 20
@@ -247,6 +247,18 @@ For removals, reverse the order:
 ## 3. Post-Deployment Verification
 
 ### 3.1 Health Check URLs
+
+Three workflows do this after every production deploy, and open an issue assigned
+to the owner when it fails (WEB-OPS-037):
+
+| Deploy | Workflow | Checks |
+|--------|----------|--------|
+| Pages, from a merge to `main` | `post-deploy.yml`, when Cloudflare reports the build finished | the pages, sitemap, database API and `version-check`, through `scripts/check-live-site.mjs` |
+| Pages, from the daily rebuild | `prerender-rebuild.yml` | the same, once the new build is live |
+| Edge functions | `deploy-edge-functions.yml` | an `OPTIONS` to each function it deployed (404 or 5xx fails), a real read of `api-events`, `api-restaurants` and `version-check`, then the same site check |
+
+They don't sign in, pay or open the admin panel, so 3.2 is still by hand. To
+check everything else below by hand:
 
 Verify each of the following returns a successful response:
 
@@ -383,22 +395,29 @@ npx lighthouse https://desmoinesinsider.com --output json --output html
 
 **Time to rollback**: ~1 minute
 
-1. Go to **Cloudflare Dashboard > Pages > desmoines-ai-pulse > Deployments**
-2. Find the last known-good production deployment
-3. Click the three-dot menu on that deployment
-4. Select **"Rollback to this deployment"**
-5. Confirm the rollback
-
-The rollback takes effect immediately -- Cloudflare serves the previous build from CDN.
-
-**Alternative (via Git)**:
+The failure issue names the failing deployment and the previous good one, with a
+link to it. To look them up yourself, with `GH_TOKEN`, `VITE_SUPABASE_URL` and
+`VITE_SUPABASE_ANON_KEY` set:
 
 ```bash
-# Revert the problematic commit
-git revert <problematic-commit-hash>
-git push origin main
-# Wait for Cloudflare Pages to rebuild (~2-5 minutes)
+node scripts/find-rollback-target.mjs pages                  # newest build is the bad one
+node scripts/find-rollback-target.mjs pages <deployment-id>  # or name it
 ```
+
+If it says no earlier build passes either, the fault is outside the build
+(database, DNS). A rollback won't fix that; go to 5.3.
+
+1. **Stop the daily rebuild first.** It builds `main` at 13:00 UTC and would put
+   the bad code back: `gh workflow disable prerender-rebuild.yml`
+2. Open <https://dash.cloudflare.com/?to=/:account/pages/view/desmoines-ai-pulse>
+   and find the good deployment by its id, under **Deployments > Production**
+3. Open its three-dot menu, choose **Rollback to this deployment** and confirm.
+   It takes effect at once; nothing is rebuilt
+4. Check the result: `node scripts/check-live-site.mjs`
+5. Undo the bad change on `main` with a `hotfix/*` pull request. Any other merge to
+   `main` also redeploys, so do this before the next release. That build takes about 17
+   minutes, and `post-deploy.yml` checks it
+6. `gh workflow enable prerender-rebuild.yml`
 
 ### 4.2 Database Migration Rollback
 
@@ -507,34 +526,40 @@ above), and it overwrites everything written since, as Option B does.
 
 ### 4.3 Edge Function Rollback
 
-**Time to rollback**: ~2 minutes
+**Time to rollback**: a few minutes
+
+Supabase keeps no earlier version to switch back to, so a rollback deploys the
+function again from an older commit. The failure issue carries this command
+filled in:
 
 ```bash
-# Check out the last working version
-git log --oneline supabase/functions/  # Find the last good commit
-git checkout <last-good-commit> -- supabase/functions/<function-name>/
-
-# Redeploy the reverted function
-supabase functions deploy <function-name>
-
-# Verify the function is working
-curl -s -o /dev/null -w "%{http_code}" \
-  "https://wtkhfqpmcegzcbngroui.supabase.co/functions/v1/<function-name>"
+gh workflow run deploy-edge-functions.yml --ref main \
+  -f functions="<name> <name>" -f source_ref=<full-commit-sha>
 ```
 
-To rollback ALL edge functions:
+The run deploys the code, `_shared/` and `verify_jwt` setting from that commit,
+then checks that each function starts. To find the commit yourself, take the
+last push whose edge deploy went green:
 
 ```bash
-git checkout <last-good-commit> -- supabase/functions/
-supabase functions deploy
+gh run list --workflow deploy-edge-functions.yml --branch main --event push \
+  --status success --limit 1 --json headSha,createdAt
 ```
+
+Then undo the change on `main` with a `hotfix/*` pull request. Until that merges,
+the next push that touches the function, `_shared/` or `supabase/config.toml`
+deploys the bad code again.
+
+A function that failed to deploy still runs its old version and needs no
+rollback. Roll back an edge function only to a commit that works with the
+current database.
 
 ### 4.4 Full Rollback (All Layers)
 
 If a coordinated rollback across all layers is needed:
 
 1. **Rollback frontend** via Cloudflare Pages (immediate)
-2. **Rollback edge functions** via `supabase functions deploy` from previous commit
+2. **Rollback edge functions** via `deploy-edge-functions.yml` with `source_ref` (4.3)
 3. **Rollback database** via reverse migration or backup restore
 4. Verify all health checks pass (Section 3.1)
 5. Notify the team and document the incident

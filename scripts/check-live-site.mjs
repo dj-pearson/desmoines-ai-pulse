@@ -82,9 +82,13 @@ async function rows(cfg, query) {
   return Array.isArray(body) && body.length > 0 ? body : fail('returned no rows');
 }
 
-/** One pass over every surface. Returns what failed, as sentences. */
+/**
+ * One pass over every surface. Returns what failed, as sentences. `details:
+ * false` leaves out the event and the restaurant page, for a build read at its
+ * own pages.dev address: the middleware names those pages only on the real host.
+ */
 export async function checkSite(cfg) {
-  const { site, api, also } = cfg;
+  const { site, api, also, details = true } = cfg;
   const page = async (path) => {
     const html = await read(`${site}${path}`);
     judgePage(html, path);
@@ -114,14 +118,14 @@ export async function checkSite(cfg) {
     restaurantPaths,
     check('/', () => page('/')),
     check('/events', async () => eventLinks(await page('/events'))[0] ?? fail('links to no event')).then(
-      (path) => path && check(path, () => page(path)),
+      (path) => path && details && check(path, () => page(path)),
     ),
     check('/restaurants', async () => {
       const links = [...(await page('/restaurants')).matchAll(/href="(\/restaurants\/[^"?#]+)"/g)].map((m) => m[1]);
       // Told from /restaurants/ankeny by the sitemap. If that failed it is already reported.
       const known = await restaurantPaths;
       return known && (links.find((l) => known.has(l)) ?? fail('links to no restaurant'));
-    }).then((path) => path && check(path, () => page(path))),
+    }).then((path) => path && details && check(path, () => page(path))),
     check('The database API (events)', () => rows(cfg, 'events?select=id&limit=1')),
     // A version that is not a number is answered but not counted, so the probe
     // stays out of the tally of app versions in use (_shared/versionCheckLog.ts).

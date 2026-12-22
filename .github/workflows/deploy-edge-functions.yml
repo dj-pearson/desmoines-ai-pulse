@@ -18,6 +18,14 @@
 # gateway-unauthenticated endpoints in one go. They have in-function guards, but
 # "51 new public endpoints" is a review, not a side effect of merging. Ship them
 # deliberately with the workflow_dispatch input below, a few at a time.
+#
+# AFTER THE DEPLOY (WEB-OPS-037). The probe job asks each function it deployed to
+# start, with an OPTIONS request, and then checks the live site. A failed deploy
+# or probe opens one issue that names the commit to go back to; a green run closes
+# it. Every job uses the ref that started the run (main on a push), so the probe
+# scripts and this file are always from one commit.
+#
+# ROLLBACK: run by hand with `functions` and `source_ref` (runbook 4.3).
 
 name: Deploy Edge Functions
 
@@ -31,6 +39,10 @@ on:
     inputs:
       functions:
         description: 'Space-separated function names to deploy. Empty = whatever the last commit changed.'
+        required: false
+        default: ''
+      source_ref:
+        description: 'Rollback: full commit SHA to deploy those functions from. Empty = the branch this runs on.'
         required: false
         default: ''
 
@@ -49,9 +61,13 @@ jobs:
     # line receives an empty string and every deploy fails on auth.
     environment: Scrape
     timeout-minutes: 45
+    outputs:
+      deployed: ${{ steps.deploy.outputs.deployed }}
+      failed: ${{ steps.deploy.outputs.failed }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.source_ref || github.sha }}
           # Need the previous commit to diff against for push events.
           fetch-depth: 2
 
@@ -93,12 +109,19 @@ jobs:
         id: plan
         env:
           INPUT_FUNCTIONS: ${{ github.event.inputs.functions }}
+          SOURCE_REF: ${{ inputs.source_ref }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
         run: |
           set -euo pipefail
           REF=$(printf '%s' "$SUPABASE_URL" | sed -E 's#https://([^.]+)\..*#\1#')
           echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+          # Without a list, the diff would be the old commit against its parent.
+          if [ -n "$SOURCE_REF" ] && [ -z "${INPUT_FUNCTIONS// /}" ]; then
+            echo "::error::source_ref needs the names of the functions to roll back"
+            exit 1
+          fi
 
           if [ -n "${INPUT_FUNCTIONS// /}" ]; then
             echo "Explicit list from workflow_dispatch."
@@ -146,12 +169,15 @@ jobs:
           cat final.txt
 
       - name: Deploy
+        id: deploy
         if: steps.plan.outputs.count != '0'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: |
           set -uo pipefail
           failed=0
+          deployed_names=''
+          failed_names=''
           while read -r fn; do
             # config.toml pins verify_jwt per function and deploy reads it, so
             # print the posture being applied - a function silently flipping to
@@ -164,12 +190,16 @@ jobs:
             # replaces --project-ref, which 3.x warns is removed in v4.
             if supabase functions deploy "$fn" --remote="${{ steps.plan.outputs.ref }}" --yes; then
               echo "deployed $fn"
+              deployed_names="$deployed_names $fn"
             else
               echo "::error title=Deploy failed::$fn"
               failed=$((failed + 1))
+              failed_names="$failed_names $fn"
             fi
             echo "::endgroup::"
           done < final.txt
+          echo "deployed=${deployed_names# }" >> "$GITHUB_OUTPUT"
+          echo "failed=${failed_names# }" >> "$GITHUB_OUTPUT"
           # Report every failure rather than stopping at the first: a partial
           # deploy is the state that needs the full list to recover from.
           if [ "$failed" -gt 0 ]; then
@@ -185,3 +215,62 @@ jobs:
         # Keeps edge-deploy-baseline.json honest, so rls-config-audit.yml
         # reports the drift that is left rather than the drift we just fixed.
         run: npx tsx scripts/check-edge-deploys.ts || true
+
+  probe:
+    name: Check what was deployed
+    needs: deploy
+    # Also after a partly failed deploy: the functions that did ship are live.
+    if: ${{ !cancelled() && needs.deploy.outputs.deployed != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      functions_reason: ${{ steps.functions.outputs.reason }}
+      site_reason: ${{ steps.site.outputs.reason }}
+      rollback: ${{ steps.rollback.outputs.rollback }}
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+    steps:
+      # Not source_ref: a commit being rolled back to may predate the scripts.
+      - name: Check out the scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Ask each deployed function to start
+        id: functions
+        env:
+          DEPLOYED: ${{ needs.deploy.outputs.deployed }}
+        run: node scripts/check-deployed-functions.mjs --retry-after 60 ${DEPLOYED}
+
+      - name: Request the live site
+        id: site
+        if: ${{ !cancelled() }}
+        run: node scripts/check-live-site.mjs --retry-after 60
+
+      - name: Find the commit to go back to
+        id: rollback
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT: ${{ inputs.source_ref || github.sha }}
+          FAILING: ${{ steps.functions.outputs.failing }}
+        run: node scripts/find-rollback-target.mjs edge "${COMMIT}" ${FAILING}
+
+  alert:
+    name: Failure alert
+    needs: [deploy, probe]
+    # A run that deployed nothing says nothing, so it must not close the issue.
+    if: ${{ !cancelled() && (needs.deploy.result == 'failure' || needs.probe.result != 'skipped') }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/run-alert.yml
+    with:
+      outcome: ${{ (needs.deploy.result == 'success' && needs.probe.result == 'success') && 'success' || 'failure' }}
+      title: An edge function deploy failed or broke something (WEB-OPS-037)
+      summary: "${{ needs.deploy.outputs.failed && format('Did not deploy, so the old version still runs: {0}.', needs.deploy.outputs.failed) || '' }} ${{ needs.probe.outputs.functions_reason }} ${{ needs.probe.outputs.site_reason }} ${{ needs.probe.outputs.rollback }} Jobs: deploy ${{ needs.deploy.result }}, check ${{ needs.probe.result }}."
+      assignee: ${{ github.repository_owner }}

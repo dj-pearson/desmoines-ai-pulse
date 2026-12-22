@@ -158,6 +158,22 @@ await test('an accepted hook passes on the time it fired; a refused one fails', 
   assert.notEqual(runStep(hook, curl, { DEPLOY_HOOK: 'https://hook.invalid', HTTP: '404' }).status, 0);
 });
 
+await test('the deployment id is read from the hook answer, and a run without one still passes', () => {
+  const id = 'b1dee592-277d-4bea-bf81-9164e7a988f2';
+  const answer = (body) => {
+    const dir = mkdtempSync(join(tmpdir(), 'hook-'));
+    try {
+      return runStep(hook.replaceAll('/tmp/', `${dir}/`), { name: 'curl', body: `printf '%s' '${body}' > "$3"; printf 200` }, { DEPLOY_HOOK: 'https://hook.invalid' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  assert.match(answer(`{"result":{"id":"${id}"},"success":true}`).output, new RegExp(`^deployment=${id}$`, 'm'));
+  const none = answer('{"success":true}');
+  assert.equal(none.status, 0, none.out);
+  assert.match(none.output, /^deployment=$/m);
+});
+
 const alert = stepScript(workflow('run-alert.yml'), 'Open, comment on or close the issue');
 const gh = { name: 'gh', body: 'if [[ "$2" == *"?state=open"* ]]; then printf "%s" "$OPEN"; else echo "$@" >> "$CALLS"; fi' };
 const runAlert = (OUTCOME, OPEN) =>
