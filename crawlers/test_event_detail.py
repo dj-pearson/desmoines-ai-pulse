@@ -76,6 +76,8 @@ def main():
     check("longer text containing the venue", match_known_venue("Principal Park, Des Moines", VENUES) is VENUES[1])
     check("a common noun is refused", match_known_venue("Park", VENUES) is None)
     check("low coverage is refused", match_known_venue("Center", VENUES) is None)
+    check("a city is not a venue", match_known_venue(
+        "Des Moines", [{"name": "Wooly's", "aliases": ["Wooly's Des Moines"]}]) is None)
     check("no word boundary is refused", match_known_venue("Hall", [{"name": "Marshalltown Arena"}]) is None)
     check("empty text", match_known_venue("  ", VENUES) is None)
 

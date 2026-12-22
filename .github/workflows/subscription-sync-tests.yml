@@ -424,6 +424,9 @@ jobs:
       # RAISE NOTICEd. Pins both-or-neither coordinates, the (0,0) refusal, and
       # that both scrapers go through _shared/knownVenues.ts.
       - run: deno test --allow-read supabase/functions/_tests/ingest-coordinates.test.ts
+      # WEB-BE-083. A stored event whose venue was listed after it arrived never
+      # got coordinates. Pins the nightly fill and what the new venue rows match.
+      - run: deno test --allow-read supabase/functions/_tests/known-venue-fill.test.ts
       # A show at a venue with a default image takes it whichever site listed
       # it (a Vibrant show via Catch Des Moines), so no per-event download.
       - run: deno test --allow-read supabase/functions/_tests/venue-image-by-event-venue.test.ts

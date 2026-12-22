@@ -2,6 +2,7 @@
  * data-quality-heal (WEB-AUTO-003)
  *
  * Nightly self-healing pipeline. For each content table it, in order:
+ *   0. (events) gives upcoming rows their known venue's coordinates,
  *   1. geocodes rows that have an address/location but no lat/lng,
  *   2. generates missing seo fields + geo_summary (via generate-seo-content),
  *   3. backfills missing image_url (delegates to backfill-images).
@@ -17,6 +18,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
 import { runJob } from '../_shared/jobRunner.ts';
+import { fillCoordinatesFromKnownVenues } from '../_shared/knownVenues.ts';
 import { serviceKey as resolveServiceKey, supabaseKeyHeaders } from '../_shared/supabaseKeys.ts';
 
 const TABLES = ['events', 'restaurants', 'attractions'] as const;
@@ -55,7 +57,7 @@ Deno.serve(async (req) => {
 
   const job = await runJob('data-quality-heal', async (ctx) => {
     const kpi: Record<string, { missingCoords: number; missingSeo: number; missingImage: number }> = {};
-    const stageCounts = { geocoded: 0, geocodeFailed: 0, flagged: 0, seoBatches: 0, imageBatches: 0 };
+    const stageCounts = { venueMatched: 0, geocoded: 0, geocodeFailed: 0, flagged: 0, seoBatches: 0, imageBatches: 0 };
 
     // One table failing (a missing column, a timeout) is recorded here and the
     // next table still runs. Only a run where every table failed is a failed
@@ -85,6 +87,20 @@ Deno.serve(async (req) => {
           missingSeo: seoMissing.count ?? 0,
           missingImage: imageMissing.count ?? 0,
         };
+
+        // ---- Stage 0: known venues ----
+        // Before the geocoder, so a listed venue is never looked up by the
+        // city in `location`. A failure is recorded and the geocoder still runs.
+        if (table === 'events') {
+          try {
+            const { filled } = await fillCoordinatesFromKnownVenues(supabase);
+            stageCounts.venueMatched = filled;
+            ctx.processed(filled);
+          } catch (e) {
+            tableErrors['events (known venues)'] = e instanceof Error ? e.message : String(e);
+            console.error('[data-quality-heal] known-venue stage failed:', e);
+          }
+        }
 
         // ---- Stage 1: geocode ----
         const addrCols = ADDR_COLS[table];
@@ -164,7 +180,7 @@ Deno.serve(async (req) => {
     }
 
     ctx.meta({ kpi, stages: stageCounts, tableErrors });
-    if (Object.keys(tableErrors).length === TABLES.length) {
+    if (TABLES.every((table) => table in tableErrors)) {
       throw new Error(`every table failed: ${JSON.stringify(tableErrors)}`);
     }
     return { kpi, stages: stageCounts, tableErrors };

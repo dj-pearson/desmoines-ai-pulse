@@ -17,6 +17,8 @@ from typing import Iterable, Optional
 
 MIN_PARTIAL_LENGTH = 5
 MIN_COVERAGE = 0.5
+# A place, not a venue: "Des Moines" is over half of "Wooly's Des Moines".
+PLACES = {"des moines", "west des moines", "downtown des moines"}
 
 _ALNUM = re.compile(r"[a-z0-9]")
 
@@ -62,6 +64,8 @@ def match_known_venue(venue_name: str, venues: Iterable[dict]) -> Optional[dict]
         for alias in venue.get("aliases") or []:
             if _norm(alias) == search_text:
                 return venue
+    if search_text in PLACES:
+        return None
     for venue in venues:
         if _partial_matches(search_text, _norm(venue.get("name", ""))):
             return venue
