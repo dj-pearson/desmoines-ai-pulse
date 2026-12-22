@@ -1915,6 +1915,7 @@ export async function onRequest(context: EventContext) {
           return new Response(rewritten.body, {
             status: 200,
             headers: {
+              ...securityHeaders(passthrough()),
               "Content-Type": "text/html; charset=utf-8",
               "Cache-Control": SHARED_TRIP_SHELL_CACHE_CONTROL,
               "X-Robots-Tag": "noindex",
@@ -1935,6 +1936,7 @@ export async function onRequest(context: EventContext) {
           return new Response(rewritten.body, {
             status: 200,
             headers: {
+              ...securityHeaders(passthrough()),
               "Content-Type": "text/html; charset=utf-8",
               "Cache-Control": SHARE_POLL_SHELL_CACHE_CONTROL,
               "X-Robots-Tag": "noindex",

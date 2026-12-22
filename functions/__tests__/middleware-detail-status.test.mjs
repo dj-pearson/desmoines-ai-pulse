@@ -54,6 +54,9 @@ test('a page built here keeps the security headers its shell came with', () => {
     const body = SRC.slice(SRC.indexOf(`\nfunction ${fn}(`));
     assert.match(body.slice(0, body.indexOf('\n}\n')), /\.\.\.securityHeaders\(shell\)/, `${fn} drops them`);
   }
+  for (const cache of ['SHARED_TRIP', 'SHARE_POLL']) {
+    assert.match(SRC, new RegExp(`securityHeaders\\(passthrough\\(\\)\\),\\s+"Content-Type": [^\\n]+\\s+"Cache-Control": ${cache}_`), `${cache} pages drop them`);
+  }
 });
 
 test('a resolved slug keeps its 200 and stays indexable', () => {
