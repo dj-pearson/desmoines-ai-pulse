@@ -3,9 +3,9 @@
  *
  * Two-phase, observable, recoverable cleanup — replaces the old single-phase
  * hard delete:
- *   Phase 1 (hide):  soft-hide events HIDE_AFTER_DAYS past their date
+ *   Phase 1 (hide):  soft-hide events HIDE_AFTER_DAYS past their end
  *                    (is_hidden = true). Public surfaces already exclude them.
- *   Phase 2 (purge): events DELETE_AFTER_DAYS past their date are snapshotted
+ *   Phase 2 (purge): events DELETE_AFTER_DAYS past their end are snapshotted
  *                    into event_archive, their Storage images removed, then
  *                    child rows + the event are hard-deleted.
  *
@@ -22,6 +22,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.53.0'
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts'
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts'
 import { runJob } from '../_shared/jobRunner.ts'
+import { countStaleEvents, staleEventIds } from './staleEvents.ts'
 
 const DEFAULT_HIDE_AFTER_DAYS = 30;
 const DEFAULT_DELETE_AFTER_DAYS = 180;
@@ -135,16 +136,10 @@ Deno.serve(async (req) => {
       // cleanup. `toHide || 0` reported "would hide 0 and archive+delete 0
       // events" when the count failed, so a broken query looked exactly like
       // nothing to do. A dry run that could not measure says so and returns 500.
-      const { count: toHide, error: hideCountError } = await supabase
-        .from('events')
-        .select('id', { count: 'exact', head: true })
-        .lt('date', hideCutoffStr)
-        .eq('is_hidden', false)
-        .is('hidden_at', null);
-      const { count: toDelete, error: deleteCountError } = await supabase
-        .from('events')
-        .select('id', { count: 'exact', head: true })
-        .lt('date', deleteCutoffStr);
+      const { count: toHide, error: hideCountError } = await countStaleEvents(
+        supabase, hideAfterDays, hideCutoffStr, true);
+      const { count: toDelete, error: deleteCountError } = await countStaleEvents(
+        supabase, deleteAfterDays, deleteCutoffStr, false);
 
       if (hideCountError || deleteCountError) {
         return new Response(
@@ -185,12 +180,9 @@ Deno.serve(async (req) => {
       const eventsHidden = (hideResult as { events_hidden?: number } | null)?.events_hidden ?? 0;
 
       // --- Phase 2: archive snapshot + hard delete (storage cleaned first) ---
-      const { data: expiredEvents, error: fetchError } = await supabase
-        .from('events')
-        .select('id')
-        .lt('date', deleteCutoffStr);
+      const { ids: expiredIds, error: fetchError } = await staleEventIds(
+        supabase, deleteAfterDays, deleteCutoffStr);
       if (fetchError) throw new Error(`fetch expired events: ${fetchError.message}`);
-      const expiredIds = (expiredEvents || []).map((e) => e.id as string);
 
       const { deletedFiles, errors: imageErrors } = await deleteEventImages(supabase, expiredIds);
       if (imageErrors.length > 0) {

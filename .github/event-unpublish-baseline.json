@@ -12,7 +12,7 @@
   ],
   "allowed": [
     {
-      "site": "supabase/functions/cleanup-old-events/index.ts#is_hidden",
+      "site": "supabase/functions/cleanup-old-events/staleEvents.ts#is_hidden",
       "reason": "This IS the hide job. Its dry-run counts select rows that are not yet hidden; filtering archived_at would hide part of its own work list from the operator reading the count."
     },
     {

@@ -362,6 +362,10 @@ const PENDING_MIGRATIONS = [
   { table: 'newsletter_sponsor_issues', migration: '20261221180011' },
   { rpc: 'claim_newsletter_sponsor_issue', migration: '20261221180011' },
   { rpc: 'newsletter_sponsor_for_issue', migration: '20261221180011' },
+  // Events past their end date (WEB-BE-080). Until it is applied the call is
+  // PGRST202 and cleanup-old-events selects by start date, which is what the
+  // purge function in force then deletes by.
+  { rpc: 'stale_events', migration: '20261222140010' },
 ];
 
 const isPending = (table, column) =>

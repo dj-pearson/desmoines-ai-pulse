@@ -529,6 +529,9 @@ jobs:
       # WEB-BE-079: series end or event end. The same cases run against the
       # Python crawler (crawlers/test_event_detail.py) and the repair SQL.
       - run: deno test supabase/functions/_shared/eventEndDateRule.test.ts
+      # WEB-BE-080. Hide and purge aged an event from its start, so an open
+      # exhibit was hidden after 30 days. Runs the real functions in PGlite.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/event-lifecycle-effective-end.test.ts
       # When an unchanged page may skip the model, and when it may not.
       - run: deno test supabase/functions/_shared/pageFingerprint.test.ts
       # DMI-011's own suite: validation, rejections and in-payload dedup.

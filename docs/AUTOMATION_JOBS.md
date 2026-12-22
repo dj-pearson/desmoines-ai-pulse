@@ -18,9 +18,9 @@ All times UTC. Schedules are cron expressions (`min hour dom mon dow`).
 | `auto-enrich-restaurants-daily` | `0 3 * * *` | fn `auto-enrich-restaurants` | Fill missing restaurant data | — |
 | `backfill-coordinates-nightly` | `30 4 * * *` | fn `backfill-all-coordinates` | Geocode rows missing lat/lng | — |
 | `nightly-coordinate-backfill` | `0 2 * * *` | fn `backfill-all-coordinates` | Geocode backfill (2nd pass) | — |
-| **`event-lifecycle-cleanup`** | `15 4 * * *` | fn `cleanup-old-events` | **Two-phase stale-event lifecycle: soft-hide 30d past date, archive + hard-delete 180d past (WEB-AUTO-006)** | ✅ |
+| **`event-lifecycle-cleanup`** | `15 4 * * *` | fn `cleanup-old-events` | **Two-phase stale-event lifecycle: soft-hide 30d after the event ends, archive + hard-delete 180d after (WEB-AUTO-006, WEB-BE-080)** | ✅ |
 | ~~`cleanup-old-events-weekly`~~ | retired | SQL `cleanup_old_events()` | Replaced by `event-lifecycle-cleanup` (legacy single-phase hard delete; full-row archive broke on the wider events schema) | — |
-| `monthly-event-purge` | monthly | fn `cleanup-old-events` | Monthly deep purge (same fn) | ✅ (same fn) |
+| ~~`monthly-event-purge`~~ | retired | SQL `purge_old_events(6)` | Unscheduled by 20261222140010 (WEB-BE-080): deleted by start date with no archive, duplicating `event-lifecycle-cleanup` | — |
 | `validate-source-urls-weekly` | weekly | fn `validate-source-urls` | Detect + auto-repair broken event URLs (re-discover, Wayback, flag) | ✅ |
 | `update-trending-scores` | `15 * * * *` | SQL / fn | Recompute trending scores | — |
 | `generate-weekend-guide` | scheduled | fn `generate-weekend-guide` | Build the weekend guide | — |
@@ -102,12 +102,17 @@ Ambiguous pairs queue in **Admin → Content → Duplicates** for one-click merg
 
 `cleanup-old-events` runs nightly in two phases:
 
-1. **Soft-hide** — events `> 30 days` past their `date` get `is_hidden = true`
+An event ends at `end_date`, or at its start when it has none or when
+`end_date` is the end of a weekly series (`event_effective_end`, the rule in
+`_shared/eventEndDateRule.json`; WEB-BE-080). Changing that JSON needs a
+migration that updates the function; a Deno test fails until both agree.
+
+1. **Soft-hide** — events that ended `> 30 days` ago get `is_hidden = true`
    (+ `hidden_at`). All public list/detail queries and the sitemaps exclude
    `is_hidden`, so these silently drop out of the site while staying in the DB.
    (Most public surfaces already only show future events, so this mainly affects
    any past event still being surfaced.)
-2. **Archive + hard-delete** — events `> 180 days` past their `date` are first
+2. **Archive + hard-delete** — events that ended `> 180 days` ago are first
    snapshotted into `event_archive` (`id, title, source_url, date, location,
    venue, category, archived_at`), their Storage images removed, then the event
    and its child rows are deleted. The 180-day window gives a long recovery
