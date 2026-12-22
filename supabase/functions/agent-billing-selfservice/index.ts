@@ -22,6 +22,7 @@ import { writeAgentAudit } from "../_shared/auditLog.ts";
 import { createApproval } from "../_shared/agentApprovals.ts";
 import { evaluateRefund } from "../_shared/billingPolicy.ts";
 import { stripeRefund, stripeCancelAtPeriodEnd } from "../_shared/billingExecutors.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "billing-selfservice";
 
@@ -43,7 +44,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const body = await req.json().catch(() => ({}));

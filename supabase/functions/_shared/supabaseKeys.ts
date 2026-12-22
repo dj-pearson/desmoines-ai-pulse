@@ -70,6 +70,14 @@ export function serviceKey(get: EnvGet = denoEnv): string {
 }
 
 /**
+ * The low-privilege key for a client that runs as the caller, under RLS: the
+ * publishable key named `default`, else the legacy anon key, else "".
+ */
+export function publicKey(get: EnvGet = denoEnv): string {
+  return keyMap(get("SUPABASE_PUBLISHABLE_KEYS")).default || get("SUPABASE_ANON_KEY") || "";
+}
+
+/**
  * Headers that authenticate `key` to PostgREST or to another edge function.
  * A legacy key keeps its bearer, which older receivers and `verify_jwt` read.
  */

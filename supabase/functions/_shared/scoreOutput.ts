@@ -16,6 +16,7 @@ type Client = any;
 import { buildLightweightClaudeRequest, getClaudeHeaders, getAIConfig } from "./aiConfig.ts";
 import { anthropicCostUsd } from "./providerUsage.ts";
 import { createAgentTask } from "./agentTasks.ts";
+import { serviceKey } from "./supabaseKeys.ts";
 
 /** Per-category pass threshold (0..100). */
 export const QUALITY_THRESHOLD: Record<string, number> = {
@@ -74,7 +75,7 @@ export async function scoreOutput(supabase: Client, args: ScoreOutputArgs): Prom
   const threshold = thresholdFor(args.category);
   const rubric = RUBRIC[args.category] ?? DEFAULT_RUBRIC;
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabaseKey = serviceKey();
   const apiKey = Deno.env.get("CLAUDE_API") ?? Deno.env.get("ANTHROPIC_API_KEY");
 
   // Fail-safe default: if we can't evaluate, DON'T silently pass — return a

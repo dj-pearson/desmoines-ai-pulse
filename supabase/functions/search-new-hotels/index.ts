@@ -3,6 +3,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
+import { serviceKey, publicKey } from "../_shared/supabaseKeys.ts";
 
 // Every call bills Google Geocode + Places Nearby. The only caller is the admin
 // GooglePlacesHotelTools panel, so the endpoint is admin/API-key only and its
@@ -249,7 +250,7 @@ serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const supabaseAnonKey = publicKey();
     const supabase = createClient(supabaseUrl, supabaseAnonKey);
     // The blacklist is admin-only (WEB-SEC-074): its rows name the
     // admin who blocked each place (blocked_by), so it has no public read.
@@ -258,7 +259,7 @@ serve(async (req) => {
     // service role.
     const serviceClient = createClient(
       supabaseUrl,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      serviceKey(),
     );
 
     console.log(`Searching for hotels near: ${location}, radius: ${radius}m, offset: ${offset}`);

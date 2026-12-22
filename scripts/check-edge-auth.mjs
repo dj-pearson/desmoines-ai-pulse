@@ -58,8 +58,14 @@ if (!existsSync(FUNCTIONS)) {
   process.exit(1);
 }
 
-/** Builds a client with the service-role key, i.e. bypasses RLS entirely. */
-const PRIVILEGED = /SUPABASE_SERVICE_ROLE_KEY/;
+/**
+ * Builds a client with the service key, i.e. bypasses RLS entirely. Since
+ * WEB-SEC-112 the key comes from serviceKey() in _shared/supabaseKeys.ts, so
+ * importing that is what marks a function; the variable name is still matched
+ * for one that reads it directly.
+ */
+const PRIVILEGED =
+  /SUPABASE_SERVICE_ROLE_KEY|import\s*\{[^}]*\bserviceKey\b[^}]*\}\s*from\s*['"][^'"]*\/supabaseKeys\.ts['"]/;
 
 /** Any means of establishing who the caller is. Generous on purpose. */
 const VERIFIES_CALLER = new RegExp(

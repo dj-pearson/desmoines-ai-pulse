@@ -14,6 +14,7 @@ import { recordAnthropicUsage } from "../_shared/providerUsage.ts";
 import { buildEnhancePrompt } from "./prompt.ts";
 import { stripAiLabels } from "../_shared/aiText.ts";
 import { clampWriteupBatch, saveWriteup, selectEventsNeedingWriteup } from "./selection.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -38,7 +39,7 @@ serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseServiceKey = serviceKey();
     const claudeApiKey = getAnthropicApiKey();
 
     if (!claudeApiKey) {

@@ -9,9 +9,10 @@ import { sendEmail } from "../_shared/email.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { sendDigestsInBatches } from "../_shared/weeklyDigestBatches.ts";
 import { mailedOtherWeeklyDigest } from "../_shared/weeklyDigestOverlap.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const SUPABASE_SERVICE_ROLE_KEY = serviceKey();
 const SITE_URL = "https://desmoinesinsider.com";
 
 interface Recipient {

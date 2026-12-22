@@ -12,6 +12,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
 import { runJob, sendJobAlert } from '../_shared/jobRunner.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 // Core Web Vitals budgets (good thresholds). CLS is unitless; others are ms.
 const BUDGETS: Record<string, number> = {
@@ -59,7 +60,7 @@ Deno.serve(async (req) => {
   if (authFailure) return authFailure;
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(url, serviceKey);
 
   const job = await runJob('web-vitals-weekly', async (ctx) => {

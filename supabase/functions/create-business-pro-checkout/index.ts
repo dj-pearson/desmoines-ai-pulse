@@ -32,6 +32,7 @@ import {
   businessProMetadata,
   parseCheckoutRequest,
 } from "../_shared/businessPro.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 serve(async (req) => {
   const corsResponse = handleCors(req);
@@ -57,7 +58,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      serviceKey(),
     );
 
     const authHeader = req.headers.get("Authorization");

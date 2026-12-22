@@ -18,6 +18,7 @@ import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { isAdminUserId } from "../_shared/apiKeyAuth.ts";
 import { isInternalRequest } from "../_shared/callerKind.ts";
 import { chooseDecisionRecipient, type SubmissionOwner } from "./recipient.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const NOTIFICATION_TYPES = [
   "event_submitted",
@@ -82,7 +83,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     let body: Record<string, unknown>;

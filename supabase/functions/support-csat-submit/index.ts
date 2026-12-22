@@ -14,6 +14,7 @@ import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts"
 import { checkRateLimitPersistent, addRateLimitHeaders } from "../_shared/rateLimit.ts";
 import { createAgentTask } from "../_shared/agentTasks.ts";
 import { writeAgentAudit } from "../_shared/auditLog.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "csat-agent";
 const LOW_CSAT = 2; // ≤ this re-escalates
@@ -37,7 +38,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const body = await req.json().catch(() => ({}));

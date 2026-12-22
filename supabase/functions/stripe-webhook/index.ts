@@ -52,6 +52,7 @@ import {
   type PlanPriceRow,
   type StripeSubscriptionLike,
 } from "../_shared/stripeSubscriptionRow.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 // Stripe webhooks are server-to-server and do not require CORS headers.
 // Removing Access-Control-Allow-Origin prevents browser-based spoofing.
@@ -75,7 +76,7 @@ serve(async (req) => {
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // SECURITY: Webhook signature verification is REQUIRED.

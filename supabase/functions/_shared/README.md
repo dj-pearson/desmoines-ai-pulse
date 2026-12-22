@@ -384,9 +384,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handleCors, addCorsHeaders } from "../_shared/cors.ts";
 import { checkRateLimit, addRateLimitHeaders } from "../_shared/rateLimit.ts";
 import { validateQueryParams } from "../_shared/validation.ts";
+import { publicKey } from "../_shared/supabaseKeys.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-const supabaseKey = Deno.env.get("SUPABASE_ANON_KEY")!;
+const supabaseKey = publicKey();
 
 serve(async (req) => {
   // 1. Handle CORS preflight

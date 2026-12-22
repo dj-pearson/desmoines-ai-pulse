@@ -11,6 +11,7 @@ import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts"
 import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { requireAdminOrApiKey, type AdminCaller } from "../_shared/apiKeyAuth.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 serve(async (req) => {
   const corsResponse = handleCors(req);
@@ -40,7 +41,7 @@ serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseServiceKey = serviceKey();
     const googleClientId = Deno.env.get("GOOGLE_CLIENT_ID");
     const googleClientSecret = Deno.env.get("GOOGLE_CLIENT_SECRET");
     const googleRedirectUri = Deno.env.get("GOOGLE_REDIRECT_URI");

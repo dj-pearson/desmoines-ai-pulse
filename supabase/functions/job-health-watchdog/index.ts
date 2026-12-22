@@ -26,6 +26,7 @@ import {
   ZERO_INSERT_STREAK,
   type LedgerRun,
 } from '../_shared/ingestionHealth.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 // Expected max age (hours) between successful runs per job = ~2x the cadence.
 // A job missing for longer than this has effectively missed two runs.
@@ -73,7 +74,7 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL') ?? '',
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    serviceKey(),
   );
 
   const alerts: string[] = [];

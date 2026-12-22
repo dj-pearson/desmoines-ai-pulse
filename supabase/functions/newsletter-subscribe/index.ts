@@ -40,6 +40,7 @@ import { renderEmail } from "../_shared/emailLayout.ts";
 import { getSiteUrl } from "../_shared/siteUrl.ts";
 import { sendEmail } from "../_shared/email.ts";
 import { escapeHtml } from "../_shared/escapeHtml.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const FROM_ADDRESS = "Des Moines Insider <hello@desmoinesinsider.com>";
 
@@ -201,7 +202,7 @@ serve(async (req) => {
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      serviceKey(),
     );
 
     const { data: existing, error: readError } = await supabase

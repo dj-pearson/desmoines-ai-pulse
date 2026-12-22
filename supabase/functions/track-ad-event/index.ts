@@ -38,7 +38,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { checkRateLimitPersistent } from '../_shared/rateLimit.ts';
-import { isOpaqueKey } from '../_shared/supabaseKeys.ts';
+import { isOpaqueKey, serviceKey } from '../_shared/supabaseKeys.ts';
 import {
   clampTrackingText,
   looksAutomated,
@@ -110,7 +110,7 @@ Deno.serve(async (req) => {
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      serviceKey(),
     );
 
     // The creative must exist, be approved, and belong to a campaign that is

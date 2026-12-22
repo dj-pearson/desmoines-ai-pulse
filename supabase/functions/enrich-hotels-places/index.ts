@@ -41,6 +41,7 @@ import {
   type HotelPlaceRow,
   type SearchPlace,
 } from "../_shared/hotelPlaceMatch.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const MAX_BATCH = 25;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -126,7 +127,7 @@ Deno.serve(async (req) => {
   try {
     const apiKey = Deno.env.get("GOOGLE_SEARCH_API");
     if (!apiKey) return json({ success: false, error: "GOOGLE_SEARCH_API is not set" }, 500);
-    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey());
 
     const body = await req.json().catch(() => ({}));
     const dryRun = body?.dryRun !== false;

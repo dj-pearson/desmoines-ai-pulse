@@ -29,6 +29,7 @@ import { campaignStartProblem, centralDateOf } from "../_shared/campaignDates.ts
 import { settleCheckoutClaim } from "../_shared/checkoutClaim.ts";
 import { getSiteUrl } from "../_shared/siteUrl.ts";
 import { claimSponsorIssue, NEWSLETTER_SPONSOR } from "../_shared/newsletterSponsor.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 serve(async (req) => {
   // Handle CORS preflight
@@ -64,7 +65,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // Parse request body first to get campaignId for security checks

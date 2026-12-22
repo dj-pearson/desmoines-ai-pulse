@@ -32,6 +32,7 @@ import { checkRateLimitPersistent } from '../_shared/rateLimit.ts';
 import { runJob } from '../_shared/jobRunner.ts';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
 import { getAnthropicApiKey, buildLightweightClaudeRequest, extractClaudeText } from '../_shared/aiConfig.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 type SupabaseClient = ReturnType<typeof createClient>;
 type ContentType = 'review' | 'contact';
@@ -95,7 +96,7 @@ async function scoreText(text: string, kind: ContentType): Promise<Scores> {
       body: JSON.stringify(
         await buildLightweightClaudeRequest([{ role: 'user', content: prompt }], {
           supabaseUrl: Deno.env.get('SUPABASE_URL') ?? '',
-          supabaseKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+          supabaseKey: resolveServiceKey(),
           customMaxTokens: 300,
         }),
       ),
@@ -275,7 +276,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, corsHeaders);
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(url, serviceKey);
 
   let body: { contentType?: string; contentId?: string; mode?: string; manual?: boolean };

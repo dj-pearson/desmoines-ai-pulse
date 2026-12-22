@@ -58,6 +58,7 @@ import {
   recordSkip,
   type PageFingerprint,
 } from "../_shared/pageFingerprint.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 // BEGIN pure: restaurantFacts
 // Self-contained on purpose (no imports, no module state):
@@ -156,7 +157,7 @@ const corsHeaders = {
 
 // Initialize Supabase client
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const supabaseKey = serviceKey();
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 

@@ -30,6 +30,7 @@ import { getAIConfig, getAnthropicApiKey, defaultModel, shapeClaudeRequest } fro
 import { anthropicCostUsd } from "../_shared/providerUsage.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { crisisMessageText, detectCrisisIntent } from "../_shared/crisisSupport.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "support-responder";
 const BATCH = 10;
@@ -109,7 +110,7 @@ Deno.serve(async (req) => {
   if (authError) return authError;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabaseKey = serviceKey();
   const supabase: Client = createClient(supabaseUrl, supabaseKey);
 
   const body = await req.json().catch(() => ({}));

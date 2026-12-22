@@ -40,6 +40,7 @@ import {
   parseRestaurantIds,
   pickNamedSearchHit,
 } from '../_shared/restaurantEnrich.ts'
+import { serviceKey } from '../_shared/supabaseKeys.ts'
 
 interface GooglePlaceDetails {
   id: string;
@@ -612,7 +613,7 @@ serve(async (req) => {
   try {
     // Initialize Supabase client
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+    const supabaseKey = serviceKey()
     const googleApiKey = Deno.env.get('GOOGLE_SEARCH_API')!
 
     if (!googleApiKey) {

@@ -21,6 +21,7 @@ import {
   type MatchLink,
   type MatchOpportunity,
 } from "../_shared/crmCampaignMatch.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "crm-console";
 
@@ -92,7 +93,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
   const body = await req.json().catch(() => ({}));
   const action = String(body.action ?? "board");

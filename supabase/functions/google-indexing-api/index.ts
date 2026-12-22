@@ -19,6 +19,7 @@ import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { assertionExchangeBody, GOOGLE_TOKEN_URL, signGoogleAssertion } from "../_shared/googleServiceAccount.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const INDEXING_API_ENDPOINT = "https://indexing.googleapis.com/v3/urlNotifications:publish";
 const BATCH_ENDPOINT = "https://indexing.googleapis.com/batch";
@@ -147,7 +148,7 @@ serve(async (req) => {
     if (authFailure) return authFailure;
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    const supabaseServiceKey = serviceKey();
     const supabaseClient = createClient(supabaseUrl, supabaseServiceKey);
 
     // Parse the service account JSON from environment

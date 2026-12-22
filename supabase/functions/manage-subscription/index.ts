@@ -19,6 +19,7 @@ import { handleCors, getCorsHeaders, isOriginAllowed, addCorsHeaders } from "../
 import { checkRateLimitPersistent } from "../_shared/rateLimit.ts";
 import { getSiteUrl, manageAtForPlatform, STORE_MANAGE_URLS, type ManageAt } from "../_shared/siteUrl.ts";
 import { subscriptionUrl } from "../_shared/billingLinks.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 /**
  * Validate returnUrl against allowed domains to prevent open redirect attacks (SEC-028).
@@ -86,7 +87,7 @@ serve(async (req) => {
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // Get the authenticated user

@@ -21,6 +21,7 @@ import { sendEmail } from "../_shared/email.ts";
 import { renderEmail } from "../_shared/emailLayout.ts";
 import { getSiteUrl } from "../_shared/siteUrl.ts";
 import { buildWeeklyReport, type WeeklyReportRow } from "../_shared/businessProReport.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 Deno.serve(async (req) => {
   const corsResponse = handleCors(req);
@@ -31,7 +32,7 @@ Deno.serve(async (req) => {
   const authFailure = await requireAdminOrApiKey(req, corsHeaders);
   if (authFailure) return authFailure;
 
-  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey());
   const siteUrl = getSiteUrl();
 
   const job = await runJob("business-pro-weekly-report", async (ctx) => {

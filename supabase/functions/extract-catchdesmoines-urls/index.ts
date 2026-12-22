@@ -12,6 +12,7 @@ import {
   extractExternalUrlFallback,
   extractVisitWebsiteUrl,
 } from "../_shared/domain-adapters/catchdesmoinesParse.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -295,7 +296,7 @@ serve(async (req) => {
   try {
     const supabaseClient = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     if (req.method === "POST") {

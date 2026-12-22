@@ -18,6 +18,7 @@ import { fetchWithTimeout } from "../fetchWithTimeout.ts";
 import { priorityForTier } from "../supportPriority.ts";
 import { resolveEntitledTiers } from "../entitlements.ts";
 import type { AgentRun } from "./types.ts";
+import { serviceKey } from "../supabaseKeys.ts";
 
 const AGENT_KEY = "ticket-classifier";
 const BATCH = 20;
@@ -87,7 +88,7 @@ async function classify(supabaseUrl: string, supabaseKey: string, subject: strin
 
 export const run: AgentRun = async (ctx, { supabase }) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabaseKey = serviceKey();
 
   const nowMs = Date.now();
   let classified = 0;

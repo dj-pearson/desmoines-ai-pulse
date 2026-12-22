@@ -8,6 +8,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 import { runJob, sendJobAlert } from "../_shared/jobRunner.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -57,7 +58,7 @@ Deno.serve(async (req) => {
   const result = await runJob("web-vitals-regression-check", async (ctx) => {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      serviceKey(),
     );
 
     const now = Date.now();

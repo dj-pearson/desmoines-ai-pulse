@@ -45,6 +45,7 @@ import {
   sharedTripBadge,
   sharedTripCardFrom,
 } from "../_shared/sharedTripCard.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const SITE_URL = Deno.env.get("SITE_URL") || Deno.env.get("VITE_SITE_URL") || "https://desmoinesinsider.com";
 // /og-image.png does not exist - Cloudflare answers it with the SPA shell, so
@@ -332,7 +333,7 @@ serve(async (req) => {
     const id = idx >= 0 ? parts[idx + 2] : undefined;
     if (!type || !id) return fallback();
 
-    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey());
     const card = await loadCard(supabase, type, id);
     if (!card) return fallback();
 

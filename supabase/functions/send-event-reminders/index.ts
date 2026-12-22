@@ -15,9 +15,10 @@ import {
   shouldSendReminder,
   timingPhrase,
 } from "./content.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const SUPABASE_SERVICE_ROLE_KEY = serviceKey();
 
 // Public site base for user-facing links. Never derive these from SUPABASE_URL
 // (that points at the API host, not the marketing site the user should land on).

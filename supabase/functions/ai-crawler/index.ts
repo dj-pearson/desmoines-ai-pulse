@@ -46,6 +46,7 @@ import { normalizeCategory } from "../_shared/eventCategories.ts";
 import { findKnownVenue, ingestCoordinates } from "../_shared/knownVenues.ts";
 import { loadDoNotIngest, withoutDoNotIngest } from "../_shared/restaurantDoNotIngest.ts";
 import type { SourceCounts } from "../_shared/ingestionHealth.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -793,7 +794,7 @@ Return empty array [] if no attractions found.`,
     console.log(`📝 Content preview: ${relevantContent.substring(0, 500)}...`);
 
       const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-      const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+      const supabaseKey = serviceKey();
       
       const config = await getAIConfig(supabaseUrl, supabaseKey);
       const headers = await getClaudeHeaders(claudeApiKey, supabaseUrl, supabaseKey);
@@ -1554,7 +1555,7 @@ Deno.serve(async (req) => {
 
     // Initialize services
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseKey = serviceKey();
     const claudeApiKey = getAnthropicApiKey();
 
     if (!claudeApiKey) {

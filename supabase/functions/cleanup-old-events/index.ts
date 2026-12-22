@@ -23,6 +23,7 @@ import { handleCors, getCorsHeaders } from '../_shared/cors.ts'
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts'
 import { runJob } from '../_shared/jobRunner.ts'
 import { countStaleEvents, staleEventIds } from './staleEvents.ts'
+import { serviceKey } from '../_shared/supabaseKeys.ts'
 
 const DEFAULT_HIDE_AFTER_DAYS = 30;
 const DEFAULT_DELETE_AFTER_DAYS = 180;
@@ -106,7 +107,7 @@ Deno.serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      serviceKey()
     );
 
     let requestBody: CleanupRequest = {};

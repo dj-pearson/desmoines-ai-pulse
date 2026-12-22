@@ -18,6 +18,7 @@ import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { createAgentTask } from "../_shared/agentTasks.ts";
 import { writeAgentAudit } from "../_shared/auditLog.ts";
 import { findLeadIdsByEmail, normalizeOutreachEmail, recordOutreachOptOut } from "../_shared/outreachSuppression.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "outreach-sequencer";
 const OPT_OUT_RE = /\b(unsubscribe|remove me|stop|not interested|do not (contact|email))\b/i;
@@ -40,7 +41,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const body = await req.json().catch(() => ({}));

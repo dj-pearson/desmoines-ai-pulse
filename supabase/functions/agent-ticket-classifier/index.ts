@@ -24,6 +24,7 @@ import { anthropicCostUsd } from "../_shared/providerUsage.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { priorityForTier } from "../_shared/supportPriority.ts";
 import { resolveEntitledTiers } from "../_shared/entitlements.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "ticket-classifier";
 const BATCH = 20;
@@ -102,7 +103,7 @@ Deno.serve(async (req) => {
   if (authError) return authError;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabaseKey = serviceKey();
   const supabase: Client = createClient(supabaseUrl, supabaseKey);
 
   const ledger = await runAgent(AGENT_KEY, async (ctx) => {

@@ -23,6 +23,7 @@ import { hasMarketingConsent } from "../_shared/marketingConsent.ts";
 import { weeklyDigestOptedOut } from "../_shared/weeklyDigestOptOut.ts";
 import { mailedOtherWeeklyDigest } from "../_shared/weeklyDigestOverlap.ts";
 import { digestIsAdFree, pickDigestPlaces, renderDigestPlaces, type DigestPlaceRow } from "../_shared/digestSponsored.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "weekly-digest-personal";
 const BATCH = 300;
@@ -54,7 +55,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const ledger = await runAgent(AGENT_KEY, async (ctx) => {

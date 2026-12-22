@@ -35,6 +35,7 @@ import {
   type SafetyVerdict,
   type Submission,
 } from './logic.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...headers, 'Content-Type': 'application/json' } });
@@ -64,7 +65,7 @@ async function safetyCheck(s: Submission): Promise<SafetyVerdict> {
       [{ role: 'user', content: userContent }],
       {
         supabaseUrl: Deno.env.get('SUPABASE_URL') ?? '',
-        supabaseKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+        supabaseKey: resolveServiceKey(),
         customMaxTokens: 300,
       },
     );
@@ -107,7 +108,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, corsHeaders);
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(url, serviceKey);
 
   let submissionId: string;

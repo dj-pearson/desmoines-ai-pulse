@@ -9,6 +9,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 // deno-lint-ignore no-explicit-any
 type AnyQuery = PromiseLike<{ count: number | null; error: any }>;
@@ -33,7 +34,7 @@ Deno.serve(async (req) => {
   if (authFailure) return authFailure;
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   // deno-lint-ignore no-explicit-any
   const supabase: any = createClient(url, serviceKey);
   const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();

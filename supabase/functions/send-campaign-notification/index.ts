@@ -30,6 +30,7 @@ import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { sendCampaignEmail } from "../_shared/campaignNotificationEmail.ts";
 import { isAdminUserId, listAdminUserIds } from "../_shared/apiKeyAuth.ts";
 import { decideNotification, planNotification } from "./decision.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 serve(async (req) => {
   const corsResponse = handleCors(req);
@@ -57,7 +58,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // Authorization and routing live in ./decision.ts, which is importable in a

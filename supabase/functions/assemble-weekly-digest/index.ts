@@ -49,6 +49,7 @@ import {
   formatDigestEventDate,
   mergeDigestEvents,
 } from './content.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 const PAUSE_FLAG = 'weekly_digest_enabled';
 const SUBJECT_MAX = 120;        // inbox-safe subject cap
@@ -357,7 +358,7 @@ Deno.serve(async (req) => {
   if (authFailure) return authFailure;
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(url, serviceKey);
 
   const body = await req.json().catch(() => ({}));

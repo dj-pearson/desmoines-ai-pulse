@@ -4,6 +4,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
 import { getAnthropicApiKey, extractClaudeText, defaultModel, shapeClaudeRequest } from '../_shared/aiConfig.ts';
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -14,7 +15,7 @@ const googleSearchApiKey = Deno.env.get('GOOGLE_SEARCH_API') || Deno.env.get('GO
 const googleSearchEngineId = Deno.env.get('GOOGLE_SEARCH_ENGINE_ID') || 'a67b454ea60fc4b35';
 const claudeApiKey = getAnthropicApiKey();
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const supabaseServiceKey = serviceKey();
 
 interface SearchResult {
   title: string;

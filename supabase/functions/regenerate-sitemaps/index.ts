@@ -26,6 +26,7 @@ import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { assertionExchangeBody, GOOGLE_TOKEN_URL, signGoogleAssertion } from "../_shared/googleServiceAccount.ts";
 import { submitToIndexNow } from "../_shared/indexNow.ts";
 import { collapseRunningEvents } from "../_shared/sitemapEvents.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const BASE_URL =
   Deno.env.get("SITE_URL") || Deno.env.get("VITE_SITE_URL") || "https://desmoinesinsider.com";
@@ -355,7 +356,7 @@ serve(async (req) => {
   if (authFailure) return authFailure;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabaseKey = serviceKey();
   const supabase = createClient(supabaseUrl, supabaseKey);
 
   const job = await runJob("regenerate-sitemaps", async (ctx) => {

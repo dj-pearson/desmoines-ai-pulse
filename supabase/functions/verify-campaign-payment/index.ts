@@ -21,6 +21,7 @@ import {
   paymentRecordFromSession,
   type CheckoutSessionLike,
 } from "../_shared/campaignPayment.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 serve(async (req) => {
   // Handle CORS preflight
@@ -53,7 +54,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // Authenticate user

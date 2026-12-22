@@ -31,6 +31,7 @@ import {
   sweepMetro,
   USD_PER_REQUEST,
 } from "./sweep.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const JOB = "restaurant-discovery";
 const INSERT_CHUNK = 200;
@@ -88,7 +89,7 @@ Deno.serve(async (req) => {
     if (!apiKey) throw new Error("GOOGLE_SEARCH_API is not configured");
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      serviceKey(),
     );
 
     const { error: queueError } = await supabase.from("restaurant_candidates").select("id").limit(1);

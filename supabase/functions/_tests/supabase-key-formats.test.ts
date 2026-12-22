@@ -8,7 +8,7 @@
  */
 import { strict as assert } from "node:assert";
 import { classifyCaller, isInternalRequest, isMachineCaller, presentedCredentials } from "../_shared/callerKind.ts";
-import { acceptedServiceKeys, serviceKey, supabaseKeyHeaders } from "../_shared/supabaseKeys.ts";
+import { acceptedServiceKeys, publicKey, serviceKey, supabaseKeyHeaders } from "../_shared/supabaseKeys.ts";
 import { recordVersionCheck } from "../_shared/versionCheckLog.ts";
 import { shouldVerifyBearer } from "../_shared/errorPolicy.ts";
 import { scrubPii } from "../_shared/scrubPii.ts";
@@ -80,6 +80,18 @@ Deno.test("the key a function uses: the default secret key, else the legacy one"
     assert.equal(serviceKey(env(vars)), LEGACY, raw);
     assert.ok(acceptedServiceKeys(env(vars)).includes(LEGACY), raw);
   }
+});
+
+Deno.test("a caller-level client uses the default publishable key, else the legacy anon one", () => {
+  const anon = { SUPABASE_ANON_KEY: "anon.jwt.key" };
+  assert.equal(publicKey(env({ ...anon, SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: PUBLISHABLE }) })), PUBLISHABLE);
+  assert.equal(publicKey(env(anon)), "anon.jwt.key");
+  assert.equal(publicKey(env({})), "");
+  for (const raw of ["", "not json", "[]", "null", '{"default":5}', '{"other":"sb_publishable_x"}']) {
+    assert.equal(publicKey(env({ ...anon, SUPABASE_PUBLISHABLE_KEYS: raw })), "anon.jwt.key", raw);
+  }
+  // Never the elevated key, whatever else is set.
+  assert.equal(publicKey(env({ SUPABASE_SERVICE_ROLE_KEY: LEGACY, SUPABASE_SECRET_KEYS: JSON.stringify({ default: SECRET }) })), "");
 });
 
 Deno.test("what a function sends to a sibling is what the sibling accepts, for both formats", () => {

@@ -16,6 +16,7 @@ import { summarizeRun, type SourceOutcome } from "./summary.ts";
 import { isDoNotIngest, loadDoNotIngest } from '../_shared/restaurantDoNotIngest.ts';
 import { findExistingOpening } from './match.ts';
 import { fetchAllRows } from '../_shared/fetchAllRows.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -24,7 +25,7 @@ const corsHeaders = {
 
 // Initialize Supabase client
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const supabaseKey = serviceKey();
 const claudeApiKey = getAnthropicApiKey()!;
 
 const supabase = createClient(supabaseUrl, supabaseKey);

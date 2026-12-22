@@ -30,6 +30,7 @@ import { runJob } from '../_shared/jobRunner.ts';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
 import { getAnthropicApiKey, lightweightModel, shapeClaudeRequest, extractClaudeText } from '../_shared/aiConfig.ts';
 import { autoReviewOutcome, brandSafetyFinding, type BrandSafetyResult } from './decision.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 // Minimum pixel dimensions per placement.
 const MIN_DIMS: Record<string, { w: number; h: number }> = {
@@ -306,7 +307,7 @@ Deno.serve(async (req) => {
   if (authFail) return authFail;
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase: Supa = createClient(url, serviceKey);
 
   let payload: { creativeId?: string; mode?: string } = {};

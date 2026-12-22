@@ -30,19 +30,22 @@ export function clientForTable(src, table) {
   return m ? m[1] : null;
 }
 
-/** The env var holding the key passed to createClient for that variable. */
+/**
+ * Which key createClient gets for that variable: the _shared/supabaseKeys.ts
+ * helper it comes from (WEB-SEC-112), or the env var when read directly.
+ */
 export function keyForClient(src, client) {
   const decl = new RegExp(`const\\s+${client}\\s*=\\s*createClient\\(([\\s\\S]*?)\\);`).exec(src);
   if (!decl) return null;
   const args = decl[1];
-  const direct = /env\??\.get\(\s*["'](\w+)["']\s*\)/g;
-  const keys = [...args.matchAll(direct)].map((x) => x[1]);
+  const direct = /env\??\.get\(\s*["'](\w+)["']\s*\)|\b((?:service|public)Key)\(\)/g;
+  const keys = [...args.matchAll(direct)].map((x) => x[1] ?? x[2]);
   if (keys.length) return keys[keys.length - 1];
   // createClient(url, someKeyVar): follow the variable once.
   const second = args.split(',')[1]?.trim();
   if (!second) return null;
-  const v = new RegExp(`const\\s+${second}\\s*=[^;]*env\\??\\.get\\(\\s*["'](\\w+)["']`).exec(src);
-  return v ? v[1] : null;
+  const v = new RegExp(`const\\s+${second}\\s*=[^;]*?(?:env\\??\\.get\\(\\s*["'](\\w+)["']|\\b((?:service|public)Key)\\(\\))`).exec(src);
+  return v ? (v[1] ?? v[2]) : null;
 }
 
 for (const { fn, table } of READERS) {
@@ -53,7 +56,7 @@ for (const { fn, table } of READERS) {
     const viaLoader = table === 'restaurant_blacklist' ? /loadDoNotIngest\(\s*(\w+)\s*\)/.exec(src)?.[1] : null;
     const client = clientForTable(src, table) ?? viaLoader;
     assert.ok(client, `${fn} no longer reads ${table}; update this test`);
-    assert.equal(keyForClient(src, client), 'SUPABASE_SERVICE_ROLE_KEY');
+    assert.equal(keyForClient(src, client), 'serviceKey');
   });
 
   test(`${fn} still refuses callers before the service-role read`, () => {
@@ -75,4 +78,6 @@ test('the helpers see an anon-key reader as anon (control)', () => {
   const client = clientForTable(src, 'hotel_blacklist');
   assert.equal(client, 'supabase');
   assert.equal(keyForClient(src, client), 'SUPABASE_ANON_KEY');
+  const viaHelper = src.replace('Deno.env.get("SUPABASE_ANON_KEY") ?? ""', 'publicKey()');
+  assert.equal(keyForClient(viaHelper, client), 'publicKey');
 });

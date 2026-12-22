@@ -15,6 +15,7 @@
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { captureEdgeException } from "./sentry.ts";
+import { serviceKey } from "./supabaseKeys.ts";
 
 export type EdgeHandler = (req: Request) => Promise<Response> | Response;
 
@@ -23,7 +24,7 @@ let client: any = null;
 function db() {
   if (client) return client;
   const url = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const key = serviceKey();
   if (!url || !key) return null;
   client = createClient(url, key);
   return client;
