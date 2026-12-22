@@ -276,7 +276,8 @@
         "android/app/src/main/java/com/desmoines/aipulse/util/QueryCache.kt",
         "scripts/indexnow-ping.ts",
         "scripts/security-config-snapshot.ts",
-        "scripts/db-backup.mjs"
+        "scripts/db-backup.mjs",
+        "supabase/functions/_shared/signupSource.ts"
       ],
       "purpose": "Cache keys, dedup and change detection; not a security control",
       "controller": "us",
