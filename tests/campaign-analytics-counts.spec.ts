@@ -81,7 +81,7 @@ const CAMPAIGN = {
   campaign_creatives: [],
 };
 
-async function setup(page: Page) {
+async function setup(page: Page, campaign: Record<string, unknown> = CAMPAIGN) {
   await seedSession(page);
   await installFixtureBackend(page);
   await page.route('**/auth/v1/**', (route) =>
@@ -92,12 +92,14 @@ async function setup(page: Page) {
   );
   await page.route('**/rest/v1/campaigns**', (route) => {
     const wantsObject = (route.request().headers()['accept'] || '').includes('application/vnd.pgrst.object');
-    return json(route, wantsObject ? CAMPAIGN : [CAMPAIGN]);
+    return json(route, wantsObject ? campaign : [campaign]);
   });
   await page.route('**/rest/v1/campaign_creatives**', (route) => json(route, []));
 
   const seriesRequests: string[] = [];
+  const eventRequests: string[] = [];
   const answerEvents = (total: number) => (route: Route) => {
+    eventRequests.push(route.request().url());
     if (route.request().method() === 'HEAD') {
       // What a capped response carries: the first 1000 rows of `total`.
       return route.fulfill({
@@ -111,7 +113,7 @@ async function setup(page: Page) {
   };
   await page.route('**/rest/v1/ad_impressions**', answerEvents(5000));
   await page.route('**/rest/v1/ad_clicks**', answerEvents(42));
-  return { seriesRequests };
+  return { seriesRequests, eventRequests };
 }
 
 test.describe('campaign analytics counts (business WP2)', () => {
@@ -144,5 +146,35 @@ test.describe('campaign analytics counts (business WP2)', () => {
     await expect(page.getByText('$450.00').first()).toBeVisible();
     await expect(page.getByRole('heading', { name: 'What we count' })).toBeVisible();
     await expect(page.getByText(/half of your ad has been on screen for one second/i)).toBeVisible();
+  });
+
+  // LEAP-001. The digest has no open pixel, so a zero would be an invented
+  // measurement, and its one-day campaign is clicked for days afterwards.
+  test('a weekly digest sponsor sees clicks after the issue date, and opens as unmeasured', async ({ page }) => {
+    const { eventRequests } = await setup(page, {
+      ...CAMPAIGN,
+      status: 'completed',
+      start_date: '2026-09-01',
+      end_date: '2026-09-01',
+      total_cost: 150,
+      campaign_placements: [{ id: 'p1', placement_type: 'newsletter_sponsor', days_count: 1, daily_cost: 150, total_cost: 150 }],
+    });
+    await page.goto(`/campaigns/${CAMPAIGN_ID}/analytics`);
+
+    const stats = page.locator('dl').first();
+    await expect(stats.getByText('42', { exact: true })).toBeVisible();
+    await expect(stats.getByText('Opens', { exact: true })).toBeVisible();
+    await expect(stats.getByText('Not measured', { exact: true })).toBeVisible();
+    await expect(page.getByText(/impression/i)).toHaveCount(0);
+    await expect(stats.getByText(/click-through/i)).toHaveCount(0);
+
+    await page.getByText('Show the numbers as a table').click();
+    await expect(page.getByRole('row', { name: /Sep(tember)? 3, 2026 1$/ })).toBeVisible();
+
+    expect(eventRequests.length).toBeGreaterThan(0);
+    for (const url of eventRequests) {
+      expect(url).toContain('/ad_clicks');
+      expect(url).toContain('date=lte.2026-09-30');
+    }
   });
 });

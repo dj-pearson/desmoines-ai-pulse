@@ -26,6 +26,12 @@ verify_jwt = false
 [functions.get-sponsored-pick]
 verify_jwt = false
 
+# LEAP-001: the weekly digest's sponsor link is a GET from a mail client, which
+# sends no bearer. The browser's POSTs only ever carried the public anon key, so
+# the gateway check stopped nobody; the function's own limits are the bound.
+[functions.track-ad-event]
+verify_jwt = false
+
 [functions.restaurant-opening-scraper]
 verify_jwt = false
 

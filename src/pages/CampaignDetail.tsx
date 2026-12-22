@@ -8,6 +8,7 @@ import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isNewsletterCampaign } from "@/hooks/useCampaignAnalytics";
 import { useCampaignById, paidDays, type CampaignById } from "@/hooks/useCampaignById";
 import {
   CAMPAIGN_STATUS,
@@ -95,7 +96,7 @@ function NextStep({ campaign, onStale }: { campaign: CampaignById; onStale: () =
       <Button asChild>
         <Link to={`/campaigns/${campaign.id}/analytics`}>
           <BarChart3 className="mr-2 h-4 w-4" aria-hidden="true" />
-          See impressions and clicks
+          {isNewsletterCampaign(campaign) ? "See clicks" : "See impressions and clicks"}
         </Link>
       </Button>
     );

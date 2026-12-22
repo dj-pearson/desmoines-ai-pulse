@@ -55,6 +55,9 @@ async function db(): Promise<PGlite> {
       placement_type public.placement_type, is_approved boolean, title text, description text, image_url text,
       link_url text, cta_text text, reviewed_at timestamptz, created_at timestamptz DEFAULT now());
     CREATE TABLE public.newsletter_campaigns (id uuid PRIMARY KEY);
+    CREATE TABLE public.ad_clicks (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), impression_id uuid, campaign_id uuid NOT NULL REFERENCES public.campaigns,
+      creative_id uuid NOT NULL REFERENCES public.campaign_creatives, client_event_id uuid UNIQUE, date date NOT NULL DEFAULT current_date);
     CREATE TABLE public.newsletter_subscribers (email text PRIMARY KEY, status text, confirmed_at timestamptz);
     CREATE TABLE public.email_suppressions (email text PRIMARY KEY);
     CREATE FUNCTION public.calculate_campaign_pricing(p_placement_type public.placement_type, p_days_count integer)
@@ -74,6 +77,9 @@ async function db(): Promise<PGlite> {
   await pg.exec(slot);
   await pg.exec(slot); // safe to run twice
   await pg.exec(await migration("20261223120010_newsletter_sponsor_offer.sql"));
+  const clicks = await migration("20261224120010_newsletter_sponsor_clicks.sql");
+  await pg.exec(clicks);
+  await pg.exec(clicks);
   return pg;
 }
 
@@ -322,9 +328,13 @@ Deno.test("only a paid, approved, linkable sponsor renders", async () => {
   for (const bad of [{ campaign_status: "paused" }, { creative_id: null }, { title: " " }, { link_url: "javascript:alert(1)" }]) {
     const pick = pickSponsor({ ...ROW, ...bad });
     assert.equal(pick.state, "blocked", JSON.stringify(bad));
-    assert.deepEqual(renderSponsor(pick, "https://site.test"), { html: "", text: "" });
+    assert.deepEqual(renderSponsor(pick, "https://site.test", "https://db.test"), { html: "", text: "" });
   }
-  const { html, text } = renderSponsor(pickSponsor(ROW), "https://site.test");
+  const { html, text } = renderSponsor(pickSponsor(ROW), "https://site.test", "https://db.test/");
+  for (const body of [html, text]) {
+    assert.ok(body.includes("https://db.test/functions/v1/track-ad-event?sponsor=c1"), "the link is the counted one");
+    assert.ok(!body.includes("beer.example"), "and no copy of it goes straight to the advertiser");
+  }
   assert.match(html, /<a href="https:\/\/site\.test\/advertising-policies"[^>]*>Sponsored<\/a>/);
   assert.ok(html.includes("Beer &lt;b&gt;&amp; Co&lt;/b&gt;") && !html.includes("<b>"), "the advertiser's copy is escaped");
   assert.match(text, /^Sponsored /);
@@ -413,5 +423,103 @@ Deno.test({
         else Deno.env.set(k, v);
       }
     }
+  },
+});
+
+const PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 Version/17.1 Mobile/15E148 Safari/604.1";
+
+Deno.test({
+  name: "the digest link counts an anonymous click and goes only to the campaign's approved address",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const pg = await db();
+    await setRate(pg, 150);
+    const [issue] = await openDates(pg);
+    const campaign = await draft(pg, issue);
+    await pg.query(`INSERT INTO public.newsletter_sponsor_issues VALUES ($1, $2, now(), NULL, now())`, [issue, campaign]);
+    const { rows: [creative] } = await pg.query<{ id: string }>(
+      `INSERT INTO public.campaign_creatives (campaign_id, placement_type, is_approved, title, link_url)
+       VALUES ($1, 'newsletter_sponsor', true, 'Local Brewery', 'https://beer.example/?a=1&b=2') RETURNING id`, [campaign]);
+
+    const env = { SUPABASE_URL: "http://db.test", SUPABASE_SERVICE_ROLE_KEY: "service-test", SITE_URL: "https://site.test" };
+    const before = new Map(Object.keys(env).map((k) => [k, Deno.env.get(k)]));
+    for (const [k, v] of Object.entries(env)) Deno.env.set(k, v);
+    const realFetch = globalThis.fetch;
+    const realServe = Deno.serve;
+    let handler: ((req: Request) => Promise<Response>) | null = null;
+    let insertFails = false;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const req = new Request(input, init);
+      const path = new URL(req.url).pathname.replace("/rest/v1/", "");
+      if (path === "rpc/newsletter_sponsor_click_target") {
+        const { data, error } = await rpcClient(pg).rpc("newsletter_sponsor_click_target", await req.json());
+        return Response.json(error ?? data, { status: error ? 400 : 200 });
+      }
+      if (path === "ad_clicks" && !insertFails) {
+        const row = await req.json();
+        const cols = Object.keys(row);
+        await pg.query(`INSERT INTO public.ad_clicks (${cols}) VALUES (${cols.map((_, i) => `$${i + 1}`)})`, Object.values(row));
+        return new Response(null, { status: 201 });
+      }
+      return Response.json({ message: "down" }, { status: 500 });
+    }) as typeof fetch;
+    // deno-lint-ignore no-explicit-any
+    (Deno as any).serve = (h: typeof handler) => { handler = h; };
+    try {
+      await import(new URL("supabase/functions/track-ad-event/index.ts", REPO).href);
+      const click = async (query: string, init: RequestInit = {}) => {
+        const res = await handler!(new Request(`https://fn.test/track-ad-event?${query}`, { headers: { "user-agent": PHONE }, ...init }));
+        assert.equal(res.status, 302, query);
+        return res.headers.get("location");
+      };
+      const stored = async () =>
+        (await pg.query(`SELECT campaign_id, creative_id, newsletter_campaign_id, date::text FROM public.ad_clicks`)).rows;
+      const home = "https://site.test";
+      const advertiser = "https://beer.example/?a=1&b=2";
+
+      // Reserved, not paid for, not sent.
+      assert.equal(await click(`sponsor=${campaign}`), home);
+
+      const digest = crypto.randomUUID();
+      await pg.query(`INSERT INTO public.newsletter_campaigns VALUES ($1)`, [digest]);
+      await pg.query(`UPDATE public.newsletter_sponsor_issues SET newsletter_campaign_id = $1`, [digest]);
+      await setStatus(pg, campaign, "completed");
+      assert.equal(await click(`sponsor=${campaign}&url=https://evil.test&to=//evil.test`), advertiser, "the request can't choose the address");
+      const row = { campaign_id: campaign, creative_id: creative.id, newsletter_campaign_id: digest, date: issue };
+      assert.deepEqual(await stored(), [row], "counted against the issue, and never before its date");
+
+      for (const query of ["sponsor=https://evil.test", "sponsor=", `sponsor=${crypto.randomUUID()}`]) {
+        assert.equal(await click(query), home, query);
+      }
+      // Checkers and crawlers get the address and are not counted.
+      assert.equal(await click(`sponsor=${campaign}`, { method: "HEAD" }), advertiser);
+      assert.equal(await click(`sponsor=${campaign}`, { headers: { "user-agent": "curl/8.4.0" } }), advertiser);
+      assert.equal((await stored()).length, 1);
+
+      insertFails = true;
+      assert.equal(await click(`sponsor=${campaign}`), advertiser, "a counter that is down does not stop the reader");
+      insertFails = false;
+
+      // Edited after it ran: back in review, so the new address is not followed.
+      await pg.exec(`UPDATE public.campaign_creatives SET link_url = 'https://swapped.test', is_approved = false`);
+      assert.equal(await click(`sponsor=${campaign}`), home);
+      assert.equal((await stored()).length, 1);
+
+      const get = await handler!(new Request("https://fn.test/track-ad-event", { headers: { "user-agent": PHONE } }));
+      assert.equal(get.status, 405, "a GET without a sponsor is still refused");
+    } finally {
+      globalThis.fetch = realFetch;
+      // deno-lint-ignore no-explicit-any
+      (Deno as any).serve = realServe;
+      for (const [k, v] of before) {
+        if (v === undefined) Deno.env.delete(k);
+        else Deno.env.set(k, v);
+      }
+    }
+    // A mail client sends no bearer, so the gateway must let the GET through.
+    assert.match(await read("supabase/config.toml"), /\[functions\.track-ad-event\]\nverify_jwt = false/);
+    await pg.exec(`SET ROLE anon`);
+    await assert.rejects(() => pg.query(`SELECT * FROM public.newsletter_sponsor_click_target($1)`, [campaign]), /permission denied/);
   },
 });

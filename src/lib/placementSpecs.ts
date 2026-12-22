@@ -217,7 +217,7 @@ export const NEWSLETTER_SPONSOR_SPEC: PlacementSpec = {
     'Shown 140 pixels wide, labelled Sponsored',
     'The link must start with https://',
     'Bought on its own, because it runs in one issue and not over a range of dates',
-    "Opens and clicks aren't measured yet, so your campaign page won't show them",
+    "Your campaign page counts clicks. Opens aren't measured",
   ],
   soldPer: 'issue',
 };

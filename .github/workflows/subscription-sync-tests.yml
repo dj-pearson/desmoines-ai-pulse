@@ -560,6 +560,9 @@ jobs:
       # touched and unsellable without a rate. Runs the migration in PGlite and
       # the digest handler with and without a paid, approved sponsor.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/newsletter-sponsor.test.ts
+      # LEAP-001. An auto-approved creative of any placement has its artwork in
+      # the public bucket before is_approved is set, or waits for a person.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/creative-auto-publish.test.ts
       # Business plan WP4. Campaign and creative write guards (a buyer cannot
       # set their own status, money or approval), the notification relay built
       # from the campaign row rather than the request body, and triage leaving a

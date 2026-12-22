@@ -14,13 +14,14 @@ import { useCampaignById, paidDays } from "@/hooks/useCampaignById";
 import {
   clickThroughRate,
   downloadDeliveryCsv,
+  isNewsletterCampaign,
   MAX_SERIES_ROWS,
   useCampaignAnalytics,
   type AnalyticsRange,
   type DailyDelivery,
 } from "@/hooks/useCampaignAnalytics";
 import { campaignDays, formatCampaignDate, formatUSD } from "@/lib/campaignDisplay";
-import { PLACEMENT_SPECS, type PlacementType } from "@/lib/placementSpecs";
+import { placementSpec } from "@/lib/placementSpecs";
 
 const RANGE_LABELS: Record<AnalyticsRange, string> = {
   all: "Whole campaign",
@@ -31,8 +32,8 @@ const RANGE_LABELS: Record<AnalyticsRange, string> = {
 
 const NUMBER = new Intl.NumberFormat("en-US");
 
-function formatCount(n: number): string {
-  return NUMBER.format(n);
+function formatCount(n: number | null): string {
+  return n === null ? "-" : NUMBER.format(n);
 }
 
 function formatCtr(ctr: number | null): string {
@@ -174,10 +175,12 @@ export default function CampaignAnalytics() {
   }
 
   const data = delivery.data;
+  // The digest has no open pixel, so a sponsor's page shows clicks only.
+  const newsletter = isNewsletterCampaign(campaign);
   const days = paidDays(campaign.campaign_placements, campaignDays(campaign.start_date, campaign.end_date));
   const ctr = data ? clickThroughRate(data.impressions, data.clicks) : null;
   const cpm =
-    range === "all" && data && data.impressions > 0 && typeof campaign.total_cost === "number"
+    range === "all" && data?.impressions && data.impressions > 0 && typeof campaign.total_cost === "number"
       ? (campaign.total_cost / data.impressions) * 1000
       : null;
 
@@ -250,12 +253,22 @@ export default function CampaignAnalytics() {
                   : "This campaign hasn't started yet, so there's nothing to count."}
               </p>
               <dl className="mt-2 grid grid-cols-2 gap-x-6 border-y sm:grid-cols-3 lg:grid-cols-4">
-                <Stat label="Impressions" value={formatCount(data.impressions)} />
-                <Stat label="Clicks" value={formatCount(data.clicks)} />
-                <Stat label="Click-through rate" value={formatCtr(ctr)} />
-                <Stat label="Days served" value={formatCount(data.daysServed)} note="Days with at least one impression" />
-                <Stat label="Amount paid" value={formatUSD(campaign.total_cost)} />
-                <Stat label="Days paid for" value={days === null ? "-" : formatCount(days)} />
+                {newsletter ? (
+                  <>
+                    <Stat label="Clicks" value={formatCount(data.clicks)} />
+                    <Stat label="Opens" value="Not measured" note="The email doesn't report who opened it" />
+                    <Stat label="Amount paid" value={formatUSD(campaign.total_cost)} />
+                  </>
+                ) : (
+                  <>
+                    <Stat label="Impressions" value={formatCount(data.impressions)} />
+                    <Stat label="Clicks" value={formatCount(data.clicks)} />
+                    <Stat label="Click-through rate" value={formatCtr(ctr)} />
+                    <Stat label="Days served" value={formatCount(data.daysServed)} note="Days with at least one impression" />
+                    <Stat label="Amount paid" value={formatUSD(campaign.total_cost)} />
+                    <Stat label="Days paid for" value={days === null ? "-" : formatCount(days)} />
+                  </>
+                )}
                 {cpm !== null && (
                   <Stat
                     label="Effective CPM"
@@ -276,8 +289,8 @@ export default function CampaignAnalytics() {
                     The daily lines cover the first {formatCount(MAX_SERIES_ROWS)} events. The totals above are exact.
                   </p>
                 )}
-                <div className="mt-4 grid gap-8 lg:grid-cols-2">
-                  <SeriesChart data={data.daily} dataKey="impressions" title="Impressions" />
+                <div className={newsletter ? "mt-4" : "mt-4 grid gap-8 lg:grid-cols-2"}>
+                  {!newsletter && <SeriesChart data={data.daily} dataKey="impressions" title="Impressions" />}
                   <SeriesChart data={data.daily} dataKey="clicks" title="Clicks" />
                 </div>
                 <details className="mt-4 text-sm">
@@ -288,20 +301,24 @@ export default function CampaignAnalytics() {
                     <TableHeader>
                       <TableRow>
                         <TableHead>Date</TableHead>
-                        <TableHead className="text-right">Impressions</TableHead>
+                        {!newsletter && <TableHead className="text-right">Impressions</TableHead>}
                         <TableHead className="text-right">Clicks</TableHead>
-                        <TableHead className="text-right">CTR</TableHead>
+                        {!newsletter && <TableHead className="text-right">CTR</TableHead>}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {data.daily.map((d) => (
                         <TableRow key={d.date}>
                           <TableCell>{formatCampaignDate(d.date)}</TableCell>
-                          <TableCell className="text-right tabular-nums">{formatCount(d.impressions)}</TableCell>
+                          {!newsletter && (
+                            <TableCell className="text-right tabular-nums">{formatCount(d.impressions)}</TableCell>
+                          )}
                           <TableCell className="text-right tabular-nums">{formatCount(d.clicks)}</TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {formatCtr(clickThroughRate(d.impressions, d.clicks))}
-                          </TableCell>
+                          {!newsletter && (
+                            <TableCell className="text-right tabular-nums">
+                              {formatCtr(clickThroughRate(d.impressions, d.clicks))}
+                            </TableCell>
+                          )}
                         </TableRow>
                       ))}
                     </TableBody>
@@ -310,7 +327,8 @@ export default function CampaignAnalytics() {
               </section>
             )}
 
-            {data.creatives.length > 0 && (
+            {/* A digest issue runs one creative, so its numbers are the totals above. */}
+            {!newsletter && data.creatives.length > 0 && (
               <section aria-labelledby="creatives-heading" className="mt-10">
                 <h2 id="creatives-heading" className="text-lg font-semibold">
                   By creative
@@ -330,7 +348,7 @@ export default function CampaignAnalytics() {
                       <TableRow key={c.creativeId}>
                         <TableCell className="font-medium">{c.title}</TableCell>
                         <TableCell>
-                          {PLACEMENT_SPECS[c.placementType as PlacementType]?.name ?? c.placementType.replace(/_/g, " ")}
+                          {placementSpec(c.placementType)?.name ?? c.placementType.replace(/_/g, " ")}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">{formatCount(c.impressions)}</TableCell>
                         <TableCell className="text-right tabular-nums">{formatCount(c.clicks)}</TableCell>
@@ -346,7 +364,7 @@ export default function CampaignAnalytics() {
           </>
         )}
 
-        <WhatWeCount className="mt-12 border-t pt-8" />
+        <WhatWeCount newsletter={newsletter} className="mt-12 border-t pt-8" />
       </div>
     </BusinessLayout>
   );

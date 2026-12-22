@@ -28,6 +28,11 @@
  * network turned one impression into several, and every one of them was
  * billable.
  *
+ * NEWSLETTER SPONSOR LINK: GET ?sponsor=<campaign id> counts a click from the
+ * weekly digest and redirects to the advertiser (LEAP-001, ./sponsorClick.ts).
+ * A mail client sends no Authorization header, which is why config.toml sets
+ * verify_jwt = false for this function.
+ *
  * MOBILE IS NOT CHANGED. iOS and Android keep writing to the tables directly,
  * per this story's constraint. Their writes are refused by the same RLS that
  * refused the browser's, so their analytics stay at zero until they move to
@@ -39,6 +44,9 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.0';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { checkRateLimitPersistent } from '../_shared/rateLimit.ts';
 import { isOpaqueKey, serviceKey } from '../_shared/supabaseKeys.ts';
+import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
+import { getSiteUrl } from '../_shared/siteUrl.ts';
+import { handleSponsorClick } from './sponsorClick.ts';
 import {
   clampTrackingText,
   looksAutomated,
@@ -59,6 +67,10 @@ Deno.serve(async (req) => {
       status,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
+
+  if ((req.method === 'GET' || req.method === 'HEAD') && new URL(req.url).searchParams.has('sponsor')) {
+    return sponsorClick(req);
+  }
 
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
@@ -226,3 +238,18 @@ Deno.serve(async (req) => {
     return json({ recorded: false, reason: 'error' });
   }
 });
+
+/** The weekly digest's sponsor link. A reader is waiting, so no call may hang. */
+function sponsorClick(req: Request): Promise<Response> {
+  const supabase = createClient(Deno.env.get('SUPABASE_URL') ?? '', serviceKey(), {
+    auth: { persistSession: false },
+    global: { fetch: (input: string | URL | Request, init?: RequestInit) => fetchWithTimeout(input, init, 5000) },
+  });
+  return handleSponsorClick(req, {
+    siteUrl: getSiteUrl(),
+    target: (campaignId) => supabase.rpc('newsletter_sponsor_click_target', { p_campaign_id: campaignId }),
+    underLimit: async (campaignId) =>
+      (await checkRateLimitPersistent(req, { endpoint: `track-ad-event:${campaignId}`, max: 120 })).success,
+    record: (click) => supabase.from('ad_clicks').insert(click),
+  });
+}

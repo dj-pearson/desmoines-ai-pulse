@@ -30,6 +30,7 @@ import { runJob } from '../_shared/jobRunner.ts';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
 import { getAnthropicApiKey, lightweightModel, shapeClaudeRequest, extractClaudeText } from '../_shared/aiConfig.ts';
 import { autoReviewOutcome, brandSafetyFinding, type BrandSafetyResult } from './decision.ts';
+import { discardReviewCopy, publishReviewCopy, unpublishedPath } from './publish.ts';
 import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 // Minimum pixel dimensions per placement.
@@ -155,18 +156,15 @@ async function brandSafe(text: string): Promise<BrandSafetyResult> {
 /**
  * A URL the reviewer can actually fetch (WEB-LEGAL-011).
  *
- * Approved creatives carry a public image_url. Unapproved ones -- which is
- * every creative this function looks at -- have image_url null and live at
- * review_path in the private ad-creatives-review bucket, so the URL has to be
- * signed. This client holds the service-role key, so the signature always
- * succeeds where the object exists.
+ * A creative waiting for approval has its file at review_path in the private
+ * ad-creatives-review bucket, so the URL has to be signed. That comes before
+ * image_url, which on a re-review can still be the artwork being replaced.
+ * This client holds the service-role key, so the signature always succeeds
+ * where the object exists.
  */
 async function reviewableImageUrl(supabase: Supa, creative: Record<string, unknown>): Promise<string | null> {
-  const publicUrl = creative.image_url as string | null;
-  if (publicUrl) return publicUrl;
-
-  const reviewPath = creative.review_path as string | null;
-  if (!reviewPath) return null;
+  const reviewPath = unpublishedPath(creative);
+  if (!reviewPath) return (creative.image_url as string | null) || null;
 
   const { data, error } = await supabase.storage
     .from('ad-creatives-review')
@@ -257,12 +255,28 @@ async function reviewOne(supabase: Supa, creative: Record<string, unknown>) {
   }
   checks.standing = standingOk;
 
-  const outcome = autoReviewOutcome(reasons, unavailable);
+  let outcome = autoReviewOutcome(reasons, unavailable);
 
-  await supabase
+  // Published before the approval, never after: an approved row with no
+  // image_url is a paid ad with no artwork (LEAP-001). When the copy fails the
+  // creative waits for an admin, whose Approve button makes the same copy.
+  const uploadPath = unpublishedPath(creative);
+  let publishedUrl: string | null = null;
+  if (outcome.approved && uploadPath) {
+    try {
+      publishedUrl = await publishReviewCopy(supabase, uploadPath);
+    } catch (err) {
+      checks.publishError = err instanceof Error ? err.message : 'unknown';
+      unavailable.push(`The image passed but was not published: ${checks.publishError}`);
+      outcome = autoReviewOutcome(reasons, unavailable);
+    }
+  }
+
+  const { error: saveError } = await supabase
     .from('campaign_creatives')
     .update({
       is_approved: outcome.approved,
+      ...(publishedUrl ? { image_url: publishedUrl } : {}),
       auto_reviewed: true,
       auto_review_reasons: outcome.approved ? null : outcome.summary,
       auto_review_checks: checks,
@@ -273,6 +287,12 @@ async function reviewOne(supabase: Supa, creative: Record<string, unknown>) {
       reviewed_at: new Date().toISOString(),
     })
     .eq('id', creative.id);
+  if (saveError) {
+    // Nothing was decided, so the review copy stays and no approval is logged.
+    console.error('[campaign-creative-review] verdict not saved:', creative.id, saveError.message);
+    return false;
+  }
+  if (publishedUrl && uploadPath) await discardReviewCopy(supabase, uploadPath);
 
   // Audit (best-effort).
   try {

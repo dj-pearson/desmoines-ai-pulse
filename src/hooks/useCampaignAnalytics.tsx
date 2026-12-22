@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { handleError } from "@/lib/errorHandler";
 import { addCentralDays, centralDateOf } from "@/lib/timezone";
 import { STALE_TIME } from "@/lib/queryConfig";
+import { NEWSLETTER_SPONSOR } from "@/lib/placementSpecs";
 
 /**
  * Delivery for one campaign, counted by the database.
@@ -18,6 +19,10 @@ import { STALE_TIME } from "@/lib/queryConfig";
  * session_id no longer leaves the database. When get_campaign_analytics_summary
  * (business plan D7) is applied, the series should move to that owner-checked
  * RPC.
+ *
+ * A WEEKLY DIGEST SPONSOR HAS CLICKS AND NO IMPRESSIONS. The email carries no
+ * open pixel, so its impressions are null (unmeasured), never 0. Its clicks are
+ * written by the tracked link in the digest (track-ad-event/sponsorClick.ts).
  *
  * Nothing here is money. The page shows the stored amount paid; there is no
  * per-day or per-click cost, because nothing charges per day or per click.
@@ -39,11 +44,20 @@ export interface AnalyticsCampaign {
   id: string;
   start_date: string | null;
   end_date: string | null;
+  campaign_placements?: Array<{ placement_type: string }>;
+}
+
+/** A digest sponsor's campaign is one Tuesday, but its email is opened for days. */
+export const NEWSLETTER_CLICK_DAYS = 30;
+
+export function isNewsletterCampaign(campaign: Pick<AnalyticsCampaign, "campaign_placements">): boolean {
+  return (campaign.campaign_placements ?? []).some((p) => p.placement_type === NEWSLETTER_SPONSOR);
 }
 
 export interface DailyDelivery {
   date: string;
-  impressions: number;
+  /** Null when not measured. */
+  impressions: number | null;
   clicks: number;
 }
 
@@ -51,7 +65,7 @@ export interface CreativeDelivery {
   creativeId: string;
   title: string;
   placementType: string;
-  impressions: number;
+  impressions: number | null;
   clicks: number;
 }
 
@@ -59,7 +73,8 @@ export interface CampaignDelivery {
   /** yyyy-MM-dd bounds actually counted, or null when the range is empty. */
   from: string | null;
   to: string | null;
-  impressions: number;
+  /** Null when not measured: the email has no open pixel. */
+  impressions: number | null;
   clicks: number;
   /** Distinct dates with at least one impression, from the series. */
   daysServed: number;
@@ -69,15 +84,20 @@ export interface CampaignDelivery {
   seriesComplete: boolean;
 }
 
-/** The yyyy-MM-dd window for a range: inside the campaign's dates and never past today. */
+/**
+ * The yyyy-MM-dd window for a range: inside the campaign's dates and never past
+ * today. A digest sponsor's runs NEWSLETTER_CLICK_DAYS from the issue date.
+ */
 export function deliveryWindow(
   campaign: AnalyticsCampaign,
   range: AnalyticsRange,
   today: string = centralDateOf(),
 ): { from: string; to: string } | null {
   const start = campaign.start_date?.slice(0, 10) ?? null;
-  const end = campaign.end_date?.slice(0, 10) ?? null;
   if (!start) return null;
+  const end = isNewsletterCampaign(campaign)
+    ? addCentralDays(start, NEWSLETTER_CLICK_DAYS - 1)
+    : campaign.end_date?.slice(0, 10) ?? null;
   let to = end && end < today ? end : today;
   let from = start;
   if (range !== "all") {
@@ -150,13 +170,14 @@ async function seriesRows(
 
 async function fetchDelivery(campaign: AnalyticsCampaign, range: AnalyticsRange): Promise<CampaignDelivery> {
   const span = deliveryWindow(campaign, range);
+  const measured = !isNewsletterCampaign(campaign);
   if (!span) {
-    return { from: null, to: null, impressions: 0, clicks: 0, daysServed: 0, daily: [], creatives: [], seriesComplete: true };
+    return { from: null, to: null, impressions: measured ? 0 : null, clicks: 0, daysServed: 0, daily: [], creatives: [], seriesComplete: true };
   }
   const { from, to } = span;
 
   const [impressions, clicks, creativesResult] = await Promise.all([
-    exactCount("ad_impressions", campaign.id, from, to),
+    measured ? exactCount("ad_impressions", campaign.id, from, to) : null,
     exactCount("ad_clicks", campaign.id, from, to),
     supabase
       .from("campaign_creatives")
@@ -166,12 +187,12 @@ async function fetchDelivery(campaign: AnalyticsCampaign, range: AnalyticsRange)
   if (creativesResult.error) throw creativesResult.error;
 
   const [impressionSeries, clickSeries] = await Promise.all([
-    seriesRows("ad_impressions", campaign.id, from, to, impressions),
+    seriesRows("ad_impressions", campaign.id, from, to, impressions ?? 0),
     seriesRows("ad_clicks", campaign.id, from, to, clicks),
   ]);
 
   const perDay = new Map<string, DailyDelivery>(
-    eachDate(from, to).map((date) => [date, { date, impressions: 0, clicks: 0 }]),
+    eachDate(from, to).map((date) => [date, { date, impressions: measured ? 0 : null, clicks: 0 }]),
   );
   for (const row of impressionSeries.rows) {
     const day = row.date ? perDay.get(row.date.slice(0, 10)) : undefined;
@@ -191,18 +212,18 @@ async function fetchDelivery(campaign: AnalyticsCampaign, range: AnalyticsRange)
       creativeId: c.id,
       title: c.title || "Untitled",
       placementType: c.placement_type ?? "",
-      impressions: await exactCount("ad_impressions", campaign.id, from, to, c.id),
+      impressions: measured ? await exactCount("ad_impressions", campaign.id, from, to, c.id) : null,
       clicks: await exactCount("ad_clicks", campaign.id, from, to, c.id),
     })),
   );
-  creatives.sort((a, b) => b.impressions - a.impressions);
+  creatives.sort((a, b) => (b.impressions ?? 0) - (a.impressions ?? 0));
 
   return {
     from,
     to,
     impressions,
     clicks,
-    daysServed: daily.filter((d) => d.impressions > 0).length,
+    daysServed: daily.filter((d) => (d.impressions ?? 0) > 0).length,
     daily,
     creatives,
     seriesComplete: impressionSeries.complete && clickSeries.complete,
@@ -225,9 +246,9 @@ export function useCampaignAnalytics(campaign: AnalyticsCampaign | null | undefi
   });
 }
 
-/** CTR as a percentage, or null when nothing was served (0/0 isn't 0%). */
-export function clickThroughRate(impressions: number, clicks: number): number | null {
-  return impressions > 0 ? (clicks / impressions) * 100 : null;
+/** CTR as a percentage, or null when nothing was served (0/0 isn't 0%) or impressions aren't measured. */
+export function clickThroughRate(impressions: number | null, clicks: number): number | null {
+  return impressions !== null && impressions > 0 ? (clicks / impressions) * 100 : null;
 }
 
 function csvCell(value: string | number): string {
@@ -237,17 +258,28 @@ function csvCell(value: string | number): string {
 
 /** The delivery as CSV text: one row per day, then the totals. */
 export function deliveryCsv(delivery: CampaignDelivery, amountPaid: number | null | undefined): string {
+  const paid = `Amount paid (USD),${typeof amountPaid === "number" ? amountPaid.toFixed(2) : ""}`;
+  if (delivery.impressions === null) {
+    return [
+      "Date,Clicks",
+      ...delivery.daily.map((d) => `${d.date},${d.clicks}`),
+      "",
+      "Opens,Not measured",
+      `Total clicks,${delivery.clicks}`,
+      paid,
+    ].join("\n");
+  }
   const lines = [
     ["Date", "Impressions", "Clicks", "CTR (%)"].join(","),
     ...delivery.daily.map((d) => {
       const ctr = clickThroughRate(d.impressions, d.clicks);
-      return [d.date, d.impressions, d.clicks, ctr === null ? "" : ctr.toFixed(2)].map(csvCell).join(",");
+      return [d.date, d.impressions ?? "", d.clicks, ctr === null ? "" : ctr.toFixed(2)].map(csvCell).join(",");
     }),
     "",
     `Total impressions,${delivery.impressions}`,
     `Total clicks,${delivery.clicks}`,
     `Days served,${delivery.daysServed}`,
-    `Amount paid (USD),${typeof amountPaid === "number" ? amountPaid.toFixed(2) : ""}`,
+    paid,
   ];
   if (!delivery.seriesComplete) {
     lines.push(`Note,Daily rows cover the first ${MAX_SERIES_ROWS} events; totals are exact`);

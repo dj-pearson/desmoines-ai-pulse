@@ -193,6 +193,9 @@ function buildSubject(content: DigestContent): string {
   return base.length > SUBJECT_MAX ? `${base.slice(0, SUBJECT_MAX - 1)}…` : base;
 }
 
+const sponsorBlock = (content: DigestContent) =>
+  renderSponsor(content.sponsor, SITE_URL, Deno.env.get('SUPABASE_URL') ?? '');
+
 function buildBodyHtml(content: DigestContent): string {
   const sections: string[] = [];
 
@@ -202,7 +205,7 @@ function buildBodyHtml(content: DigestContent): string {
   `);
 
   // Above the first section, or nothing at all (LEAP-001).
-  sections.push(renderSponsor(content.sponsor, SITE_URL).html);
+  sections.push(sponsorBlock(content).html);
 
   if (content.events.length > 0) {
     const items = content.events
@@ -261,7 +264,7 @@ function buildBodyHtml(content: DigestContent): string {
 
 function buildBodyText(content: DigestContent): string {
   const lines: string[] = ['This week in Des Moines', ''];
-  const sponsorText = renderSponsor(content.sponsor, SITE_URL).text;
+  const sponsorText = sponsorBlock(content).text;
   if (sponsorText) lines.push(sponsorText, '');
   if (content.events.length > 0) {
     lines.push('Upcoming events:');

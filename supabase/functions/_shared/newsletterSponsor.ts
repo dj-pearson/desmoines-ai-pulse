@@ -110,7 +110,7 @@ const UNPAID = ["draft", "pending_payment", "cancelled", "refunded"];
 // activated the campaign yet, or may have completed it before a late retry.
 const RUNNABLE = ["pending_creative", "pending_review", "active", "completed"];
 
-function httpsUrl(raw: string | null): string | null {
+export function httpsUrl(raw: string | null): string | null {
   try {
     const url = new URL(raw ?? "");
     return url.protocol === "https:" ? url.href : null;
@@ -149,11 +149,20 @@ export async function readSponsor(db: RpcClient, now: Date = new Date()): Promis
   return pickSponsor((data as SponsorRow[] | null)?.[0]);
 }
 
+/**
+ * The tracked link. It names the campaign, not the address it goes to:
+ * track-ad-event looks that up, so nobody can point it elsewhere.
+ */
+export function sponsorClickUrl(supabaseUrl: string, campaignId: string): string {
+  return `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/track-ad-event?sponsor=${encodeURIComponent(campaignId)}`;
+}
+
 /** Empty strings with no sponsor: no filler that implies one. */
-export function renderSponsor(pick: SponsorPick, siteUrl: string): { html: string; text: string } {
+export function renderSponsor(pick: SponsorPick, siteUrl: string, supabaseUrl: string): { html: string; text: string } {
   if (pick.state !== "sponsor") return { html: "", text: "" };
   const s = pick.sponsor;
   const policy = `${siteUrl}/advertising-policies`;
+  const link = sponsorClickUrl(supabaseUrl, s.campaignId);
   const logo = s.logoUrl
     ? `<img src="${escapeHtmlAttr(s.logoUrl)}" alt="" width="140" style="display:block;max-width:140px;height:auto;margin:0 0 10px;" />`
     : "";
@@ -164,8 +173,8 @@ export function renderSponsor(pick: SponsorPick, siteUrl: string): { html: strin
       ${logo}
       <p style="font-size:16px;font-weight:600;margin:0 0 4px;">${escapeHtml(s.title)}</p>
       ${s.description ? `<p style="font-size:14px;color:#444;margin:0 0 8px;">${escapeHtml(s.description)}</p>` : ""}
-      <a href="${escapeHtmlAttr(s.linkUrl)}" rel="sponsored noopener" style="color:#1a73e8;">${escapeHtml(s.linkText)}</a>
+      <a href="${escapeHtmlAttr(link)}" rel="sponsored noopener" style="color:#1a73e8;">${escapeHtml(s.linkText)}</a>
     </div>`,
-    text: [`Sponsored (${policy})`, s.title, s.description, `${s.linkText}: ${s.linkUrl}`].filter(Boolean).join("\n"),
+    text: [`Sponsored (${policy})`, s.title, s.description, `${s.linkText}: ${link}`].filter(Boolean).join("\n"),
   };
 }
