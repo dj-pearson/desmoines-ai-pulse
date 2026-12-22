@@ -79,17 +79,20 @@ export const EVENT_AREAS: readonly EventArea[] = [
   { slug: "waukee", label: "Waukee", kind: "city", city: "Waukee", locationFallback: true },
   {
     // West bank of the Des Moines River to MLK Jr Pkwy, Principal Park to I-235.
+    // The river runs at a slant and a box cannot: the ballpark is at -93.6166,
+    // so the east bank's Simon Estes Amphitheater (-93.6168) counts here too.
     slug: "downtown",
     label: "Downtown / Court Ave",
     kind: "bbox",
-    bbox: { south: 41.579, west: -93.6425, north: 41.596, east: -93.617 },
+    bbox: { south: 41.579, west: -93.6425, north: 41.596, east: -93.6165 },
   },
   {
-    // East bank of the river to E 14th St, south of I-235.
+    // East bank of the river to E 14th St, up to I-235. The north edge takes
+    // in the Botanical Garden (41.5968).
     slug: "east-village",
     label: "East Village",
     kind: "bbox",
-    bbox: { south: 41.583, west: -93.617, north: 41.596, east: -93.6 },
+    bbox: { south: 41.583, west: -93.6165, north: 41.598, east: -93.6 },
   },
   {
     // Historic West Des Moines: 1st to 9th St, Railroad Ave to Grand Ave.

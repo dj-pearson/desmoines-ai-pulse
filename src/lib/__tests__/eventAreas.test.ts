@@ -10,27 +10,27 @@ import {
 } from "@/lib/eventAreas";
 import { SUBURBS, type SuburbSlug } from "@/lib/suburbs";
 
-// Coordinates as seeded in supabase/migrations/20260203000000_known_venues.sql
-// and 20260203000001_add_more_known_venues.sql.
+// Coordinates as known_venues holds them after 20261222120010 and
+// 20261223160010. The rest are still the 20260203 seeds.
 const VENUES: Record<string, [number, number]> = {
   "Wells Fargo Arena": [41.5908, -93.6208],
-  "Civic Center": [41.5869, -93.6285],
-  "Principal Park": [41.5811, -93.6233],
+  "Civic Center": [41.5871908, -93.620488],
+  "Principal Park": [41.5802173, -93.6166144],
   "Pappajohn Sculpture Park": [41.5867, -93.635],
-  "Science Center of Iowa": [41.5856, -93.6308],
-  "Temple Theater": [41.5847, -93.6269],
+  "Science Center of Iowa": [41.5827401, -93.6208481],
+  "Temple Theater": [41.5859734, -93.6303118],
   "Downtown Farmers Market": [41.5869, -93.6194],
   "Western Gateway Park": [41.5867, -93.6342],
-  "Wooly's": [41.5908, -93.6097],
-  "Botanical Garden": [41.5917, -93.6156],
+  "Wooly's": [41.5899048, -93.6108781],
+  "Botanical Garden": [41.5967526, -93.6139687],
   "The Ingersoll": [41.5847, -93.6683],
   "Des Moines Art Center": [41.5847, -93.6686],
-  "Community Playhouse": [41.5856, -93.6683],
-  "Hoyt Sherman Place": [41.5847, -93.6433],
-  "Val Air Ballroom": [41.5722, -93.7494],
-  "Iowa State Fairgrounds": [41.5928, -93.5658],
+  "Community Playhouse": [41.5927717, -93.673876],
+  "Hoyt Sherman Place": [41.5889555, -93.6381497],
+  "Val Air Ballroom": [41.5853367, -93.7064721],
+  "Iowa State Fairgrounds": [41.5954105, -93.5464497],
   "Confluence Brewing": [41.5622, -93.6125],
-  "xBk Live": [41.5939, -93.6631],
+  "xBk Live": [41.5997929, -93.649295],
 };
 
 const EXPECTED: Record<string, string[]> = {
@@ -43,9 +43,10 @@ const EXPECTED: Record<string, string[]> = {
     "Temple Theater",
     "Downtown Farmers Market",
     "Western Gateway Park",
+    "Hoyt Sherman Place",
   ],
   "east-village": ["Wooly's", "Botanical Garden"],
-  ingersoll: ["The Ingersoll", "Des Moines Art Center", "Community Playhouse"],
+  ingersoll: ["The Ingersoll", "Des Moines Art Center"],
   "valley-junction": [],
 };
 
@@ -116,8 +117,8 @@ describe("eventAreas (events plan WP0 item 6)", () => {
     applyEventArea(builder, bboxArea("east-village"));
     expect(calls).toEqual([
       "gte latitude 41.583",
-      "lte latitude 41.596",
-      "gte longitude -93.617",
+      "lte latitude 41.598",
+      "gte longitude -93.6165",
       "lte longitude -93.6",
     ]);
   });

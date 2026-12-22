@@ -199,24 +199,48 @@ function buildDescription(evt: SeatGeekEvent): string {
   return evt.short_title ?? evt.title ?? "";
 }
 
+/**
+ * The words of a SeatGeek type ("minor-league-hockey",
+ * "womens-college-volleyball") that decide its category.
+ *
+ * The old map compared whole values against a short list, so hockey, the G
+ * League, wrestling, dance and the symphony were all stored as Entertainment
+ * (WEB-BE-083). First group with a hit wins. Mirrored in
+ * scripts/web-be-083-backfill-seatgeek-categories.sql; seatgeek-category.test.ts
+ * runs both over the same URLs.
+ */
+const TYPE_WORDS: ReadonlyArray<readonly [category: string, words: readonly string[]]> = [
+  ["Sports", [
+    "sport", "sports", "ncaa", "mlb", "nba", "nfl", "nhl", "mls", "wwe", "nascar",
+    "baseball", "basketball", "football", "hockey", "soccer", "volleyball", "wrestling",
+    "rodeo", "racing", "auto", // auto-racing, and NASCAR's oreilly-auto-parts-series
+  ]],
+  ["Music", ["concert", "music", "classical", "orchestral", "vocal"]],
+  ["Arts", ["theater", "broadway", "dance", "cirque"]],
+  ["Comedy", ["comedy"]],
+  ["Family", ["family"]],
+];
+
+/**
+ * The type in an event URL. It sits before the date, except on a concert,
+ * where a venue-and-date slug comes first:
+ *   /iowa-wild-tickets/minor-league-hockey/2027-01-09-7-pm/123
+ *   /emarosa-tickets/des-moines-iowa-xbk-live-2026-09-16-7-pm/concert/123
+ */
+export function seatgeekUrlType(url: string | undefined): string | null {
+  const [, first, second] = (url ?? "").match(/^https?:\/\/(?:www\.)?seatgeek\.com\/[^/?#]+\/([^/?#]+)\/([^/?#]+)/i) ?? [];
+  if (!first) return null;
+  return (/^\d{4}-\d{2}-\d{2}(?:-|$)/.test(second) ? first : second).toLowerCase();
+}
+
+function categoryOfType(type: string): string | null {
+  const words = type.toLowerCase().split(/[^a-z]+/);
+  return TYPE_WORDS.find(([, known]) => known.some((w) => words.includes(w)))?.[0] ?? null;
+}
+
+/** The URL's type first: it is the finer of the two, and the one stored rows keep. */
 function mapCategory(evt: SeatGeekEvent): string {
-  const type = (evt.type ?? "").toLowerCase();
-  if (type === "concert" || type === "music_festival") return "Music";
-  if (
-    type === "mlb" ||
-    type === "nba" ||
-    type === "nfl" ||
-    type === "nhl" ||
-    type === "mls" ||
-    type.includes("sport") ||
-    type.includes("ncaa")
-  ) {
-    return "Sports";
-  }
-  if (type === "theater" || type === "broadway") return "Arts";
-  if (type === "comedy") return "Comedy";
-  if (type === "family") return "Family";
-  return "Entertainment";
+  return categoryOfType(seatgeekUrlType(evt.url) ?? "") ?? categoryOfType(evt.type ?? "") ?? "Entertainment";
 }
 
 function normalizeLocalDateTime(local: string): string | null {

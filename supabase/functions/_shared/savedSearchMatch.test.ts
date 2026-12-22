@@ -117,6 +117,13 @@ Deno.test("EVENT_AREAS slugs are the same set as src/lib/eventAreas.ts", async (
   const ours = EVENT_AREAS.map((a) => a.slug).sort();
   assert(webSlugs.length > 0, "parsed some slugs from eventAreas.ts");
   assertEquals(ours, webSlugs, "area slugs");
+
+  // The boxes too, or an alert and the page it links to disagree (WEB-BE-083).
+  const webBoxes = [...block.matchAll(/bbox:\s*\{([^}]*)\}/g)].map((m) =>
+    Object.fromEntries([...m[1].matchAll(/(\w+):\s*(-?[\d.]+)/g)].map(([, k, v]) => [k, Number(v)]))
+  );
+  const ourBoxes: Array<Record<string, number>> = EVENT_AREAS.flatMap((a) => (a.kind === "bbox" ? [{ ...a.bbox }] : []));
+  assertEquals(ourBoxes, webBoxes, "area boxes");
 });
 
 // ---------------------------------------------------------------------------

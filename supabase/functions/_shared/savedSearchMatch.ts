@@ -75,13 +75,13 @@ export const EVENT_AREAS: readonly EventArea[] = [
     slug: "downtown",
     label: "Downtown / Court Ave",
     kind: "bbox",
-    bbox: { south: 41.579, west: -93.6425, north: 41.596, east: -93.617 },
+    bbox: { south: 41.579, west: -93.6425, north: 41.596, east: -93.6165 },
   },
   {
     slug: "east-village",
     label: "East Village",
     kind: "bbox",
-    bbox: { south: 41.583, west: -93.617, north: 41.596, east: -93.6 },
+    bbox: { south: 41.583, west: -93.6165, north: 41.598, east: -93.6 },
   },
   {
     slug: "valley-junction",

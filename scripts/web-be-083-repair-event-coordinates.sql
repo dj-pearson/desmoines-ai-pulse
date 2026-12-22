@@ -4,13 +4,17 @@
 -- OPTIONAL. The nightly data-quality-heal fills the missing coordinates by
 -- itself once the release carrying WEB-BE-083 is deployed. This does it at
 -- once, and also does two things the job does not: it moves upcoming events
--- off the four seed pins the migration corrected, and it fills venue_id.
+-- off the 17 seed pins the migrations corrected, and it fills venue_id.
 --
 -- Anon count 2026-12-22, before: 123 of 430 upcoming events without
 -- coordinates. Expected after: 13 (city-only text, donor centers, kids'
--- soccer sites).
+-- soccer sites). 202 events also leave a wrong seed pin: Wooly's 45, Hoyt
+-- Sherman 37, Civic Center 31, Vibrant 28, Val Air 27, Funny Bone 16, xBk 13,
+-- Prairie Meadows 2, one each for Temple Theater, Living History Farms and the
+-- Playhouse. The nightly job never moves those; it only fills nulls.
 --
--- RUN IT ONLY AFTER 20261221050010 and 20261222120010 are applied.
+-- RUN IT ONLY AFTER 20261221050010, 20261222120010 and 20261223160010 are
+-- applied.
 --   1. Run the PREVIEW block and read it: the venue beside each string is the
 --      pin those events get.
 --   2. Run the REPAIR block in the same psql session. COMMIT only if its row
@@ -28,7 +32,21 @@ seed_pins(name, lat, lng) AS (VALUES
   ('Funny Bone Comedy Club', 41.5352, -93.8008),
   ('Blank Park Zoo',         41.5378, -93.6297),
   ('Temple Theater',         41.5847, -93.6269),
-  ('Wooly''s',               41.5908, -93.6097)
+  ('Wooly''s',               41.5908, -93.6097),
+  -- corrected by 20261223160010
+  ('Vibrant Music Hall',                  41.5917, -93.8869),
+  ('Hoyt Sherman Place',                  41.5847, -93.6433),
+  ('Civic Center of Greater Des Moines',  41.5869, -93.6285),
+  ('Val Air Ballroom',                    41.5722, -93.7494),
+  ('Iowa State Fairgrounds',              41.5928, -93.5658),
+  ('Principal Park',                      41.5811, -93.6233),
+  ('Science Center of Iowa',              41.5856, -93.6308),
+  ('Greater Des Moines Botanical Garden', 41.5917, -93.6156),
+  ('Prairie Meadows Casino & Hotel',      41.6453, -93.4767),
+  ('Water Works Park',                    41.5589, -93.6456),
+  ('Des Moines Community Playhouse',      41.5856, -93.6683),
+  ('xBk Live',                            41.5939, -93.6631),
+  ('Living History Farms',                41.6494, -93.8069)
 )
 SELECT e.id, e.venue, e.latitude AS old_lat, e.longitude AS old_lng, e.venue_id AS old_venue_id,
        kv.id AS venue_id, kv.name AS known_venue, kv.latitude, kv.longitude

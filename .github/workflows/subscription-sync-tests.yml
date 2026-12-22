@@ -427,6 +427,9 @@ jobs:
       # WEB-BE-083. A stored event whose venue was listed after it arrived never
       # got coordinates. Pins the nightly fill and what the new venue rows match.
       - run: deno test --allow-read supabase/functions/_tests/known-venue-fill.test.ts
+      # Seventeen seeded pins were up to 2.4 miles off. Runs the corrections and
+      # the repair script in PGlite: right rows move, an admin's pin does not.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/known-venue-pins.test.ts
       # A show at a venue with a default image takes it whichever site listed
       # it (a Vibrant show via Catch Des Moines), so no per-event download.
       - run: deno test --allow-read supabase/functions/_tests/venue-image-by-event-venue.test.ts
@@ -434,6 +437,9 @@ jobs:
       # copied into Storage, a real price range is, and a price that appears
       # after the first scrape fills the stored "See website".
       - run: deno test --allow-read --allow-env supabase/functions/_tests/seatgeek-image-price.test.ts
+      # WEB-BE-083. SeatGeek's hockey, wrestling, dance and symphony were stored
+      # as Entertainment. Runs the adapter and the backfill SQL over one table.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/seatgeek-category.test.ts
       # WEB-BE-047. firecrawl-scraper allows 10 requests per 15 minutes keyed by
       # client IP; scrape-events invokes it once per scraping job from ONE
       # egress address, and 15 jobs are seeded - so the scraper throttled its
