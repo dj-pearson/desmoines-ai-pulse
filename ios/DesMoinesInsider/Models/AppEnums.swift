@@ -178,10 +178,10 @@ enum LocationArea: String, CaseIterable, Identifiable {
     /// The district's box, copied from eventAreas.ts. Nil for a city area.
     var bbox: (south: Double, west: Double, north: Double, east: Double)? {
         switch self {
-        case .downtown: return (41.579, -93.6425, 41.596, -93.617)
-        case .eastVillage: return (41.583, -93.617, 41.596, -93.6)
+        case .downtown: return (41.579, -93.6425, 41.596, -93.6165)
+        case .eastVillage: return (41.583, -93.6165, 41.598, -93.6)
         case .valleyJunction: return (41.568, -93.718, 41.576, -93.704)
-        case .ingersoll: return (41.579, -93.673, 41.5875, -93.645)
+        case .ingersoll: return (41.579, -93.682, 41.5875, -93.645)
         case .desMoines, .westDesMoines, .ankeny, .urbandale, .clive,
              .johnston, .altoona, .windsorHeights, .waukee:
             return nil

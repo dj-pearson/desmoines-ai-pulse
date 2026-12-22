@@ -199,7 +199,7 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
     hosts: ["evenue.net", "hyveetix.com"],
     listingUrls: ["https://hyveetix.evenue.net/list/CONC"],
     strategy: ["blocked"],
-    venue: { name: "Wells Fargo Arena", location: "730 3rd St, Des Moines, IA 50309" },
+    venue: { name: "Wells Fargo Arena", location: "233 Center St, Des Moines, IA 50309" },
     defaultCategory: "Music",
     notes:
       "PerimeterX bot wall: plain fetch from Supabase IPs returns 403 and " +
@@ -234,7 +234,7 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
     hosts: ["theiowabarnstormers.com"],
     listingUrls: ["https://theiowabarnstormers.com/sports/fball/2026/schedule"],
     strategy: ["adapter"],
-    venue: { name: "Wells Fargo Arena", location: "730 3rd St, Des Moines, IA 50309" },
+    venue: { name: "Wells Fargo Arena", location: "233 Center St, Des Moines, IA 50309" },
     defaultCategory: "Sports",
     ticketsUrl: "https://theiowabarnstormers.com/tickets",
     homeOnly: { teamName: "Iowa Barnstormers", awayMarkers: ["@", " at "], seasonMonths: [3, 4, 5, 6, 7] },
@@ -254,7 +254,7 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
     ],
     strategy: ["listing-jsonld", "detail-crawl", "ai-fallback"],
     detailPathPatterns: [/^\/games?\/detail\//i, /^\/gamecenter\//i],
-    venue: { name: "Wells Fargo Arena", location: "730 3rd St, Des Moines, IA 50309" },
+    venue: { name: "Wells Fargo Arena", location: "233 Center St, Des Moines, IA 50309" },
     defaultCategory: "Sports",
     ticketsUrl: "https://www.iowawild.com/tickets",
     homeOnly: {
@@ -283,7 +283,7 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
     ],
     strategy: ["listing-jsonld", "detail-crawl", "ai-fallback"],
     detailPathPatterns: [/^\/game\//i, /^\/games\//i],
-    venue: { name: "Wells Fargo Arena", location: "730 3rd St, Des Moines, IA 50309" },
+    venue: { name: "Wells Fargo Arena", location: "233 Center St, Des Moines, IA 50309" },
     defaultCategory: "Sports",
     ticketsUrl: "https://iowa.gleague.nba.com/tickets",
     homeOnly: {

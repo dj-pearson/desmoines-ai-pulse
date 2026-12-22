@@ -93,7 +93,7 @@ export const EVENT_AREAS: readonly EventArea[] = [
     slug: "ingersoll",
     label: "Ingersoll",
     kind: "bbox",
-    bbox: { south: 41.579, west: -93.673, north: 41.5875, east: -93.645 },
+    bbox: { south: 41.579, west: -93.682, north: 41.5875, east: -93.645 },
   },
 ];
 

@@ -102,11 +102,12 @@ export const EVENT_AREAS: readonly EventArea[] = [
     bbox: { south: 41.568, west: -93.718, north: 41.576, east: -93.704 },
   },
   {
-    // Ingersoll Ave and Grand Ave corridor, 28th St to 45th St.
+    // Ingersoll Ave and Grand Ave corridor, 28th St to the Art
+    // Center (-93.6812).
     slug: "ingersoll",
     label: "Ingersoll",
     kind: "bbox",
-    bbox: { south: 41.579, west: -93.673, north: 41.5875, east: -93.645 },
+    bbox: { south: 41.579, west: -93.682, north: 41.5875, east: -93.645 },
   },
 ];
 

@@ -427,7 +427,7 @@ jobs:
       # WEB-BE-083. A stored event whose venue was listed after it arrived never
       # got coordinates. Pins the nightly fill and what the new venue rows match.
       - run: deno test --allow-read supabase/functions/_tests/known-venue-fill.test.ts
-      # Seventeen seeded pins were up to 2.4 miles off. Runs the corrections and
+      # 44 seeded pins were up to 12 miles off. Runs the corrections and
       # the repair script in PGlite: right rows move, an admin's pin does not.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/known-venue-pins.test.ts
       # A show at a venue with a default image takes it whichever site listed
