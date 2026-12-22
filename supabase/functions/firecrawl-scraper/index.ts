@@ -27,6 +27,7 @@ import {
   prepareContentForExtraction,
   SPORTS_CONTENT_BUDGET,
 } from "../_shared/htmlContentWindow.ts";
+import { isBetterSourceUrl, isCatchListingUrl, linkCatchItems } from "../_shared/sourceLinks.ts";
 import { imageChoice, resolveEventImage } from "../_shared/venueImage.ts";
 import { fillMissingPrice } from "../_shared/eventPriceFill.ts";
 import { runJob } from "../_shared/jobRunner.ts";
@@ -363,7 +364,7 @@ serve(async (req) => {
           jsonLdCount = jsonLdEvents.length;
           if (jsonLdEvents.length > 0) {
             console.log(`🧩 JSON-LD structured data yielded ${jsonLdEvents.length} events from ${currentUrl}`);
-            allExtractedItems.push(...jsonLdEvents);
+            allExtractedItems.push(...linkCatchItems(jsonLdEvents, result.html, currentUrl));
           }
         } catch (jsonLdError) {
           console.error(`⚠️ JSON-LD extraction failed for ${currentUrl}:`, jsonLdError);
@@ -511,7 +512,9 @@ serve(async (req) => {
         }
         
         console.log(`🤖 AI extracted ${pageItems.length} ${category} items from ${currentUrl}`);
-        allExtractedItems.push(...pageItems);
+        allExtractedItems.push(
+          ...(category === 'events' ? linkCatchItems(pageItems, result.html ?? '', currentUrl) : pageItems),
+        );
         if (fingerprint) {
           extractedPages.push({
             url: currentUrl,
@@ -828,7 +831,9 @@ serve(async (req) => {
                   // whatever the model wrote.
                   category: normalizeCategory(item.category),
                   price: item.price?.substring(0, 50) || "See website",
-                  source_url: item.source_url || url,
+                  // Never a Catch Des Moines listing (WEB-BE-081): linkCatchItems
+                  // leaves "" when the page did not say which event it is.
+                  source_url: item.source_url || (isCatchListingUrl(url) ? '' : url),
                   is_enhanced: false,
                   updated_at: new Date().toISOString(),
                   // Add coordinates if we have them from known venue
@@ -1003,20 +1008,10 @@ serve(async (req) => {
                 const filledPrice = fillMissingPrice(existingItem, transformedData);
                 if (filledPrice) updates.price = filledPrice;
 
-                // Upgrade source_url only when the new one is strictly better:
-                // 1. Old URL is a catchdesmoines list page (/events/) and new is a detail page
-                // 2. Old URL contains catchdesmoines.com and new is external
+                // Upgrade source_url only when the new one is strictly better.
                 const oldUrl = existingItem.source_url || '';
                 const newUrl = transformedData.source_url || '';
-                if (newUrl && oldUrl !== newUrl) {
-                  const oldIsCatchDesMoines = oldUrl.includes('catchdesmoines.com');
-                  const oldIsListPage = oldUrl.includes('/events/') || oldUrl.includes('/events?');
-                  const newIsDetailPage = newUrl.includes('/event/') && !newUrl.includes('/events/');
-                  const newIsExternal = newUrl && !newUrl.includes('catchdesmoines.com');
-                  if ((oldIsListPage && newIsDetailPage) || (oldIsCatchDesMoines && newIsExternal)) {
-                    updates.source_url = newUrl;
-                  }
-                }
+                if (isBetterSourceUrl(oldUrl, newUrl)) updates.source_url = newUrl;
 
                 if (Object.keys(updates).length > 0) {
                   updates.updated_at = new Date().toISOString();

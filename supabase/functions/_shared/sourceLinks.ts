@@ -38,3 +38,92 @@ export function visitWebsiteHrefs(html: string): string[] {
     })
     .map((m) => m[2]);
 }
+
+/** The URL when it is on catchdesmoines.com itself (not an archived copy). */
+function catchUrl(url: string | null | undefined): URL | null {
+  try {
+    const u = new URL(url ?? "");
+    return /(^|\.)catchdesmoines\.com$/i.test(u.hostname) ? u : null;
+  } catch {
+    return null;
+  }
+}
+
+// Slugs carry more than letters: "every-thursday!", "%245-55-movie-ticket".
+const EVENT_PATH = /^\/event\/([^/]+)\/(\d+)\/?$/i;
+
+/** A catchdesmoines.com page that is not one event's page: /events/ with any
+ *  filter, or the home page. It says nothing about which event a row is. */
+export function isCatchListingUrl(url: string | null | undefined): boolean {
+  const u = catchUrl(url);
+  return u !== null && !EVENT_PATH.test(u.pathname);
+}
+
+/** `/event/<slug>/<id>/`, absolute and without its query, or null. */
+export function catchDetailUrl(href: unknown): string | null {
+  if (typeof href !== "string" || !href.trim()) return null;
+  try {
+    const u = catchUrl(new URL(href.trim(), "https://www.catchdesmoines.com/").toString());
+    return u && EVENT_PATH.test(u.pathname)
+      ? `https://www.catchdesmoines.com${u.pathname.replace(/\/?$/, "/")}`
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Letters and digits of a title or slug, with "&" and "and" read as nothing:
+ *  a slug spells "&" either way. */
+function titleKey(text: string): string {
+  let t = text;
+  try {
+    t = decodeURIComponent(text);
+  } catch { /* a title with a bare percent sign */ }
+  return t.toLowerCase()
+    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/g, " ")
+    .replace(/[-_]/g, " ")
+    .replace(/\band\b/g, " ")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * The event page of each item read off a Catch Des Moines listing.
+ *
+ * The listing itself was stored as the source link of every such event (328
+ * rows on 2026-12-21): the prompt asks the model for detail_url, the scraper
+ * hands it page text with the links already stripped, and firecrawl-scraper
+ * never read the field. So the page's own links are the authority. The model's
+ * detail_url counts only if the page has that link, and otherwise the title
+ * has to match exactly one of them. No match gives "", which the site and both
+ * apps show as no link.
+ *
+ * Items from any other page come back untouched.
+ */
+export function linkCatchItems<T extends object>(items: T[], html: string, pageUrl: string): T[] {
+  if (!isCatchListingUrl(pageUrl)) return items;
+  const byTitle = new Map<string, Set<string>>();
+  const onPage = new Set<string>();
+  for (const [, , href] of html.matchAll(/\bhref=(["'])(.*?)\1/gi)) {
+    const url = catchDetailUrl(href);
+    if (!url) continue;
+    onPage.add(url);
+    const key = titleKey(EVENT_PATH.exec(new URL(url).pathname)![1]);
+    byTitle.set(key, (byTitle.get(key) ?? new Set()).add(url));
+  }
+  return items.map((item) => {
+    const { title, detail_url, source_url } = item as Record<string, unknown>;
+    if (typeof source_url === "string" && /^https?:/i.test(source_url) && !isCatchListingUrl(source_url)) return item;
+    const claimed = catchDetailUrl(detail_url);
+    const matches = typeof title === "string" ? byTitle.get(titleKey(title)) : undefined;
+    const url = claimed && onPage.has(claimed) ? claimed : matches?.size === 1 ? [...matches][0] : "";
+    return { ...item, source_url: url };
+  });
+}
+
+/** Whether a re-scrape's link should replace the stored one. */
+export function isBetterSourceUrl(stored: string, scraped: string): boolean {
+  if (!scraped || scraped === stored || isCatchListingUrl(scraped)) return false;
+  if (!stored || isCatchListingUrl(stored)) return true;
+  // The venue's own page beats a Catch Des Moines page, never the reverse.
+  return catchUrl(stored) !== null && catchUrl(scraped) === null;
+}

@@ -14,7 +14,7 @@
  * one story earlier, at which point a SECOND copy of the sports prompt was
  * found already drifted in `ai-crawler`.
  *
- * NOTHING CHANGED IN TIERS 1-3. Their order, their thresholds and their reason
+ * NOTHING CHANGED IN TIERS 1-3 in that move. Their order, their thresholds and their reason
  * strings are the ones that were in `scrape-events/index.ts`, moved verbatim.
  * The reason strings in particular are load-bearing: they are written into the
  * scrape log and a reader greps for them. Tier 4 was added afterwards
@@ -26,7 +26,8 @@
  *   1. EXACT FINGERPRINT. Both sides must actually have one; a missing
  *      fingerprint is not a match, it is unknown.
  *   2. SAME SOURCE URL + SAME DATE + 80% TITLE SIMILARITY. Catches a listing
- *      whose title was reworded between runs.
+ *      whose title was reworded between runs. A listing page or a missing link
+ *      on one side counts too, see sameSource (WEB-BE-081).
  *   3. SAME TITLE + SAME VENUE + SAME CENTRAL CALENDAR DATE. Catches a
  *      recurring show re-listed with a slightly different start time.
  *   4. SAME NORMALIZED TITLE + SAME NORMALIZED VENUE + SAME CENTRAL CALENDAR
@@ -87,6 +88,7 @@
 
 import { centralWallClockFromUtc } from "./centralTime.ts";
 import { runsAsOneEvent } from "./eventEndDateRule.ts";
+import { catchDetailUrl, isCatchListingUrl } from "./sourceLinks.ts";
 
 /**
  * How many alphanumeric characters a title must keep after its subtitle is cut
@@ -280,8 +282,8 @@ export function isDuplicateEvent(
       };
     }
 
-    // 2. Same source URL, same date, similar title.
-    if (existing.source_url === newEvent.source_url) {
+    // 2. Same source, same date, similar title.
+    if (sameSource(newEvent, existing)) {
       const existingDate = new Date(existing.date);
       const sameDate = existingDate.toDateString() === newEvent.date.toDateString();
 
@@ -368,6 +370,31 @@ export function isDuplicateEvent(
   }
 
   return { isDuplicate: false };
+}
+
+/** Venue texts that mean the scrape did not find one. */
+const UNKNOWN_VENUES = new Set(["", "tbd", "desmoines", "desmoinesia"]);
+
+/**
+ * Tier 2's "same source" (WEB-BE-081). Equal links are, as they always were.
+ *
+ * Catch Des Moines rows used to carry the listing page, so two readings of one
+ * event always had equal links. They now carry the event's page, or nothing
+ * when the listing did not say which it was, and rows of all three kinds are
+ * stored. So the listing still matches an event page on that site, and a
+ * missing link matches anything at the same venue: with no link there is no
+ * site to compare, and "Trivia Night" runs at two bars on one evening.
+ * Two different event pages are two events.
+ */
+function sameSource(a: DedupEvent, b: ExistingEvent): boolean {
+  if (!a.source_url || !b.source_url) {
+    const [va, vb] = [normalizeVenueName(a.venue), normalizeVenueName(b.venue)];
+    return va === vb || UNKNOWN_VENUES.has(va) || UNKNOWN_VENUES.has(vb);
+  }
+  const isPage = (url: string) => catchDetailUrl(url) !== null;
+  return a.source_url === b.source_url ||
+    (isCatchListingUrl(a.source_url) && (isPage(b.source_url) || isCatchListingUrl(b.source_url))) ||
+    (isPage(a.source_url) && isCatchListingUrl(b.source_url));
 }
 
 /** Tier 5's test for one pair. Also the sitemap rule (sitemapEvents.ts). */
