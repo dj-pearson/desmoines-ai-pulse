@@ -19,8 +19,9 @@ vi.mock("@/lib/errorHandler", () => ({ handleError }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAuthenticated: true, user: { id: "u1" } }) }));
 
 const mutateAsync = vi.hoisted(() => vi.fn());
+const claim = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 vi.mock("@/hooks/useBusinessClaim", () => ({
-  useBusinessClaim: () => ({ data: null }),
+  useBusinessClaim: () => ({ data: claim.current }),
   useClaimListing: () => ({ mutateAsync }),
 }));
 
@@ -38,6 +39,7 @@ const press = () => userEvent.click(screen.getByRole("button", { name: "Claim th
 
 beforeEach(() => {
   vi.clearAllMocks();
+  claim.current = null;
 });
 
 describe("ClaimListingCta failures", () => {
@@ -120,5 +122,33 @@ describe("ClaimListingCta failures", () => {
 
     expect(toast.info).toHaveBeenCalledWith("Claims open soon. We aren't taking them yet.");
     expect(screen.getByText("Claims open soon.")).toBeInTheDocument();
+  });
+});
+
+describe("ClaimListingCta on a venue (LEAP-003)", () => {
+  const renderVenue = () =>
+    render(
+      <MemoryRouter>
+        <ClaimListingCta listingType="venue" listingId="k1" listingName="Hoyt Sherman Place" />
+      </MemoryRouter>,
+    );
+
+  it("offers the claim as the way to publish events", () => {
+    renderVenue();
+    expect(screen.getByText("Run this venue?")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Claim this listing" })).toBeInTheDocument();
+  });
+
+  it("promises direct publishing only once an admin approved it", () => {
+    claim.current = { listing_type: "venue", status: "verified", method: "email_domain" };
+    const { unmount } = renderVenue();
+    expect(screen.getByText(/still go through normal review/)).toBeInTheDocument();
+    unmount();
+
+    claim.current = { listing_type: "venue", status: "verified", method: "admin" };
+    renderVenue();
+    expect(screen.getByText(/publish once our automatic checks pass/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Submit an event" })).toHaveAttribute("href", "/submit-event");
+    expect(screen.queryByRole("link", { name: /promote/i })).not.toBeInTheDocument();
   });
 });

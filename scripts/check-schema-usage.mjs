@@ -379,6 +379,11 @@ const PENDING_MIGRATIONS = [
   // PGRST202 and cleanup-old-events selects by start date, which is what the
   // purge function in force then deletes by.
   { rpc: 'stale_events', migration: '20261222140010' },
+  // Approved venue organizers skip the queue (LEAP-003). Until it is applied
+  // the call is PGRST202, which triage reads as "not an organizer". For the
+  // record: publishChecked passes the name as an argument, so the scanner
+  // cannot see the call.
+  { rpc: 'publish_organizer_submission', migration: '20261223130010' },
 ];
 
 const isPending = (table, column) =>

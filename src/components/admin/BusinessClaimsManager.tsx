@@ -52,10 +52,11 @@ interface ClaimRow {
   created_at: string;
 }
 
-const LISTING_PATH: Record<ClaimRow["listing_type"], string> = {
+const LISTING_PATH: Record<ClaimRow["listing_type"], string | null> = {
   restaurant: "/restaurants",
   attraction: "/attractions",
-  venue: "/venues",
+  // A venue claim points at known_venues, which has no page of its own.
+  venue: null,
 };
 
 export default function BusinessClaimsManager() {
@@ -198,6 +199,24 @@ export default function BusinessClaimsManager() {
                 <dt className="text-muted-foreground">Owner email</dt>
                 <dd className="font-mono text-xs">{claim.claimed_email ?? "(none on file)"}</dd>
               </dl>
+              {/* A domain match verified this owner without a person looking,
+                  so publishing events waits for one (LEAP-003). Approving sets
+                  method = 'admin', which publish_organizer_submission reads. */}
+              {claim.listing_type === "venue" && (
+                claim.method === "admin" ? (
+                  <p className="text-sm">Publishes events at this venue without review.</p>
+                ) : (
+                  <div className="space-y-2">
+                    <p className="text-sm">
+                      Events from this owner still go through the review queue. Approve them to publish at {name} directly.
+                    </p>
+                    <Button size="sm" disabled={busyId === claim.id} onClick={() => review(claim, true)}>
+                      <BadgeCheck className="mr-1 h-3.5 w-3.5" />
+                      Approve for direct publishing
+                    </Button>
+                  </div>
+                )
+              )}
               <Textarea
                 aria-label={`Reason for removing the owner of ${name}`}
                 placeholder="Why is this owner being removed? Required, kept for the record, not emailed."
@@ -265,12 +284,21 @@ export default function BusinessClaimsManager() {
                   </div>
                 </dl>
 
-                <Button variant="outline" size="sm" asChild>
-                  <a href={`${LISTING_PATH[claim.listing_type]}/${claim.listing_id}`} target="_blank" rel="noopener noreferrer">
-                    <ExternalLink className="mr-1 h-3 w-3" />
-                    Open the listing
-                  </a>
-                </Button>
+                {LISTING_PATH[claim.listing_type] && (
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={`${LISTING_PATH[claim.listing_type]}/${claim.listing_id}`} target="_blank" rel="noopener noreferrer">
+                      <ExternalLink className="mr-1 h-3 w-3" />
+                      Open the listing
+                    </a>
+                  </Button>
+                )}
+
+                {claim.listing_type === "venue" && (
+                  <p className="text-sm">
+                    Approving also lets this account publish events at {name} without review, once the
+                    automatic checks pass.
+                  </p>
+                )}
 
                 <Textarea
                   aria-label={`Notes on the claim for ${name}`}

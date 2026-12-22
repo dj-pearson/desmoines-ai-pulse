@@ -22,6 +22,8 @@ export interface Submission {
   website_url: string | null;
   contact_email: string | null;
   status: string;
+  /** The version of the row the checks read; see publishChecked. */
+  updated_at?: string | null;
 }
 
 export interface SafetyVerdict {
@@ -115,6 +117,57 @@ export function decideTriage(
 }
 
 export type TriageDecision = 'approved' | 'rejected' | 'pending';
+
+/** Added to triage_reasons when an approved venue organizer skipped the queue. */
+export const ORGANIZER_PUBLISH_REASON = 'published directly: approved organizer for this venue';
+
+/** The part of supabase-js publishing needs, so it can be tested without a client. */
+export type PublishRpc = (
+  fn: 'publish_submission' | 'publish_organizer_submission',
+  args: Record<string, unknown>,
+) => PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }>;
+
+/**
+ * Publish a submission the checks passed (LEAP-003).
+ *
+ * An organizer an admin approved for a venue does not wait in the queue for a
+ * mid quality score: a valid date and a determined-safe verdict are enough.
+ * WHO qualifies is decided in the database (publish_organizer_submission),
+ * against the venue the submission names, and it answers null for everyone
+ * else, who then get the ordinary score-gated path unchanged.
+ *
+ * A rejected submission never gets here to be rescued, and an undetermined
+ * safety verdict still goes to a person.
+ */
+export async function publishChecked(
+  rpc: PublishRpc,
+  submission: Pick<Submission, 'id' | 'updated_at'>,
+  proposed: TriageDecision,
+  dateValid: boolean,
+  safety: SafetyVerdict,
+): Promise<{ decision: TriageDecision; publishError: string | null; direct: boolean }> {
+  const checksPassed = proposed !== 'rejected' && dateValid && safety.determined && safety.safe;
+
+  if (checksPassed && submission.updated_at) {
+    const { data, error } = await rpc('publish_organizer_submission', {
+      p_submission_id: submission.id,
+      p_checked_updated_at: submission.updated_at,
+    });
+    if (!error && data) return { decision: 'approved', publishError: null, direct: true };
+    // PGRST202 is the function not applied yet: nobody is an organizer. Any
+    // other error is logged, and the ordinary path decides, so a fault here
+    // costs an organizer the shortcut and nobody their review.
+    if (error && error.code !== 'PGRST202') {
+      console.error('[triage] publish_organizer_submission failed:', error.message);
+    }
+  }
+
+  if (proposed !== 'approved') return { decision: proposed, publishError: null, direct: false };
+
+  // WEB-ADS-008: ONE publisher, shared with the human approve button.
+  const { error } = await rpc('publish_submission', { p_submission_id: submission.id });
+  return { decision: 'approved', publishError: error?.message ?? null, direct: false };
+}
 
 /** The reason recorded when triage would have published but could not. */
 export const PUBLISH_UNAVAILABLE_REASON = 'auto-approve eligible, publish unavailable';

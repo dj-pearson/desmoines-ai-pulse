@@ -7,7 +7,9 @@
  *   - score < 50 OR safety flag                        -> AUTO-REJECT with a
  *     templated reason, notify submitter.
  *   - 50-84                                            -> stays pending with the
- *     score + reasons for the admin queue.
+ *     score + reasons for the admin queue, unless the submitter is the
+ *     admin-approved organizer of the venue it names (LEAP-003): then a valid
+ *     date and a determined-safe verdict publish it.
  * Every auto-decision is recorded on the row (auto_decided, quality_score,
  * triage_reasons) and metrics flow through the WEB-AUTO-001 jobRunner.
  *
@@ -27,6 +29,8 @@ import {
   buildSafetyRequest,
   buildTriagePatch,
   decideTriage,
+  ORGANIZER_PUBLISH_REASON,
+  publishChecked,
   scoreCompleteness,
   type SafetyVerdict,
   type Submission,
@@ -157,26 +161,24 @@ Deno.serve(async (req) => {
     // (AI error/refusal/parse-fail) is NOT a flag but also blocks auto-approve.
     const safetyFlag = safety.determined && !safety.safe;
 
-    const proposed = decideTriage(score, dateValid, safety);
-
-    let publishError: string | null = null;
-    if (proposed === 'approved') {
-      // WEB-ADS-008: ONE publisher, shared with the human approve button. The
-      // mapping of submission to events row lives in publish_submission
-      // (20260920000001) and both paths call it.
-      const { error } = await supabase.rpc('publish_submission', {
-        p_submission_id: submission.id,
-      });
-      if (error) {
-        // Not thrown (business plan WP4 item 8): the score and reasons are
-        // still saved and the row waits for a human. See buildTriagePatch.
-        publishError = error.message;
-        console.error('[triage] publish_submission failed; leaving pending:', error.message);
-      }
+    // The mapping of submission to events row lives in publish_submission
+    // (20260920000001); publish_organizer_submission calls it too.
+    const { decision: published, publishError, direct } = await publishChecked(
+      (fn, args) => supabase.rpc(fn, args),
+      submission,
+      decideTriage(score, dateValid, safety),
+      dateValid,
+      safety,
+    );
+    if (direct) allReasons.push(ORGANIZER_PUBLISH_REASON);
+    if (publishError) {
+      // Not thrown (business plan WP4 item 8): the score and reasons are
+      // still saved and the row waits for a human. See buildTriagePatch.
+      console.error('[triage] publish_submission failed; leaving pending:', publishError);
     }
 
     const { decision, patch } = buildTriagePatch({
-      decision: proposed,
+      decision: published,
       score,
       reasons: allReasons,
       safetyFlag,
@@ -192,7 +194,7 @@ Deno.serve(async (req) => {
     if (patchError) throw new Error(`saving triage result: ${patchError.message}`);
 
     ctx.processed(1);
-    ctx.meta({ decision, score, safetyFlag, submissionId: submission.id, publishError });
+    ctx.meta({ decision, score, safetyFlag, submissionId: submission.id, publishError, direct });
 
     // Notify the submitter on an auto-decision (best-effort). Only the type and
     // the id: notify-event-submission reads the recipient, title and notes from

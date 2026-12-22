@@ -20,6 +20,8 @@ export interface Venue {
   website: string | null;
   latitude: number | null;
   longitude: number | null;
+  /** known_venues row this page is for; what a venue claim points at. */
+  known_venue_id?: string | null;
   created_at: string;
 }
 

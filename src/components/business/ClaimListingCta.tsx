@@ -8,7 +8,7 @@ import {
   useClaimListing,
   type ListingType,
 } from "@/hooks/useBusinessClaim";
-import { isRpcMissing } from "@/hooks/useMyBusinessClaims";
+import { isRpcMissing, publishesDirectly } from "@/hooks/useMyBusinessClaims";
 import { handleError } from "@/lib/errorHandler";
 import { describeClaimFailure } from "@/lib/claimFailure";
 import { toast } from "@/lib/toast";
@@ -47,6 +47,26 @@ export function ClaimListingCta({ listingType, listingId, listingName }: ClaimLi
   const [claimsUnavailable, setClaimsUnavailable] = useState(false);
   const [claimedByOther, setClaimedByOther] = useState(false);
   const here = `${location.pathname}${location.search}`;
+
+  if (claim?.status === "verified" && listingType === "venue") {
+    // A venue has no stats, photo or sponsored slot to manage; what the claim
+    // is for is events (LEAP-003).
+    return (
+      <Card className="border-emerald-500/30 bg-emerald-500/5">
+        <CardContent className="flex flex-wrap items-center gap-3 py-4">
+          <BadgeCheck className="h-5 w-5 text-emerald-600" aria-hidden="true" />
+          <p className="text-sm">
+            {publishesDirectly(claim)
+              ? `You're the organizer for ${listingName}. Events you submit here publish once our automatic checks pass.`
+              : `You manage ${listingName}. Your events still go through normal review until our team approves you to publish directly.`}
+          </p>
+          <Button size="sm" variant="outline" className="min-h-11" asChild>
+            <Link to="/submit-event">Submit an event</Link>
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (claim?.status === "verified") {
     return (
@@ -94,8 +114,17 @@ export function ClaimListingCta({ listingType, listingId, listingName }: ClaimLi
         <div className="flex items-center gap-3">
           <Building2 className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
           <p className="text-sm">
-            <span className="font-medium">Own this business?</span> Claim {listingName} to keep its
-            details right.
+            {listingType === "venue" ? (
+              <>
+                <span className="font-medium">Run this venue?</span> Claim {listingName}. Once our team
+                approves you, your events publish without waiting for review.
+              </>
+            ) : (
+              <>
+                <span className="font-medium">Own this business?</span> Claim {listingName} to keep its
+                details right.
+              </>
+            )}
           </p>
         </div>
         {claimedByOther ? (

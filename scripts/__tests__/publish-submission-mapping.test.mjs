@@ -121,8 +121,11 @@ console.log('\nthe time convention matches the one every ingestion path uses');
 
 console.log('\nboth approve paths go through it');
 {
-  const triage = readFileSync('supabase/functions/triage-event-submission/index.ts', 'utf8');
-  check('the AI path calls the function', /rpc\('publish_submission'/.test(triage));
+  // index.ts hands its client to publishChecked in logic.ts, which makes the
+  // call (LEAP-003); logic.test.ts covers when it does.
+  const dir = 'supabase/functions/triage-event-submission';
+  const triage = readFileSync(`${dir}/index.ts`, 'utf8') + readFileSync(`${dir}/logic.ts`, 'utf8');
+  check('the AI path calls the function', /await publishChecked\(/.test(triage) && /rpc\('publish_submission'/.test(triage));
   check(
     'and no longer inserts into events itself',
     !/from\('events'\)\.insert/.test(triage.replace(/\s+/g, '')),

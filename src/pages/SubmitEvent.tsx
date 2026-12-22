@@ -6,6 +6,7 @@ import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import SEOHead from "@/components/SEOHead";
 import { BusinessLayout } from "@/components/business/BusinessLayout";
 import { useAuth } from "@/hooks/useAuth";
+import { publishesDirectly, useMyBusinessClaims } from "@/hooks/useMyBusinessClaims";
 import { getCanonicalUrl } from "@/lib/brandConfig";
 import { SUBMISSION_REVIEW_COPY } from "@/lib/businessCopy";
 import { STATIC_PAGE_META } from "@/lib/staticPageMeta";
@@ -35,6 +36,11 @@ function FormSkeleton() {
 export default function SubmitEvent() {
   const { user, isLoading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const { data: claims } = useMyBusinessClaims();
+  const organizerVenues = (claims ?? [])
+    .filter(publishesDirectly)
+    .map((claim) => claim.listing?.name)
+    .filter((name): name is string => Boolean(name));
 
   // EventSubmissionForm shows its own success toast; a second one here said
   // a review deadline that nothing guarantees.
@@ -70,7 +76,7 @@ export default function SubmitEvent() {
               Event details
             </h2>
             <Suspense fallback={<FormSkeleton />}>
-              <EventSubmissionForm onSuccess={handleEventSubmitted} />
+              <EventSubmissionForm onSuccess={handleEventSubmitted} organizerVenues={organizerVenues} />
             </Suspense>
           </section>
         ) : (
