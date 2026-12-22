@@ -89,6 +89,7 @@
 import { centralWallClockFromUtc } from "./centralTime.ts";
 import { runsAsOneEvent } from "./eventEndDateRule.ts";
 import { catchDetailUrl, isCatchListingUrl } from "./sourceLinks.ts";
+import { splitTitleStatus } from "./eventStatus.ts";
 
 /**
  * How many alphanumeric characters a title must keep after its subtitle is cut
@@ -491,4 +492,22 @@ export function createDedupIndex<T extends ExistingEvent>(existing: T[]): DedupI
       return size;
     },
   };
+}
+
+/**
+ * find(), and for a title carrying a notice ("Jazz Night - CANCELLED") a second
+ * look without it. The first row was stored before the show was called off, so
+ * the noticed title alone finds nothing and lists the event twice (WEB-BE-082).
+ */
+export function findIgnoringStatusNotice<T extends ExistingEvent>(
+  index: DedupIndex<T>,
+  event: Omit<DedupEvent, "fingerprint">,
+): DuplicateVerdict & { existingEvent?: T } {
+  const look = (title: string) => {
+    const named = { ...event, title };
+    return index.find({ ...named, fingerprint: generateEventFingerprint(named) });
+  };
+  const verdict = look(event.title);
+  const { status, title } = splitTitleStatus(event.title);
+  return verdict.isDuplicate || !status ? verdict : look(title);
 }

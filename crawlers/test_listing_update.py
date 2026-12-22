@@ -8,6 +8,7 @@ event-crawler.yml is read from develop but checks out main, so a step naming a
 file main does not have yet would fail every daily run until the next release.
 """
 import asyncio
+import json
 import os
 import sys
 from datetime import datetime, timedelta
@@ -15,6 +16,7 @@ from datetime import datetime, timedelta
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+from event_detail import schema_event_status, split_title_status  # noqa: E402
 from listing_update import CENTRAL_TZ, clock_times, listing_id, page_start, without_locked  # noqa: E402
 from test_dedupe import load_crawler_class  # noqa: E402
 
@@ -130,17 +132,18 @@ def listing(n=10, time="19:00:00", **over):
 FAR = {"title": "Far Away", "venue": "Elsewhere", "date": None, "detail_url": "/event/far/999/"}
 
 
-def page(n, body="", venue="Noce", clock=""):
+def page(n, body="", venue="Noce", clock="", status="EventScheduled"):
     return (
-        '<script type="application/ld+json">{"@type":"Event","name":"Jazz Night","startDate":"'
+        f'<script type="application/ld+json">{{"@type":"Event","eventStatus":"https://schema.org/{status}",'
+        '"name":"Jazz Night","startDate":"'
         f'{day(n)}{clock}","location":{{"@type":"Place","name":"{venue}"}}}}</script><p>{body}</p>'
     )
 
 
-def crawl(Crawler, rows, events, html, missing=None):
+def crawl(Crawler, rows, events, html, missing=None, dry_run=False):
     """One run over an extracted listing. Returns (crawler, database, pages read)."""
     pages = []
-    crawler = Crawler(max_pages=1)
+    crawler = Crawler(max_pages=1, dry_run=dry_run)
     db = Database(rows, missing)
 
     def clients():
@@ -195,7 +198,8 @@ def run_checks():
 
     print("\na re-crawl")
     c, db, pages = crawl(Crawler, [stored()], [listing()], page(10))
-    check("an unchanged event is not written and its page is not read", (db.writes, pages) == ([], []), str(db.writes))
+    check("an unchanged event is not written, and its page is read once for a cancellation",
+          (db.writes, len(pages)) == ([], 1), f"{db.writes} {pages}")
 
     c, db, _ = crawl(Crawler, [stored(end_date=utc(10, 22))], [listing(17)], page(17))
     check("a new date moves the row instead of adding one", len(db.rows) == 1 and local(db.rows[0]) == f"{day(17)} 19:00",
@@ -234,6 +238,45 @@ def run_checks():
     check("a day past what the run read proves nothing", len(db.rows) == 2 and db.writes == [])
     c, db, _ = crawl(Crawler, [stored(n=-7)], [listing(17)], page(17))
     check("a past night stays in the record", len(db.rows) == 2 and db.writes == [])
+
+    print("\nwhat is cancelled or postponed")
+    with open(os.path.join(HERE, "..", "supabase", "functions", "_shared", "eventStatusCases.json"), encoding="utf-8") as fh:
+        cases = json.load(fh)
+    wrong = [c for c in cases["titles"] if split_title_status(c["title"]) != (c["status"], c["plain"])]
+    wrong += [c for c in cases["schema"] if schema_event_status(c["raw"]) != c["status"]]
+    check("the cases shared with eventStatus.ts", not wrong and len(cases["titles"]) >= 10, str(wrong))
+    off, on = "EventCancelled", "EventScheduled"
+    c, db, _ = crawl(Crawler, [stored()], [listing()], page(10, status=off))
+    check("a page that says cancelled marks the row",
+          len(db.rows) == 1 and db.rows[0].get("event_status") == "cancelled" and c.events_updated == 1, str(db.writes))
+    c, db, _ = crawl(Crawler, [stored(event_status="cancelled")], [listing()], page(10, status=off))
+    check("and the next run writes nothing", db.writes == [])
+    c, db, _ = crawl(Crawler, [stored()], [listing(title="CANCELLED: Jazz Night")], page(10))
+    check("a notice in the title marks the row instead of adding one",
+          [(r["title"], r.get("event_status")) for r in db.rows] == [("Jazz Night", "cancelled")], str(db.rows))
+    c, db, _ = crawl(Crawler, [], [listing(title="POSTPONED - Jazz Night")], page(10))
+    check("a new event is stored with its status and its title as listed",
+          [(r["title"], r.get("event_status")) for r in db.rows] == [("POSTPONED - Jazz Night", "postponed")], str(db.rows))
+    c, db, _ = crawl(Crawler, [], [listing()], page(10))
+    check("counter: a new event that is on names no status", len(db.rows) == 1 and "event_status" not in db.rows[0])
+    c, db, _ = crawl(Crawler, [stored(event_status="cancelled")], [listing()], page(10, status=on))
+    check("a page that says it is on again clears it", db.rows[0]["event_status"] == "scheduled")
+    c, db, _ = crawl(Crawler, [stored(event_status="cancelled")], [listing()], "<p>no markup</p>")
+    check("counter: a page that says nothing clears nothing", db.writes == [])
+    c, db, _ = crawl(Crawler, [stored(event_status="postponed")], [listing(17)], page(17, status=""))
+    check("a postponed event with its new date is on", local(db.rows[0]) == f"{day(17)} 19:00" and db.rows[0]["event_status"] == "scheduled")
+    c, db, _ = crawl(Crawler, [stored()], [listing(10), listing(17)], page(10, status=off))
+    check("one page for several nights cancels none of them", db.rows[0].get("event_status") is None)
+    c, db, _ = crawl(Crawler, [stored(locked_fields={"status": {"by": "admin"}})], [listing()], page(10, status=off))
+    check("a status an admin set is kept", db.writes == [])
+    c, db, _ = crawl(Crawler, [stored()], [listing(title="CANCELLED: Jazz Night")], page(10, status=off), missing="event_status")
+    check("before the migration the noticed title is still stored, without the column",
+          db.writes == [] and [r["title"] for r in db.rows] == ["Jazz Night", "CANCELLED: Jazz Night"]
+          and not any("event_status" in r for r in db.rows), str(db.rows))
+    c, db, _ = crawl(Crawler, [stored()], [listing(17)], page(17), missing="event_status")
+    check("and a move is still written", local(db.rows[0]) == f"{day(17)} 19:00")
+    c, db, _ = crawl(Crawler, [stored()], [listing(17)], page(17), dry_run=True)
+    check("a dry run writes no update", db.writes == [])
 
     print("\nwhat an admin corrected")
     c, db, _ = crawl(Crawler, [stored(locked_fields={"date": {"by": "admin"}})], [listing(17)], page(17))

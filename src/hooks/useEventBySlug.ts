@@ -136,18 +136,14 @@ export function pickSlugCandidate<C extends SlugCandidate>(slug: string, candida
 const EVENT_DETAIL_BASE_COLUMNS = `${EVENT_LIST_COLUMNS}, seo_title, seo_description, seo_keywords, seo_h1, geo_summary, geo_key_facts, geo_faq, ai_writeup, writeup_prompt_used, source_url_broken, source_url_checked_at, recurrence_parent_id, merged_into, is_recurring_instance`;
 
 /**
- * affiliate_url (the Ticketmaster redirect, plan WP6) arrives with migration
- * 20261006000001, which is not in scripts/db-snapshot.json. Until it is
- * applied PostgREST answers 42703 for the whole select, so fetchFullEvent
- * retries once without it rather than blanking every detail page. Drop the
- * fallback once check-schema:probe shows the column in production.
+ * Columns later migrations add and scripts/db-snapshot.json does not have:
+ * affiliate_url (20261006000001) and event_status (20261223150010). Until one
+ * is applied PostgREST answers 42703 for the whole select, so fetchFullEvent
+ * drops whichever the error names and asks again rather than blanking every
+ * detail page. An array, as RESTAURANT_DETAIL_OPTIONAL_COLUMNS is, so
+ * check-list-columns does not hold the types.ts gap against it.
  */
-export const EVENT_DETAIL_COLUMNS = `${EVENT_DETAIL_BASE_COLUMNS}, affiliate_url`;
-
-/** 42703 naming affiliate_url: the migration above has not reached this database. */
-function isMissingAffiliateColumn(error: { code?: string; message?: string } | null): boolean {
-  return error?.code === "42703" && (error.message ?? "").includes("affiliate_url");
-}
+const EVENT_DETAIL_OPTIONAL_COLUMNS = ["affiliate_url", "event_status"];
 
 /** What the unpublish columns say about a row the visible lookup didn't return. */
 export interface UnlistedRow {
@@ -208,9 +204,13 @@ async function fetchFullEvent(
       : base.neq("is_hidden", true).not("archived_at", "is", null);
     return query.eq("id", id).maybeSingle();
   };
-  let { data: full, error: fullError } = await read(EVENT_DETAIL_COLUMNS);
-  if (isMissingAffiliateColumn(fullError)) {
-    ({ data: full, error: fullError } = await read(EVENT_DETAIL_BASE_COLUMNS));
+  let optional = EVENT_DETAIL_OPTIONAL_COLUMNS;
+  let { data: full, error: fullError } = await read([EVENT_DETAIL_BASE_COLUMNS, ...optional].join(", "));
+  while (fullError?.code === "42703") {
+    const missing = optional.find((column) => (fullError?.message ?? "").includes(column));
+    if (!missing) break;
+    optional = optional.filter((column) => column !== missing);
+    ({ data: full, error: fullError } = await read([EVENT_DETAIL_BASE_COLUMNS, ...optional].join(", ")));
   }
 
   if (fullError) {

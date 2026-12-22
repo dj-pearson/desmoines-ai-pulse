@@ -384,6 +384,10 @@ const PENDING_MIGRATIONS = [
   // record: publishChecked passes the name as an argument, so the scanner
   // cannot see the call.
   { rpc: 'publish_organizer_submission', migration: '20261223130010' },
+  // Cancelled and postponed events (WEB-BE-082). Until it is applied each read
+  // is a separate request that yields nothing (useEventStatuses) or is retried
+  // without the column (useEventBySlug), and the scrapers skip the write.
+  { table: 'events', column: 'event_status', migration: '20261223150010' },
 ];
 
 const isPending = (table, column) =>

@@ -21,6 +21,7 @@
  */
 import { BRAND } from "@/lib/brandConfig";
 import { buildEventLocation, eventEndIso, eventPageUrl, eventStartIso } from "@/lib/eventSchema";
+import { eventStatusSchemaUrl } from "@/lib/eventStatus";
 import { eventCentralDate, eventEnd, isEventOver } from "@/lib/eventTiming";
 import { centralDateOf, createEventSlugWithCentralTime, formatInCentralTime } from "@/lib/timezone";
 import { officialSeriesUrl, seriesForEvent, seriesPath, type EventSeriesDef } from "@/lib/eventSeries";
@@ -224,7 +225,7 @@ export function buildEventSeriesJsonLd(def: EventSeriesDef, view: SeriesView) {
         startDate: eventStartIso(row),
         ...(endDate ? { endDate } : {}),
         eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
-        eventStatus: "https://schema.org/EventScheduled",
+        eventStatus: eventStatusSchemaUrl(row),
         location: buildEventLocation(row),
       };
     }),

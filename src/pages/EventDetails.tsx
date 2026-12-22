@@ -58,6 +58,8 @@ import { logOutboundClick } from "@/lib/outboundClicks";
 import { seriesForEvent, seriesForSlug, seriesPath } from "@/lib/eventSeries";
 import { eventPriceLabel, isFreePrice } from "@/lib/eventPrice";
 import { findEventArea, isInBBox } from "@/lib/eventAreas";
+import { STATUS_BADGE } from "@/lib/categoryStyles";
+import { eventStatusLabel, eventStatusNotice, eventStatusOf } from "@/lib/eventStatus";
 import { handleError } from "@/lib/errorHandler";
 import { markdownToPlainText } from "@/lib/aiText";
 import { EVENING_START_HOUR, type TonightEvent } from "@/lib/tonightTime";
@@ -343,6 +345,9 @@ export default function EventDetails() {
   // ticketing host; otherwise the button names where it goes, "Event listing
   // on catchdesmoines.com" (events-pass2 WP4 item 5). The sticky bar uses the
   // same value.
+  const status = eventStatusOf(event);
+  const calledOff = eventStatusLabel(status);
+  const statusNotice = eventStatusNotice(status);
   const outbound = eventOutboundLink(event);
   const ticketUrl = outbound?.href ?? null;
   const trackOutbound = () => {
@@ -471,10 +476,13 @@ export default function EventDetails() {
                   <div className="p-6 md:p-8">
                     {/* Badges Row */}
                     <div className="flex flex-wrap items-center gap-2 mb-4">
+                      {calledOff && (
+                        <Badge className={`${STATUS_BADGE.calledOff} border-0`}>{calledOff}</Badge>
+                      )}
                       {timing?.label && timing.tone === "past" && (
                         <Badge variant="secondary">Past event</Badge>
                       )}
-                      {timing?.label && timing.tone && timing.tone !== "past" && (
+                      {timing?.label && timing.tone && timing.tone !== "past" && !calledOff && (
                         <Badge className={`${TONE_CLASS[timing.tone]} border-0`}>{timing.label}</Badge>
                       )}
                       {category && <Badge variant="outline">{category}</Badge>}
@@ -492,6 +500,12 @@ export default function EventDetails() {
                     <h1 className="text-2xl md:text-3xl lg:text-4xl font-extrabold text-foreground mb-4 leading-tight">
                       {event.title}
                     </h1>
+
+                    {statusNotice && (
+                      <p className="mb-4 max-w-prose font-semibold text-foreground">
+                        {statusNotice} Check with the venue before you go.
+                      </p>
+                    )}
 
                     {/* The answer-first sentence: what, when, where, price, from
                         the row alone (src/lib/eventMeta.ts). The Speakable node

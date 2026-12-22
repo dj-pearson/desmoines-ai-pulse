@@ -8,6 +8,7 @@
  * URL resolution, price/free handling, and title+day dedupe.
  */
 import { extractEventsFromJsonLd, normalizeJsonLdDate } from './jsonLdEvents.ts';
+import { parseLdJsonEvent, toAdapterEvent } from './domain-adapters/catchdesmoinesParse.ts';
 
 function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(`assertion failed: ${msg}`);
@@ -80,4 +81,16 @@ Deno.test('normalizeJsonLdDate handles the common ISO shapes', () => {
   assert(normalizeJsonLdDate('2026-08-15T09:30:45-05:00') === '2026-08-15 09:30:45', 'with offset');
   assert(normalizeJsonLdDate('not a date') === null, 'garbage -> null');
   assert(normalizeJsonLdDate(undefined) === null, 'undefined -> null');
+});
+
+Deno.test('eventStatus reaches the item from both parsers, and is absent when unstated (WEB-BE-082)', () => {
+  const page = (status: string) =>
+    `<script type="application/ld+json">{"@type":"MusicEvent","name":"Jazz Night","startDate":"2026-08-15T19:00:00"${status}}</script>`;
+  const cancelled = page(',"eventStatus":"https://schema.org/EventCancelled"');
+  const url = 'https://www.catchdesmoines.com/event/jazz-night/123/';
+  const fromPage = (html: string) => toAdapterEvent(parseLdJsonEvent(html)!, url, null, html);
+  assert(extractEventsFromJsonLd(cancelled, url)[0].event_status === 'cancelled', 'generic parser');
+  assert(fromPage(cancelled)?.event_status === 'cancelled', 'Catch Des Moines parser');
+  assert(!('event_status' in extractEventsFromJsonLd(page(''), url)[0]), 'generic parser, unstated');
+  assert(!('event_status' in fromPage(page(''))!), 'Catch Des Moines parser, unstated');
 });

@@ -347,6 +347,25 @@ await atest('a hidden event is a miss, not a shell (SEO-031)', async () => {
   assert.equal(detailResponsePlan(outcome, 'event', 'schedule-2026-09-26', ORIGIN, NOW).status, 404);
 });
 
+await atest('the shell says cancelled, and survives without event_status (WEB-BE-082)', async () => {
+  const { eventShellBody, eventShellNode } = await import('../_middleware.ts');
+  const row = { id: 'j', title: 'Jazz Night', date: '2026-10-02T00:00:00Z', event_start_utc: '2026-10-02T00:00:00Z', venue: 'Noce' };
+  const shell = async () => (await resolveEntity(SB, 'anon', 'event', 'jazz-night-2026-10-01')).entity.row;
+
+  fakePostgrest(() => [{ ...row, event_status: 'cancelled' }]);
+  const off = await shell();
+  assert.equal(eventShellNode(off, ORIGIN).eventStatus, 'https://schema.org/EventCancelled');
+  assert.match(eventShellBody(off), /has been cancelled/);
+
+  // Before the migration the select naming the column is a 400; the rest of
+  // the row must not go with it.
+  fakePostgrest((pq) => (pq.includes('event_status') ? 400 : [row]));
+  const on = await shell();
+  assert.equal(on.venue, 'Noce');
+  assert.equal(eventShellNode(on, ORIGIN).eventStatus, 'https://schema.org/EventScheduled');
+  assert.doesNotMatch(eventShellBody(on), /cancelled/);
+});
+
 globalThis.fetch = realFetch;
 
 test('the handler serves the unavailable plan uncached and self-canonical', () => {

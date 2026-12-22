@@ -57,6 +57,16 @@ describe('buildEventJsonLd — the fields Google\'s Events report asks for', () 
     expect(node.eventAttendanceMode).toBe('https://schema.org/OfflineEventAttendanceMode');
   });
 
+  it('publishes a cancelled or postponed event as such (WEB-BE-082)', () => {
+    const status = (over: Partial<Event>) => buildEventJsonLd(ev(over)).eventStatus;
+    expect(status({ event_status: 'cancelled' })).toBe('https://schema.org/EventCancelled');
+    expect(status({ event_status: 'postponed' })).toBe('https://schema.org/EventPostponed');
+    expect(status({ title: 'Opera in the Park/CANCELLED' })).toBe('https://schema.org/EventCancelled');
+    // The column is the later word: an un-cancelled show keeps its old title.
+    expect(status({ title: 'Opera in the Park/CANCELLED', event_status: 'scheduled' })).toBe('https://schema.org/EventScheduled');
+    expect(status({ event_status: null })).toBe('https://schema.org/EventScheduled');
+  });
+
   it('prefers a real end_date over the estimate', () => {
     const real = '2026-09-04T23:30:00.000Z';
     expect(buildEventJsonLd(ev({ end_date: real })).endDate).toBe(real);

@@ -39,6 +39,7 @@ from event_detail import (  # noqa: E402
     event_end_date,
     is_event_detail_url,
     runs_as_one_event,
+    split_title_status,
     visit_website_url,
 )
 from listing_update import (  # noqa: E402
@@ -48,6 +49,7 @@ from listing_update import (  # noqa: E402
     listing_id,
     match_listing,
     split_date,
+    status_change,
     without_locked,
 )
 from venue_match import ingest_coordinates, match_known_venue  # noqa: E402
@@ -274,6 +276,9 @@ DEFAULT_MAX_PAGES = 20
 DEFAULT_TIME_BUDGET_MINUTES = 30
 # Share of the budget the listing walk may spend before processing starts.
 LIST_BUDGET_SHARE = 0.5
+# Stored events whose page is read again each run for a cancellation, soonest
+# first (WEB-BE-082). At robots' 2s delay plus a page load, a few minutes.
+STATUS_RECHECKS = 30
 # How far ahead the listing walk reads. The listing is sorted by date, so once a
 # whole page starts past this day every later page does too, and reading them
 # spends a render and a model call per page on events a later run will meet
@@ -595,6 +600,10 @@ class CatchDesMoinesCrawler:
         self._stored: dict = {}
         self._listed: dict = {}
         self._details: dict = {}
+        # events.event_status exists, and (listing, row) pairs whose page was
+        # not read this run.
+        self._status_ready: bool = False
+        self._unread: list = []
         self.events_updated: int = 0
         self.update_errors: int = 0
         # Extraction failures are counted, not swallowed. A run that extracts
@@ -639,15 +648,23 @@ class CatchDesMoinesCrawler:
         locked_fields read is a 42703, and without it nobody can tell a field an
         admin corrected from one the crawl wrote.
         """
+        columns = (
+            "id, title, venue, date, time_tbd, original_description, is_merged, "
+            "source_detail_url, locked_fields"
+        )
+        # Its own probe: a missing event_status must cost the status alone.
+        try:
+            self.supabase.table("events").select("event_status").limit(1).execute()
+            self._status_ready = True
+            columns += ", event_status"
+        except Exception as e:  # noqa: BLE001 - 42703 until 20261223150010 is applied
+            logger.warning(f"events.event_status is not readable; no cancellation will be stored: {e}")
         since = (datetime.now(ZoneInfo("UTC")) - timedelta(days=60)).isoformat()
         stored: dict = {}
         try:
             offset = 0
             while True:
-                page = self.supabase.table("events").select(
-                    "id, title, venue, date, time_tbd, original_description, is_merged, "
-                    "source_detail_url, locked_fields"
-                ).like(
+                page = self.supabase.table("events").select(columns).like(
                     "source_detail_url", "%catchdesmoines.com/event/%"
                 ).gte("date", since).order("id").range(offset, offset + 999).execute().data or []
                 if not page:
@@ -874,7 +891,7 @@ CRITICAL EXTRACTION RULES:
    - This is CRITICAL for fetching the actual source URL later
 
 For EACH event, extract:
-- title: Event name
+- title: Event name, keeping any CANCELLED or POSTPONED notice it carries
 - description: Brief description
 - date: YYYY-MM-DD HH:MM:SS (Central Time), or YYYY-MM-DD if no time is listed
 - location: City/venue (default: "Des Moines, IA")
@@ -1154,6 +1171,10 @@ Return ONLY the JSON array. No other text."""
         rows = self._stored.get(key) if key else None
         if not rows:
             return "unknown"
+        if split_title_status(event.get("title"))[0] and not self._status_ready:
+            # Nowhere to record it, so the noticed title is stored as its own
+            # row, which is at least visible.
+            return "unknown"
         listed = self._listed.get(key, set())
         today = datetime.now(CENTRAL_TZ).date().isoformat()
         verdict, row = match_listing(event, rows, listed, today, self.latest_listed_day)
@@ -1164,13 +1185,16 @@ Return ONLY the JSON array. No other text."""
         settled = "known" if verdict == "same" else "unknown"
         wanted = differs(event, row, listed, self.known_venues)
         if verdict == "same" and not wanted:
-            return settled
+            self._unread.append((event, row))
+            return self._store_update(row, self._status_update(event, row)) or settled
 
         await self._read_detail(event)
         change = confirmed_change(verdict, event, row, wanted, event.get("_detail") or {})
-        if not change:
+        if not change and verdict == "moved":
             return settled
-        update = {}
+        update = self._status_update(event, row, moved=verdict == "moved")
+        if not change:
+            return self._store_update(row, update) or settled
         fields = self._detail_record_fields(event, self._parse_event_datetime(change.get("start") or event["date"]))
         if "start" in change:
             start = self._parse_event_datetime(change["start"])
@@ -1189,9 +1213,26 @@ Return ONLY the JSON array. No other text."""
                 "latitude": fields.get("latitude"),
                 "longitude": fields.get("longitude"),
             })
+        # A move a lock refused is still this row, not a new event.
+        return self._store_update(row, update) or "known"
+
+    def _status_update(self, event: dict, row: dict, moved: bool = False) -> dict:
+        if not self._status_ready:
+            return {}
+        key = listing_id(absolute_detail_url(event.get("detail_url")))
+        listed = self._listed.get(key, set())
+        status = status_change(event, row, listed, event.get("_detail") or {}, moved)
+        return {"event_status": status} if status else {}
+
+    def _store_update(self, row: dict, update: dict) -> Optional[str]:
+        """Write the unlocked part of an update. "updated", "known" when the
+        write failed, None when there was nothing to write."""
         update = without_locked(update, row.get("locked_fields"))
         if not update:
-            # A move a lock refused is still this row, not a new event.
+            return None
+        changed = ", ".join(sorted(update))
+        if self.dry_run:
+            logger.info(f"[DRY RUN] Would update {row.get('title')} ({row['id']}): {changed}")
             return "known"
         update["updated_at"] = datetime.now(ZoneInfo("UTC")).isoformat()
         try:
@@ -1202,9 +1243,27 @@ Return ONLY the JSON array. No other text."""
             self.update_errors += 1
             logger.error(f"Could not update {row.get('title')} ({row['id']}): {e}")
             return "known"
-        logger.info(f"Updated {row.get('title')} ({row['id']}): {', '.join(sorted(change))} changed")
+        logger.info(f"Updated {row.get('title')} ({row['id']}): {changed}")
         row.update(update)
         return "updated"
+
+    async def _recheck_status(self, deadline: float) -> None:
+        """Read the soonest unread stored events' pages for a cancellation.
+
+        A cancelled show usually keeps its listing word for word, and the page
+        of a stored event is otherwise read only when the listing changed. Last
+        in the run, so new events never wait for it.
+        """
+        if not self._status_ready:
+            return
+        soonest = sorted(self._unread, key=lambda pair: str(pair[1].get("date")))
+        for event, row in soonest[:STATUS_RECHECKS]:
+            if time.monotonic() > deadline:
+                logger.warning("Time budget spent; the remaining status checks wait for the next run")
+                return
+            await self._read_detail(event)
+            if self._store_update(row, self._status_update(event, row)) == "updated":
+                self.events_updated += 1
 
     async def _insert_event(self, event: dict) -> bool:
         """Insert event into Supabase."""
@@ -1281,6 +1340,7 @@ Return ONLY the JSON array. No other text."""
                 "updated_at": now,
             }
             event_record.update(self._detail_record_fields(event, parsed_dt))
+            event_record.update(self._status_update(event, {}))
 
             result = self.supabase.table("events").insert(event_record).execute()
 
@@ -1531,6 +1591,8 @@ Return ONLY the JSON array. No other text."""
             if success:
                 self.events_inserted += 1
                 self.events_found.append(event)
+
+        await self._recheck_status(run_deadline)
 
         # Summary
         logger.info("=" * 60)

@@ -26,7 +26,7 @@ from html import unescape
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from event_detail import END_DATE_RULE, _has_word, _is_series, is_event_detail_url
+from event_detail import END_DATE_RULE, _has_word, _is_series, is_event_detail_url, split_title_status
 from venue_match import match_known_venue
 
 CENTRAL_TZ = ZoneInfo("America/Chicago")
@@ -36,6 +36,7 @@ NO_VENUE = {"", "tbd", "tba", "desmoinesia", "desmoines"}
 LOCK_GROUPS = {
     "date": ("date", "event_start_local", "event_start_utc", "time_tbd", "end_date"),
     "venue": ("venue", "location", "latitude", "longitude"),
+    "status": ("event_status",),
 }
 
 
@@ -83,6 +84,11 @@ def clock_times(html: str) -> set:
     return out
 
 
+def _title_key(title) -> str:
+    """The title compared without a CANCELLED notice, so the row stays the row."""
+    return _plain(split_title_status(title)[1])
+
+
 def _plain(text) -> str:
     return re.sub(r"[^a-z0-9]", "", (text or "").lower())
 
@@ -104,11 +110,11 @@ def match_listing(event: dict, rows: list, listed: set, today: str, read_through
     the id decides nothing. `listed` is every date string this run gave the id.
     """
     day, _ = split_date(event.get("date"))
-    title = _plain(event.get("title"))
+    title = _title_key(event.get("title"))
     if not day or not title:
         return "none", None
     for row in rows:
-        if stored_start(row)[0] == day and _plain(row.get("title")) == title:
+        if stored_start(row)[0] == day and _title_key(row.get("title")) == title:
             return "same", row
     if len(rows) != 1 or len(listed) != 1:
         return "none", None
@@ -116,7 +122,7 @@ def match_listing(event: dict, rows: list, listed: set, today: str, read_through
     old_day = stored_start(row)[0]
     if (
         row.get("is_merged")
-        or _plain(row.get("title")) != title
+        or _title_key(row.get("title")) != title
         or not (today < old_day and read_through and old_day < read_through)
         or day < today
         or _recurs(row.get("title"), row.get("original_description"))
@@ -165,6 +171,25 @@ def confirmed_change(verdict: str, event: dict, row: dict, wanted: dict, detail:
     if "venue" in wanted and _venue_key(detail.get("place_name")) == _venue_key(wanted["venue"]):
         out["venue"] = wanted["venue"]
     return out
+
+
+def status_change(event: dict, row: dict, listed: set, detail: dict, moved: bool = False) -> Optional[str]:
+    """The event_status to write, or None to leave it (events.event_status,
+    migration 20261223150010). `row` is {} for an event not stored yet.
+
+    A notice in the listed title is about this day. The page's own status is
+    about every night listed under the id, so it is used only when there is one.
+    """
+    stored = row.get("event_status")
+    said = split_title_status(event.get("title"))[0]
+    if not said and len(listed) == 1:
+        said = detail.get("event_status")
+    if not said and moved and stored == "postponed":
+        said = "scheduled"  # it has its new date
+    # "scheduled" is the default: written only over something else.
+    if said == "scheduled" and not stored and not split_title_status(row.get("title"))[0]:
+        return None
+    return said if said != stored else None
 
 
 def without_locked(update: dict, locked) -> dict:

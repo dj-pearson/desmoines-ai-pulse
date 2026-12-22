@@ -7,12 +7,15 @@
 import { assert, assertEquals, assertFalse, assertRejects } from "jsr:@std/assert@1";
 import {
   createDedupIndex,
+  findIgnoringStatusNotice,
   generateEventFingerprint,
   isDuplicateEvent,
   type DedupEvent,
   type ExistingEvent,
 } from "./eventDedup.ts";
 import { dedupWindow, loadExistingEvents } from "./existingEvents.ts";
+import { calledOffStatus, schemaEventStatus, splitTitleStatus, writeEventStatuses } from "./eventStatus.ts";
+import cases from "./eventStatusCases.json" with { type: "json" };
 
 function existing(id: string, title: string, date: string, venue: string, source_url = "https://a.example/x"): ExistingEvent {
   return {
@@ -267,4 +270,52 @@ Deno.test("loadExistingEvents also asks for rows running into the window", async
     "and(date.gte.2026-09-30T00:00:00.000Z,date.lte.2026-10-02T00:00:00.000Z)," +
       "and(date.lt.2026-09-30T00:00:00.000Z,end_date.gte.2026-09-30T00:00:00.000Z)",
   );
+});
+
+Deno.test("the shared status cases: titles and schema.org values (WEB-BE-082)", () => {
+  assert(cases.titles.length >= 10 && cases.schema.length >= 8);
+  for (const c of cases.titles) assertEquals(splitTitleStatus(c.title), { status: c.status, title: c.plain }, c.title);
+  for (const c of cases.schema) assertEquals(schemaEventStatus(c.raw), c.status, String(c.raw));
+});
+
+Deno.test("a show re-listed as cancelled is the stored row, not a second one (WEB-BE-082)", () => {
+  const day = "2026-08-02T00:00:00.000Z";
+  const index = createDedupIndex([existing("jazz", "Jazz Night", day, "Noce")]);
+  const noticed = incoming("CANCELLED: Jazz Night", day, "Noce");
+  assertFalse(index.find(noticed).isDuplicate, "the plain lookup is what listed it twice");
+  assertEquals(findIgnoringStatusNotice(index, noticed).existingEvent?.id, "jazz");
+  assertFalse(findIgnoringStatusNotice(index, incoming("CANCELLED: Blues Night", day, "Noce")).isDuplicate);
+  assertFalse(findIgnoringStatusNotice(index, incoming("Blues Night", day, "Noce")).isDuplicate);
+});
+
+Deno.test("only the event that was called off is marked (WEB-BE-082)", () => {
+  const item = { title: "Morning Yoga in the Park with Ann/CANCELLED" };
+  assertEquals(calledOffStatus(item, { title: "Morning Yoga in the Park with Ann" }), "cancelled");
+  assertEquals(calledOffStatus(item, { title: "Morning Yoga in the Park with Amy" }), null);
+  assertEquals(calledOffStatus({ title: "Jazz", event_status: "postponed" }), "postponed");
+  assertEquals(calledOffStatus({ title: "Jazz", event_status: "scheduled" }), null);
+});
+
+Deno.test("statuses are written one row at a time and stop at a missing column (WEB-BE-082)", async () => {
+  const calls: unknown[][] = [];
+  const client = (error: { message: string } | null) => {
+    const query: Record<string, unknown> = {};
+    for (const m of ["from", "update", "eq", "or", "is"]) {
+      query[m] = (...args: unknown[]) => (calls.push([m, ...args]), query);
+    }
+    query.select = () => Promise.resolve({ data: error ? null : [{ id: "x" }], error });
+    return query;
+  };
+  const statuses = new Map([["a", "cancelled"], ["b", "postponed"]] as const);
+  assertEquals(await writeEventStatuses(client(null), statuses), { written: 2, error: null });
+  assertEquals(calls.filter((c) => c[0] === "eq"), [["eq", "id", "a"], ["eq", "id", "b"]]);
+  // An admin's lock is part of the statement, so a locked row is not matched.
+  assertEquals(calls.filter((c) => c[0] === "is").length, 2);
+  assertEquals(calls.find((c) => c[0] === "is"), ["is", "locked_fields->status", null]);
+
+  calls.length = 0;
+  const missing = await writeEventStatuses(client({ message: "column events.event_status does not exist" }), statuses);
+  assertEquals(missing.written, 0);
+  assert(missing.error?.includes("event_status"));
+  assertEquals(calls.filter((c) => c[0] === "update").length, 1);
 });

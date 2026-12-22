@@ -47,6 +47,7 @@ import { BRAND } from '@/lib/brandConfig';
 import { markdownToPlainText } from '@/lib/aiText';
 import { isHttpUrl } from '@/lib/dashboardItems';
 import { buildEventOffers, isEventAccessibleForFree, parseEventPrice } from '@/lib/eventOffers';
+import { eventStatusOf, eventStatusSchemaUrl } from '@/lib/eventStatus';
 import { DEFAULT_EVENT_HOURS } from '@/lib/eventTiming';
 import { entityNodeId } from '@/lib/schemaNodeIds';
 import { seatgeekPartnerUrl } from '@/lib/seatgeekPartner';
@@ -164,6 +165,8 @@ export function eventOutboundLink(event: {
   source_url_broken?: boolean | null;
   affiliate_url?: string | null;
   price?: string | null;
+  title?: string | null;
+  event_status?: string | null;
 }): EventOutboundLink | null {
   if (event.source_url_broken) return null;
   const affiliateHref = isHttpUrl(event.affiliate_url)
@@ -179,7 +182,8 @@ export function eventOutboundLink(event: {
   const rel = sponsored ? 'sponsored noopener noreferrer' : 'noopener noreferrer';
   const kind = parseEventPrice(event.price).kind;
   const paid = kind === 'fixed' || kind === 'range';
-  if (paid && isTicketingHost(host)) {
+  // Nobody should be sent to buy tickets to a cancelled show.
+  if (paid && isTicketingHost(host) && eventStatusOf(event) !== 'cancelled') {
     return { href, label: 'Get tickets', sellsTickets: true, sponsored, rel };
   }
   return { href, label: `Event listing on ${host}`, sellsTickets: false, sponsored, rel };
@@ -333,7 +337,7 @@ export function buildEventJsonLd(
     // Omitted rather than estimated when there is no announced start time
     // (WEB-BE-038); see eventEndIso.
     ...(endDate ? { endDate } : {}),
-    eventStatus: 'https://schema.org/EventScheduled',
+    eventStatus: eventStatusSchemaUrl(event),
     eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
     location: buildEventLocation(event),
     image: event.image_url ? [event.image_url] : [`${BRAND.baseUrl}${BRAND.ogImage}`],

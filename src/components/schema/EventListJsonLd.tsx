@@ -1,6 +1,7 @@
 import { Helmet } from "react-helmet-async";
 import { Event } from "@/lib/types";
 import { buildEventItemList } from "@/lib/eventSchema";
+import { useEventsWithStatus } from "@/hooks/useEventStatuses";
 import { toJsonLd } from "@/lib/jsonLd";
 
 interface EventListJsonLdProps {
@@ -32,12 +33,13 @@ interface EventListJsonLdProps {
  * markup on every one of those prerendered pages (events-pass2 WP6 item 1).
  */
 export function EventListJsonLd({
-  events,
+  events: listed,
   listName,
   listDescription,
   listUrl,
   maxItems = 50,
 }: EventListJsonLdProps) {
+  const events = useEventsWithStatus(listed);
   if (!events || events.length === 0) return null;
 
   const itemListSchema = buildEventItemList(

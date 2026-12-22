@@ -7,6 +7,8 @@
  * so the downstream filter/dedupe/insert pipeline is unchanged.
  */
 
+import type { EventStatus } from "../eventStatus.ts";
+
 export interface AdapterEvent {
   title: string;
   description: string;
@@ -27,6 +29,8 @@ export interface AdapterEvent {
   price?: string;
   source_url?: string;
   image_url?: string | null;
+  /** schema.org eventStatus, when the source states one (WEB-BE-082). */
+  event_status?: EventStatus;
   /**
    * Coordinates the SOURCE published (Catch Des Moines ld+json geo). Used at
    * ingest only when no known venue matched: a known venue's pair is curated,

@@ -17,6 +17,7 @@
 
 import type { AdapterEvent } from "./types.ts";
 import { categoryForEventType } from "./catchdesmoinesCategory.ts";
+import { schemaEventStatus } from "../eventStatus.ts";
 import { priceFromOffers } from "../jsonLdOffers.ts";
 import { isDeniedSourceUrl, visitWebsiteHrefs } from "../sourceLinks.ts";
 
@@ -31,6 +32,7 @@ export interface SchemaOrgEvent {
   location?: unknown;
   offers?: unknown;
   isAccessibleForFree?: unknown;
+  eventStatus?: unknown;
 }
 
 interface SchemaOrgPlace {
@@ -259,6 +261,7 @@ export function toAdapterEvent(
 
   const place = firstPlace(ev.location);
   const venue = place?.name?.trim() || "TBD";
+  const event_status = schemaEventStatus(ev.eventStatus);
   const type = Array.isArray(ev["@type"]) ? ev["@type"].find((t) => typeof t === "string") : ev["@type"];
 
   return {
@@ -272,6 +275,7 @@ export function toAdapterEvent(
     source_url: externalUrl ?? detailUrl,
     image_url: extractImage(ev.image) ?? extractOgImage(html),
     ...placeCoordinates(place),
+    ...(event_status ? { event_status } : {}),
   };
 }
 

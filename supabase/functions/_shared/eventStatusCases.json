@@ -1,0 +1,31 @@
+{
+  "why": "What crawlers/event_detail.py and _shared/eventStatus.ts must both answer (WEB-BE-082). Titles marked production were in public.events on 2026-12-22.",
+  "titles": [
+    { "title": "Opera in the Park/CANCELLED", "status": "cancelled", "plain": "Opera in the Park", "note": "production" },
+    { "title": "POSTPONED // Y SI SE PUEDE TOUR 2026", "status": "postponed", "plain": "Y SI SE PUEDE TOUR 2026", "note": "production" },
+    { "title": "CANCELLED: Jazz Night", "status": "cancelled", "plain": "Jazz Night" },
+    { "title": "CANCELED - Jazz Night", "status": "cancelled", "plain": "Jazz Night" },
+    { "title": "[Canceled] Jazz Night", "status": "cancelled", "plain": "Jazz Night" },
+    { "title": "(POSTPONED) Jazz Night", "status": "postponed", "plain": "Jazz Night" },
+    { "title": "*POSTPONED* Jazz Night", "status": "postponed", "plain": "Jazz Night" },
+    { "title": "Jazz Night (Postponed)", "status": "postponed", "plain": "Jazz Night" },
+    { "title": "Jazz Night - CANCELLED", "status": "cancelled", "plain": "Jazz Night" },
+    { "title": "Jazz Night", "status": null, "plain": "Jazz Night" },
+    { "title": "CANCELLED", "status": null, "plain": "CANCELLED", "note": "no event named" },
+    { "title": "Cancelled: A Comedy", "status": null, "plain": "Cancelled: A Comedy", "note": "a show can be called that; notices are in capitals or brackets" },
+    { "title": "CANCELLED COMEDY TOUR", "status": null, "plain": "CANCELLED COMEDY TOUR" },
+    { "title": "Jazz Night - NOT CANCELLED", "status": null, "plain": "Jazz Night - NOT CANCELLED" },
+    { "title": "Journey (Rescheduled from 4/8/26)", "status": null, "plain": "Journey (Rescheduled from 4/8/26)", "note": "production; on, at the new date" }
+  ],
+  "schema": [
+    { "raw": "https://schema.org/EventCancelled", "status": "cancelled" },
+    { "raw": "http://schema.org/EventPostponed", "status": "postponed" },
+    { "raw": "EventCancelled", "status": "cancelled" },
+    { "raw": ["https://schema.org/EventCancelled"], "status": "cancelled" },
+    { "raw": "https://schema.org/EventScheduled", "status": "scheduled" },
+    { "raw": "https://schema.org/EventRescheduled", "status": "scheduled" },
+    { "raw": "https://schema.org/EventMovedOnline", "status": "scheduled" },
+    { "raw": "On sale", "status": null },
+    { "raw": null, "status": null }
+  ]
+}

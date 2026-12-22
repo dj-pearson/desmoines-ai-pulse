@@ -39,10 +39,12 @@ import {
   rowName,
 } from "./existingRows.ts";
 import { normalizeCategory } from "../_shared/eventCategories.ts";
+import { calledOffStatus, writeEventStatuses, type EventStatus } from "../_shared/eventStatus.ts";
 import { checkEventTitle } from "../_shared/scheduleTitleGuard.ts";
 import {
   centralCalendarDate,
   createDedupIndex,
+  findIgnoringStatusNotice,
   generateEventFingerprint,
   type DedupIndex,
 } from "../_shared/eventDedup.ts";
@@ -681,6 +683,8 @@ serve(async (req) => {
     let dedupIndex: DedupIndex<ExistingEventRow> | null = null;
     const pendingEventRows: Record<string, unknown>[] = [];
     const pendingIds = new Set<string>();
+    // Cancelled or postponed, by row id; written after the inserts (WEB-BE-082).
+    const calledOff = new Map<string, EventStatus>();
     if (category === 'events' && itemsToWrite.length > 0) {
       const window = dedupWindow(
         itemsToWrite
@@ -920,20 +924,19 @@ serve(async (req) => {
             // wrong insert has to be found and cleaned up by hand.
             let dupCheckError: { message?: string } | null = null;
             if (category === 'events' && dedupIndex) {
-              const verdict = dedupIndex.find({
+              const verdict = findIgnoringStatusNotice(dedupIndex, {
                 title: transformedData.title,
                 date: new Date(transformedData.date),
                 venue: transformedData.venue,
                 source_url: transformedData.source_url,
-                fingerprint: generateEventFingerprint({
-                  title: transformedData.title,
-                  date: new Date(transformedData.date),
-                  venue: transformedData.venue,
-                  source_url: transformedData.source_url,
-                }),
               });
               if (verdict.isDuplicate && verdict.existingEvent) {
                 existingItems = [verdict.existingEvent];
+                const status = calledOffStatus(item, verdict.existingEvent);
+                // One day called off inside a longer run says nothing about the run.
+                if (status && verdict.reason !== 'covered_by_running_event') {
+                  calledOff.set(verdict.existingEvent.id, status);
+                }
                 console.log(`🔁 Duplicate (${verdict.reason}): ${transformedData.title}`);
               }
             } else if (existingRows) {
@@ -1090,6 +1093,8 @@ serve(async (req) => {
               if (category === 'events' && dedupIndex) {
                 pendingEventRows.push(transformedData);
                 pendingIds.add(transformedData.id);
+                const status = calledOffStatus(item);
+                if (status) calledOff.set(transformedData.id, status);
                 dedupIndex.add({
                   id: transformedData.id,
                   title: transformedData.title,
@@ -1157,6 +1162,14 @@ serve(async (req) => {
         console.log(
           `✅ Inserted ${flushed.inserted} event(s); ${flushed.conflicts} refused by the unique key; ${flushed.errors.length} error(s)`,
         );
+      }
+
+      if (calledOff.size > 0) {
+        // Not in `errors`: until migration 20261223150010 is applied this is a
+        // 42703 on every run, and the events themselves are stored.
+        const { written, error } = await writeEventStatuses(supabase, calledOff);
+        console.log(`Event status: ${written} of ${calledOff.size} cancelled or postponed event(s) updated`);
+        if (error) console.error(`Could not store event_status: ${error}`);
       }
 
       // Only a clean write earns a fingerprint. Recorded inside the job so a

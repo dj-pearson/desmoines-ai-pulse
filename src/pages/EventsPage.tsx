@@ -40,6 +40,7 @@ import { useSiteFooter } from "@/hooks/useSiteFooter";
 import { useAnnounce } from "@/hooks/use-announce";
 import { useFilterKeyboardShortcuts } from "@/hooks/useFilterKeyboardShortcuts";
 import { useEventsMapData } from "@/hooks/useEventsMapData";
+import { useEventsWithStatus } from "@/hooks/useEventStatuses";
 import { supabase } from "@/integrations/supabase/client";
 import { queryKeys } from "@/lib/queryKeys";
 import { arrangeSponsored, isSponsoredActive, SPONSORED_CAP } from "@/lib/sponsored";
@@ -618,10 +619,11 @@ export default function EventsPage() {
 
   // ItemList for the unfiltered hub only, in organic order (no sponsored
   // boost), built by the shared builder so /events and the landings agree.
+  const schemaEvents = useEventsWithStatus(firstPage?.events);
   const eventsSchema = useMemo(() => {
-    if (activeFiltersCount > 0 || !firstPage || firstPage.events.length === 0) return undefined;
+    if (activeFiltersCount > 0 || !schemaEvents || schemaEvents.length === 0) return undefined;
     return buildEventItemList(
-      firstPage.events,
+      schemaEvents,
       {
         name: "Upcoming events in Des Moines",
         description: seoDescription,
@@ -629,7 +631,7 @@ export default function EventsPage() {
       },
       EVENTS_PER_PAGE
     );
-  }, [activeFiltersCount, firstPage, seoDescription]);
+  }, [activeFiltersCount, schemaEvents, seoDescription]);
 
   const renderCard = (event: HubEvent, index: number, options: { headingLevel: 3 | 4 }) => (
     <SocialEventCard

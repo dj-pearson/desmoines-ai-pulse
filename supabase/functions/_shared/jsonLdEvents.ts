@@ -26,6 +26,7 @@
  */
 
 import type { AdapterEvent } from "./domain-adapters/types.ts";
+import { schemaEventStatus } from "./eventStatus.ts";
 import { priceFromOffers } from "./jsonLdOffers.ts";
 
 // schema.org Event and its common subtypes. Matched case-insensitively and
@@ -293,6 +294,7 @@ export function extractEventsFromJsonLd(
     const category = mapCategory(typeList(node)) || defaultCategory;
     const price = priceFromOffers(node.offers, node.isAccessibleForFree);
     const image_url = extractImage(node.image);
+    const event_status = schemaEventStatus(node.eventStatus);
     const source_url =
       resolveUrl(node.url, baseUrl) ??
       resolveUrl((node as Record<string, unknown>)["@id"], baseUrl);
@@ -312,6 +314,7 @@ export function extractEventsFromJsonLd(
       price: price ?? "See website",
       source_url,
       image_url,
+      ...(event_status ? { event_status } : {}),
     });
   }
 

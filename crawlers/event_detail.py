@@ -251,9 +251,40 @@ def event_end_date(raw, start_utc: datetime, title: str, category: str, descript
     return end if keeps_end_date(span_days, title, category, description) else None
 
 
+_SCHEMA_STATUS = {
+    "eventscheduled": "scheduled", "eventrescheduled": "scheduled", "eventmovedonline": "scheduled",
+    "eventcancelled": "cancelled", "eventpostponed": "postponed",
+}
+_SEPARATOR = r"(?:[:|]|/+|[-\u2013\u2014*]+)"
+_TITLE_NOTICES = (
+    re.compile(r"^\s*[\[(]\s*(?P<s>cancell?ed|postponed)\s*[\])][\s:-]*(?P<t>\S.*)$", re.IGNORECASE),
+    re.compile(rf"^\W*(?P<s>CANCELL?ED|POSTPONED)\s*{_SEPARATOR}\s*(?P<t>\w.*)$"),
+    re.compile(r"^(?P<t>.*\S)\s*[\[(]\s*(?P<s>cancell?ed|postponed)\s*[\])]\W*$", re.IGNORECASE),
+    re.compile(rf"^(?P<t>.*\w\W*?)\s*{_SEPARATOR}\s*(?P<s>CANCELL?ED|POSTPONED)\W*$"),
+)
+
+
+def schema_event_status(raw) -> Optional[str]:
+    """scheduled, cancelled or postponed from schema.org eventStatus, or None.
+    A port of _shared/eventStatus.ts; eventStatusCases.json holds both to it."""
+    value = raw[0] if isinstance(raw, list) and raw else raw
+    if not isinstance(value, str):
+        return None
+    return _SCHEMA_STATUS.get(value.strip().split("/")[-1].lower())
+
+
+def split_title_status(title) -> tuple:
+    """(status or None, the title without its CANCELLED or POSTPONED notice)."""
+    for pattern in _TITLE_NOTICES:
+        m = pattern.match(title or "")
+        if m:
+            return "postponed" if m["s"].lower() == "postponed" else "cancelled", m["t"].strip()
+    return None, title or ""
+
+
 def detail_fields(html: str) -> dict:
     """What the detail page adds to a row: image_url, the raw dates, the
-    venue name the page states, and the page's own geo pair."""
+    status and venue name the page states, and the page's own geo pair."""
     ev = parse_ld_json_event(html) or {}
     place = _first_place(ev.get("location"))
     out = {}
@@ -264,6 +295,9 @@ def detail_fields(html: str) -> dict:
         out["end_date_raw"] = ev["endDate"]
     if isinstance(ev.get("startDate"), str):
         out["start_date_raw"] = ev["startDate"]
+    status = schema_event_status(ev.get("eventStatus"))
+    if status:
+        out["event_status"] = status
     if place and isinstance(place.get("name"), str) and place["name"].strip():
         out["place_name"] = place["name"].strip()
     coords = place_coordinates(place)

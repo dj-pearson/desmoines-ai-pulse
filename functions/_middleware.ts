@@ -30,6 +30,7 @@ import { findNeighborhood } from "../src/lib/neighborhoods";
 import { brandedTitle, staticPageMeta, type StaticPageMeta } from "../src/lib/staticPageMeta";
 import { hasSpecificTime } from "../src/lib/timezone";
 import { eventCentralDate, eventCentralEndDate } from "../src/lib/eventTime";
+import { eventStatusNotice, eventStatusOf, eventStatusSchemaUrl } from "../src/lib/eventStatus";
 import { entityNodeId, isEntityNodeKind } from "../src/lib/schemaNodeIds";
 // Dependency-free, so the Pages bundler can take it from the edge function tree;
 // og-image draws its card from the same helper, so the image and the text agree.
@@ -349,7 +350,9 @@ export async function resolveEntity(
         ]);
         return a && b ? [...a, ...b] : null;
       };
-      const richRows = await inWindow(EVENT_SHELL_COLUMNS);
+      // event_status in its own tier: a 42703 until 20261223150010 is applied.
+      const richRows =
+        (await inWindow(`${EVENT_SHELL_COLUMNS},event_status`)) ?? (await inWindow(EVENT_SHELL_COLUMNS));
       rich = !!richRows;
       const all = richRows ?? (await inWindow("id,title,date,event_start_utc,seo_description,geo_summary"));
       if (!all) return { kind: "error" };
@@ -823,7 +826,7 @@ export function eventShellNode(row: Record<string, any>, pageUrl: string): Recor
     ...(row.seo_description || row.geo_summary ? { description: truncate(row.seo_description || row.geo_summary) } : {}),
     ...(start ? { startDate: start.start } : {}),
     ...(endDate ? { endDate } : {}),
-    eventStatus: "https://schema.org/EventScheduled",
+    eventStatus: eventStatusSchemaUrl(row),
     eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
     ...(place
       ? {
@@ -865,6 +868,7 @@ export function eventShellBody(row: Record<string, any>, now: Date = new Date())
   );
   const locality = parseIowaAddress(row.location)?.addressLocality || row.city || "";
   const suburbSlug = slugify(locality);
+  const notice = eventStatusNotice(eventStatusOf(row));
   const past = when ? Date.parse(when) < now.getTime() - 24 * 60 * 60 * 1000 : false;
 
   const links: Array<[string, string]> = [
@@ -882,6 +886,7 @@ export function eventShellBody(row: Record<string, any>, now: Date = new Date())
     "<article>",
     breadcrumb("/events", "Events", row.title),
     `<h1>${escapeHtml(row.title)}</h1>`,
+    notice ? `<p><strong>${escapeHtml(notice)}</strong></p>` : "",
     past ? "<p><strong>This event has ended.</strong> Upcoming events are listed below.</p>" : "",
     "<ul>",
     whenText ? `<li>When: ${escapeHtml(whenText)}</li>` : "",
