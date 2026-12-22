@@ -59,16 +59,16 @@ export default function HotelDetails() {
   // and not marked sponsored. Every link below reads this one value.
   const booking = resolveBooking(hotel);
   const trackBooking = () => {
-    if (!hotel || !booking) return;
-    logOutboundClick({
-      kind: "hotel_booking",
-      contentType: "hotel",
-      contentId: hotel.id,
-      href: booking.href,
-      tagged: booking.isAffiliate,
-    });
+    if (hotel && booking) {
+      logOutboundClick({
+        kind: "hotel_booking",
+        contentType: "hotel",
+        contentId: hotel.id,
+        href: booking.href,
+        tagged: booking.isAffiliate,
+      });
+    }
   };
-
 
   if (isLoading) {
     return (
