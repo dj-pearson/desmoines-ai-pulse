@@ -14,6 +14,7 @@ import VenuesManager from "@/components/admin/VenuesManager";
 import MergeReviewPanel from "@/components/admin/MergeReviewPanel";
 import ModerationQueuePanel from "@/components/admin/ModerationQueuePanel";
 import GooglePlacesRestaurantTools from "@/components/GooglePlacesRestaurantTools";
+import { BookingLinkWorklist } from "@/components/admin/BookingLinkWorklist";
 import { AdminRestaurantRecords } from "@/components/admin/AdminRestaurantRecords";
 import { hideRestaurant } from "@/lib/restaurantAdmin";
 import GooglePlacesHotelTools from "@/components/GooglePlacesHotelTools";
@@ -72,7 +73,7 @@ export default function AdminContent() {
   const [brokenLinksOnly, setBrokenLinksOnly] = useState(false);
   // WEB-FEAT-103: the records table (automation fields, drawer, hide) or the
   // content table (SEO, writeups, images) on the Restaurants tab.
-  const [restaurantView, setRestaurantView] = useState<"records" | "content">("records");
+  const [restaurantView, setRestaurantView] = useState<"records" | "bookings" | "content">("records");
 
   // Search state for each content type
   const [searchTerms, setSearchTerms] = useState({
@@ -464,7 +465,7 @@ export default function AdminContent() {
               <GooglePlacesRestaurantTools />
               <RestaurantBulkUpdaterSimple />
               <div className="flex gap-2" role="group" aria-label="Restaurant view">
-                {(["records", "content"] as const).map((v) => (
+                {(["records", "bookings", "content"] as const).map((v) => (
                   <Button
                     key={v}
                     type="button"
@@ -473,11 +474,13 @@ export default function AdminContent() {
                     className="min-h-11"
                     onClick={() => setRestaurantView(v)}
                   >
-                    {v === "records" ? "Records" : "Content tools"}
+                    {{ records: "Records", bookings: "Booking links", content: "Content tools" }[v]}
                   </Button>
                 ))}
               </div>
-              {restaurantView === "records" ? (
+              {restaurantView === "bookings" ? (
+                <BookingLinkWorklist />
+              ) : restaurantView === "records" ? (
                 <AdminRestaurantRecords
                   onEditContent={(row) => handleEdit("restaurant", row as unknown as ContentItem)}
                 />

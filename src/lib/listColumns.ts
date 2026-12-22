@@ -112,6 +112,16 @@ export const RESTAURANT_DETAIL_OPTIONAL_COLUMNS = [
 export const EVENT_LIST_COLUMNS =
   "category, city, created_at, date, end_date, enhanced_description, event_start_local, event_start_utc, event_timezone, id, image_url, is_enhanced, is_featured, is_sponsored, sponsored_until, latitude, location, longitude, original_description, popularity_score, price, source_url, time_tbd, title, updated_at, venue, writeup_generated_at";
 
+/**
+ * The list columns plus what eventOutboundLink decides on, for the event cards
+ * that link out (saved events, the Home quick view). Without affiliate_url a
+ * Ticketmaster event opened its untagged page, and without source_url_broken a
+ * link the checker flagged was still offered (WEB-FEAT-105). Both columns
+ * answered an anon read of production on 2026-12-22. Not in
+ * EVENT_LIST_COLUMNS: no other card links out.
+ */
+export const EVENT_LIST_LINK_COLUMNS = `${EVENT_LIST_COLUMNS}, affiliate_url, source_url_broken`;
+
 // is_sponsored and sponsored_until are here because Attractions.tsx calls
 // arrangeSponsored() on this list (WEB-FEAT-005) and the cards call
 // isSponsoredActive(). Both columns exist on `attractions` but were absent from

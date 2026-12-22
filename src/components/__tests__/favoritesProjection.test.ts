@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import {
-  EVENT_LIST_COLUMNS,
+  EVENT_LIST_LINK_COLUMNS,
   RESTAURANT_LIST_COLUMNS,
   ATTRACTION_LIST_COLUMNS,
   PLAYGROUND_LIST_COLUMNS,
@@ -27,7 +27,7 @@ import {
  * favorites tab reads must be in the projection that tab fetches with.
  */
 const TABS = [
-  { variable: "events", item: "event", columns: EVENT_LIST_COLUMNS },
+  { variable: "events", item: "event", columns: EVENT_LIST_LINK_COLUMNS },
   { variable: "favoritedRestaurants", item: "restaurant", columns: RESTAURANT_LIST_COLUMNS },
   { variable: "favoritedAttractions", item: "attraction", columns: ATTRACTION_LIST_COLUMNS },
   { variable: "favoritedPlaygrounds", item: "playground", columns: PLAYGROUND_LIST_COLUMNS },

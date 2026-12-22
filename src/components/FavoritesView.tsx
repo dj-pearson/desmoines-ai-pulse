@@ -13,7 +13,7 @@ import { eventOutboundLink } from "@/lib/eventSchema";
 import { logOutboundClick } from "@/lib/outboundClicks";
 import { useFavoritedRows } from "@/hooks/useFavoritedRows";
 import {
-  EVENT_LIST_COLUMNS,
+  EVENT_LIST_LINK_COLUMNS,
   RESTAURANT_LIST_COLUMNS,
   ATTRACTION_LIST_COLUMNS,
   PLAYGROUND_LIST_COLUMNS,
@@ -70,7 +70,7 @@ export function FavoritesView() {
 
       const { data, error } = await supabase
         .from("events")
-        .select(EVENT_LIST_COLUMNS)
+        .select(EVENT_LIST_LINK_COLUMNS)
         .in("id", favoritedEvents)
         .order("date", { ascending: true });
 

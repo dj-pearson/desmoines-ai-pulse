@@ -330,6 +330,10 @@ const PENDING_MIGRATIONS = [
   // reports PGRST202 and changes nothing, and the detail page's removed-listing
   // lookup answers null, so it shows its ordinary not-found.
   { table: 'restaurants', column: 'hidden_at', migration: '20261121000140' },
+  // WEB-FEAT-105: the booking-link worklist. Both are in production (anon read
+  // 2026-12-22); types.ts has not been regenerated since.
+  { table: 'restaurants', column: 'reservable', migration: '20260909000001' },
+  { table: 'restaurants', column: 'reservation_url', migration: '20260909000001' },
   { rpc: 'hide_restaurant', migration: '20261121000140' },
   { rpc: 'unhide_restaurant', migration: '20261121000140' },
   { rpc: 'get_removed_restaurant', migration: '20261121000140' },
