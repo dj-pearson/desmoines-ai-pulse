@@ -38,7 +38,9 @@
  *   5. COVERED BY A RUNNING EVENT (WEB-BE-082). An existing row whose start
  *      to end_date range spans the incoming Central day, with the same title
  *      and venue as tiers 3/4 judge them. Catches an ongoing event that a
- *      listing repeats under every day it runs.
+ *      listing repeats under every day it runs. A row that says it is a weekly
+ *      series is not one running event, however close its end is, so the last
+ *      nights of a trivia series are still inserted (runsAsOneEvent).
  *
  * They are tried in that order and the FIRST match wins, so the reported reason
  * is the strongest one that applied rather than the last one checked.
@@ -84,7 +86,7 @@
  */
 
 import { centralWallClockFromUtc } from "./centralTime.ts";
-import { keepsEndDate } from "./eventEndDateRule.ts";
+import { runsAsOneEvent } from "./eventEndDateRule.ts";
 
 /**
  * How many alphanumeric characters a title must keep after its subtitle is cut
@@ -111,7 +113,7 @@ export interface ExistingEvent {
   fingerprint?: string;
   /** Set on a row that runs over several days; tier 5 reads it. */
   end_date?: string | null;
-  /** Tier 5 judges whether end_date is a series end (eventEndDateRule). */
+  /** Tier 5 judges whether the row is one run or a series (eventEndDateRule). */
   category?: string | null;
   original_description?: string | null;
 }
@@ -351,10 +353,10 @@ export function isDuplicateEvent(
   //    incoming day IS that event; another copy adds nothing.
   //
   //    Separate loop, after tiers 1-4 have seen every row, so a same-day match
-  //    keeps its stronger reason. The end must pass the end-date rule: until
-  //    the WEB-BE-079 repair runs, a weekly trivia night still carries its
-  //    2028 series end, and taking that at its word would drop every later
-  //    occurrence as a copy of the first.
+  //    keeps its stronger reason. The row must run as ONE event: a weekly
+  //    trivia night can carry its series end (2028 until the WEB-BE-079
+  //    repair runs, or the real one in the series' last two weeks), and taking
+  //    that at its word would drop every later night as a copy of the first.
   for (const existing of existingEvents) {
     if (isCoveredByRunningEvent(newEvent, existing)) {
       return {
@@ -372,7 +374,7 @@ export function isDuplicateEvent(
 export function isCoveredByRunningEvent(newEvent: DedupEvent, existing: ExistingEvent): boolean {
   return (
     coversDay(existing, newEvent.date) &&
-    endIsTheEvents(existing) &&
+    runsThroughItsEnd(existing) &&
     sameEventIdentity(newEvent, existing)
   );
 }
@@ -388,9 +390,9 @@ export function coversDay(existing: ExistingEvent, instant: Date): boolean {
   return start <= day && day <= end;
 }
 
-function endIsTheEvents(existing: ExistingEvent): boolean {
+function runsThroughItsEnd(existing: ExistingEvent): boolean {
   const spanDays = (new Date(existing.end_date!).getTime() - new Date(existing.date).getTime()) / 86_400_000;
-  return keepsEndDate(spanDays, existing.title, existing.category, existing.original_description ?? "");
+  return runsAsOneEvent(spanDays, existing.title, existing.category, existing.original_description ?? "");
 }
 
 /** Same title and venue, as tiers 3 and 4 judge them (exact, or normalized

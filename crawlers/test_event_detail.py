@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from event_detail import END_DATE_RULE, detail_fields, event_end_date, keeps_end_date, parse_end_date  # noqa: E402
+from event_detail import END_DATE_RULE, detail_fields, event_end_date, keeps_end_date, parse_end_date, runs_as_one_event  # noqa: E402
 from venue_match import ingest_coordinates, match_known_venue, venue_coordinates  # noqa: E402
 
 VENUES = [
@@ -114,6 +114,9 @@ def main():
     for case in cases:
         got = keeps_end_date(case["spanDays"], case["title"], case["category"], case.get("description", ""))
         check(case["name"], got == case["keep"], f"keep={got}")
+    for case in END_DATE_RULE["runCases"]:
+        got = runs_as_one_event(case["spanDays"], case["title"], case["category"], case["description"])
+        check(f"one run: {case['name']}", got == case["run"], f"run={got}")
     check("counter: a weekly series is kept when the rule allows any span",
           keeps_end_date(760, "Geeks Who Drink Trivia Night", "Entertainment", "",
                          dict(END_DATE_RULE, maxSpanDays=10000)))

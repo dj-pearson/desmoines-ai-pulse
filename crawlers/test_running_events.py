@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from test_dedupe import load_crawler_class  # noqa: E402
+from test_listing_update import run_checks as listing_update_checks  # noqa: E402
 
 
 class FakeQuery:
@@ -158,6 +159,13 @@ def main():
     verdict, log = db_check([[], [trivia_row]], santa("2026-12-19"))
     check("a row whose end is a series end (WEB-BE-079) is not running", verdict is False)
 
+    last_weeks = {
+        **trivia_row, "original_description": "Recurring weekly on Saturday until December 25, 2026.",
+        "date": "2026-12-13T01:00:00+00:00", "end_date": "2026-12-26T05:59:59+00:00",
+    }
+    verdict, log = db_check([[], [last_weeks]], santa("2026-12-19"))
+    check("a weekly night in the series' last two weeks is not a copy of the one before", verdict is False)
+
     verdict, log = db_check([[], [{"id": "no-dates"}]], santa("2026-12-19"))
     check("a row that cannot be judged is not running", verdict is False)
 
@@ -166,6 +174,8 @@ def main():
 
     verdict, log = db_check([[{"id": "same-day"}]], santa("2026-12-19"))
     check("a same-day match still stops at the first read", verdict is True and len(log) == 1, str(log))
+
+    failures += listing_update_checks()
 
     if failures:
         print(f"\n{len(failures)} check(s) failed")

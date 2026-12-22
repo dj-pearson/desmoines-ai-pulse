@@ -209,6 +209,39 @@ def keeps_end_date(
     return span_days <= rule.get("maxRunningSpanDays", rule["maxSpanDays"])
 
 
+_WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+_DAY = "|".join(_WEEKDAYS)
+
+
+def _recurs_nearly_every_day(description: str, rule: dict) -> bool:
+    """recursNearlyEveryDay in eventEndDateRule.ts."""
+    for clause in re.findall(r"\bweekly\b([^.]*)", (description or "").lower()):
+        text = re.split(r"\buntil\b", clause)[0]
+        if re.search(r"\bevery day\b", text):
+            return True
+        days = set()
+        for first, last in re.findall(rf"\b({_DAY})\b(?:\s*(?:through|thru|to|-)\s*({_DAY})\b)?", text):
+            start = _WEEKDAYS.index(first)
+            steps = (_WEEKDAYS.index(last) - start) % 7 if last else 0
+            days.update((start + i) % 7 for i in range(steps + 1))
+        if len(days) >= rule.get("minRunWeekdays", 6):
+            return True
+    return False
+
+
+def runs_as_one_event(
+    span_days: float, title: str, category: str, description: str = "", rule: dict = None
+) -> bool:
+    """runsAsOneEvent in eventEndDateRule.ts: one event running over the span,
+    so a later day is a copy of it, rather than a series near its end."""
+    rule = rule or END_DATE_RULE
+    if span_days <= rule.get("maxOneNightDays", 0.5):
+        return False
+    if span_days <= rule["maxSpanDays"] and _recurs_nearly_every_day(description, rule):
+        return True
+    return keeps_end_date(max(span_days, rule["maxSpanDays"] + 1), title, category, description, rule)
+
+
 def event_end_date(raw, start_utc: datetime, title: str, category: str, description: str = "") -> Optional[str]:
     """parse_end_date, then the series-end rule. What the crawler stores."""
     end = parse_end_date(raw, start_utc)
@@ -219,7 +252,7 @@ def event_end_date(raw, start_utc: datetime, title: str, category: str, descript
 
 
 def detail_fields(html: str) -> dict:
-    """What the detail page adds to a row: image_url, the raw endDate, the
+    """What the detail page adds to a row: image_url, the raw dates, the
     venue name the page states, and the page's own geo pair."""
     ev = parse_ld_json_event(html) or {}
     place = _first_place(ev.get("location"))
@@ -229,6 +262,8 @@ def detail_fields(html: str) -> dict:
         out["image_url"] = image
     if isinstance(ev.get("endDate"), str):
         out["end_date_raw"] = ev["endDate"]
+    if isinstance(ev.get("startDate"), str):
+        out["start_date_raw"] = ev["startDate"]
     if place and isinstance(place.get("name"), str) and place["name"].strip():
         out["place_name"] = place["name"].strip()
     coords = place_coordinates(place)

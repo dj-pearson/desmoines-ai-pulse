@@ -38,8 +38,17 @@ from event_detail import (  # noqa: E402
     detail_fields,
     event_end_date,
     is_event_detail_url,
-    keeps_end_date,
+    runs_as_one_event,
     visit_website_url,
+)
+from listing_update import (  # noqa: E402
+    clock_times,
+    confirmed_change,
+    differs,
+    listing_id,
+    match_listing,
+    split_date,
+    without_locked,
 )
 from venue_match import ingest_coordinates, match_known_venue  # noqa: E402
 
@@ -581,6 +590,13 @@ class CatchDesMoinesCrawler:
         # (title, venue) -> [(first Central day, last Central day)] of the rows
         # this run wrote with an end date (WEB-BE-082).
         self._running: dict = {}
+        # Catch Des Moines event id -> stored rows, and id -> the dates this run
+        # listed it at (listing_update.py). Empty means nothing is ever updated.
+        self._stored: dict = {}
+        self._listed: dict = {}
+        self._details: dict = {}
+        self.events_updated: int = 0
+        self.update_errors: int = 0
         # Extraction failures are counted, not swallowed. A run that extracts
         # nothing because the API call blew up must not exit 0 looking healthy.
         self.extraction_errors: int = 0
@@ -612,6 +628,40 @@ class CatchDesMoinesCrawler:
         self.anthropic_client = anthropic.Anthropic(api_key=anthropic_key)
         logger.info("Initialized Supabase and Anthropic clients")
         self._load_known_venues()
+        self._load_stored_listings()
+
+    def _load_stored_listings(self) -> None:
+        """Rows by Catch Des Moines event id, so a moved event is recognised.
+
+        Two months back, because a second night already stored is what shows an
+        id to be a series. Any failure leaves the map empty and the run inserts
+        and skips as it did before: until 20261222130010 is applied the
+        locked_fields read is a 42703, and without it nobody can tell a field an
+        admin corrected from one the crawl wrote.
+        """
+        since = (datetime.now(ZoneInfo("UTC")) - timedelta(days=60)).isoformat()
+        stored: dict = {}
+        try:
+            offset = 0
+            while True:
+                page = self.supabase.table("events").select(
+                    "id, title, venue, date, time_tbd, original_description, is_merged, "
+                    "source_detail_url, locked_fields"
+                ).like(
+                    "source_detail_url", "%catchdesmoines.com/event/%"
+                ).gte("date", since).order("id").range(offset, offset + 999).execute().data or []
+                if not page:
+                    break
+                for row in page:
+                    key = listing_id(row.get("source_detail_url"))
+                    if key:
+                        stored.setdefault(key, []).append(row)
+                offset += len(page)
+        except Exception as e:  # noqa: BLE001 - see the docstring
+            logger.warning(f"Could not read stored listings; no event will be updated this run: {e}")
+            return
+        self._stored = stored
+        logger.info(f"Loaded stored rows for {len(stored)} Catch Des Moines listing(s)")
 
     def _load_known_venues(self) -> None:
         """Load known_venues once. A failed read is logged and leaves the list
@@ -963,10 +1013,14 @@ Return ONLY the JSON array. No other text."""
             self._record_venue(event).strip().lower(),
         )
 
-    def _remember_running(self, key: tuple, end_date: Optional[str]) -> None:
-        """Note a row written with an end date, so a later day of the same
+    def _remember_running(self, key: tuple, event: dict, parsed_dt: datetime, end_date: Optional[str]) -> None:
+        """Note a row written with an end date that is one run, so a later day of the same
         listing in this run is recognised as the same event (WEB-BE-082)."""
-        if not end_date:
+        if not end_date or not self._runs_as_one_event({
+            "title": self._record_title(event), "category": normalize_category(event.get("category")),
+            "original_description": event.get("description"),
+            "date": parsed_dt.isoformat(), "end_date": end_date,
+        }):
             return
         end_day = datetime.fromisoformat(end_date).astimezone(CENTRAL_TZ).date().isoformat()
         if end_day > key[1]:
@@ -976,15 +1030,15 @@ Return ONLY the JSON array. No other text."""
         return any(covers_day(start, end, key[1]) for start, end in self._running.get((key[0], key[2]), []))
 
     @staticmethod
-    def _end_is_the_events(row: dict) -> bool:
-        """keeps_end_date for a stored row; False when it cannot be judged."""
+    def _runs_as_one_event(row: dict) -> bool:
+        """runs_as_one_event for a stored row; False when it cannot be judged."""
         try:
             start = datetime.fromisoformat(str(row["date"]).replace("Z", "+00:00"))
             end = datetime.fromisoformat(str(row["end_date"]).replace("Z", "+00:00"))
         except (KeyError, TypeError, ValueError):
             return False
         span_days = (end - start).total_seconds() / 86400
-        return keeps_end_date(
+        return runs_as_one_event(
             span_days, row.get("title") or "", row.get("category") or "", row.get("original_description") or ""
         )
 
@@ -1033,8 +1087,8 @@ Return ONLY the JSON array. No other text."""
             # 364 running rows for 81 events on 2026-12-19. A row that started
             # on an earlier day and runs through this one is this event.
             # Same rule as tier 5 of supabase/functions/_shared/eventDedup.ts.
-            # The end must pass the end-date rule: until the WEB-BE-079 repair
-            # runs, a weekly trivia night still carries its 2028 series end.
+            # The row must run as one event: a weekly trivia night can carry its
+            # series end, and its later nights are not copies of this one.
             running = self.supabase.table("events").select(
                 "id, title, category, original_description, date, end_date"
             ).ilike(
@@ -1047,7 +1101,7 @@ Return ONLY the JSON array. No other text."""
                 "end_date", central_day_start_utc(key[1])
             ).limit(10).execute()
 
-            if any(self._end_is_the_events(row) for row in running.data or []):
+            if any(self._runs_as_one_event(row) for row in running.data or []):
                 logger.info(f"Already running from an earlier day: {self._record_title(event)}")
                 return True
             return False
@@ -1066,6 +1120,91 @@ Return ONLY the JSON array. No other text."""
             )
             self.duplicate_check_errors += 1
             return True
+
+    async def _read_detail(self, event: dict) -> None:
+        """Set source_url and _detail from the event's own page. A page listed
+        under several days is fetched once per run."""
+        detail_url = absolute_detail_url(event.get("detail_url"))
+        if detail_url in self._details:
+            event.update(self._details[detail_url])
+            return
+        if not is_event_detail_url(detail_url):
+            # No page of its own is known. The listing URL is not the event's
+            # link, so the row gets none (WEB-BE-081).
+            logger.warning(f"No detail page for {event.get('title')}; storing no source link")
+            event["source_url"] = ""
+            return
+        result = await self.crawl_event_detail(detail_url)
+        event["source_url"] = result.get("source_url", detail_url)
+        event["_detail"] = {}
+        if result.get("html"):
+            event["_detail"] = {**detail_fields(result["html"]), "clock_times": clock_times(result["html"])}
+        self._details[detail_url] = {"source_url": event["source_url"], "_detail": event["_detail"]}
+        # Was a hardcoded 1s, which is below the Crawl-delay: 2
+        # catchdesmoines.com publishes.
+        await asyncio.sleep(robots_delay(detail_url, DEFAULT_DETAIL_DELAY_SECONDS))
+
+    async def _reconcile_listing(self, event: dict, is_duplicate: bool) -> str:
+        """Bring a stored row up to date with its listing (listing_update.py).
+
+        "updated", "known" (this row, nothing to write) or "unknown": not a
+        listing we can tie to one row, so the duplicate check decides.
+        """
+        key = listing_id(absolute_detail_url(event.get("detail_url")))
+        rows = self._stored.get(key) if key else None
+        if not rows:
+            return "unknown"
+        listed = self._listed.get(key, set())
+        today = datetime.now(CENTRAL_TZ).date().isoformat()
+        verdict, row = match_listing(event, rows, listed, today, self.latest_listed_day)
+        # Something already holds the new day: moving onto it would break the
+        # (title, venue, day) key.
+        if verdict == "none" or (verdict == "moved" and is_duplicate):
+            return "unknown"
+        settled = "known" if verdict == "same" else "unknown"
+        wanted = differs(event, row, listed, self.known_venues)
+        if verdict == "same" and not wanted:
+            return settled
+
+        await self._read_detail(event)
+        change = confirmed_change(verdict, event, row, wanted, event.get("_detail") or {})
+        if not change:
+            return settled
+        update = {}
+        fields = self._detail_record_fields(event, self._parse_event_datetime(change.get("start") or event["date"]))
+        if "start" in change:
+            start = self._parse_event_datetime(change["start"])
+            update.update({
+                "date": start.isoformat(),
+                "event_start_local": self._central_local(start),
+                "event_start_utc": start.isoformat(),
+                "time_tbd": self._is_date_only(change["start"]),
+                "end_date": fields.get("end_date"),
+            })
+        if "venue" in change:
+            update.update({
+                "venue": change["venue"][:100],
+                "location": (event.get("location") or "Des Moines, IA")[:100],
+                # Null rather than the old venue's pin; the nightly heal fills it.
+                "latitude": fields.get("latitude"),
+                "longitude": fields.get("longitude"),
+            })
+        update = without_locked(update, row.get("locked_fields"))
+        if not update:
+            # A move a lock refused is still this row, not a new event.
+            return "known"
+        update["updated_at"] = datetime.now(ZoneInfo("UTC")).isoformat()
+        try:
+            result = self.supabase.table("events").update(update).eq("id", row["id"]).execute()
+            if not result.data:
+                raise RuntimeError("the update matched no row")
+        except Exception as e:  # noqa: BLE001 - one event must not stop the run
+            self.update_errors += 1
+            logger.error(f"Could not update {row.get('title')} ({row['id']}): {e}")
+            return "known"
+        logger.info(f"Updated {row.get('title')} ({row['id']}): {', '.join(sorted(change))} changed")
+        row.update(update)
+        return "updated"
 
     async def _insert_event(self, event: dict) -> bool:
         """Insert event into Supabase."""
@@ -1096,7 +1235,7 @@ Return ONLY the JSON array. No other text."""
                 "has_coordinates": "latitude" in detail,
             }, default=str))
             if key:
-                self._remember_running(key, detail.get("end_date"))
+                self._remember_running(key, event, parsed, detail.get("end_date"))
             return True
 
         if not self.supabase:
@@ -1149,7 +1288,7 @@ Return ONLY the JSON array. No other text."""
                 key = self._dedupe_key(event, parsed_dt)
                 if key:
                     self._seen_keys.add(key)
-                    self._remember_running(key, event_record.get("end_date"))
+                    self._remember_running(key, event, parsed_dt, event_record.get("end_date"))
                 logger.info(f"Inserted event: {event.get('title')}")
                 return True
             else:
@@ -1182,7 +1321,9 @@ Return ONLY the JSON array. No other text."""
         inserted = result["inserted"] if result else 0
         duplicates = result["duplicates"] if result else 0
         errors = (
-            result["extraction_errors"] + result.get("duplicate_check_errors", 0)
+            result["extraction_errors"]
+            + result.get("duplicate_check_errors", 0)
+            + result.get("update_errors", 0)
             if result
             else 1
         )
@@ -1231,6 +1372,7 @@ Return ONLY the JSON array. No other text."""
                     "catchdesmoines.com": {
                         "fetched": found,
                         "inserted": inserted,
+                        "updated": self.events_updated,
                         "duplicates": duplicates,
                         "errors": errors,
                     }
@@ -1354,6 +1496,11 @@ Return ONLY the JSON array. No other text."""
             f"stopped by {self.listing_stop}"
         )
 
+        for event in all_events:
+            key = listing_id(absolute_detail_url(event.get("detail_url")))
+            if key and split_date(event.get("date"))[0]:
+                self._listed.setdefault(key, set()).add(event["date"].strip())
+
         # Process each event
         for i, event in enumerate(all_events):
             if time.monotonic() > run_deadline:
@@ -1367,27 +1514,17 @@ Return ONLY the JSON array. No other text."""
 
             # Check for duplicates
             is_duplicate = await self._check_duplicate(event)
-            if is_duplicate:
+            outcome = await self._reconcile_listing(event, is_duplicate)
+            if outcome == "updated":
+                self.events_updated += 1
+                continue
+            if is_duplicate or outcome == "known":
                 logger.info(f"Skipping duplicate: {event.get('title')}")
                 self.duplicates_skipped += 1
                 continue
 
             # Get source URL from event detail page
-            detail_url = absolute_detail_url(event.get("detail_url"))
-            if is_event_detail_url(detail_url):
-                detail_result = await self.crawl_event_detail(detail_url)
-                event["source_url"] = detail_result.get("source_url", detail_url)
-                if detail_result.get("html"):
-                    event["_detail"] = detail_fields(detail_result["html"])
-
-                # Delay between detail requests. Was a hardcoded 1s, which is
-                # below the Crawl-delay: 2 catchdesmoines.com publishes.
-                await asyncio.sleep(robots_delay(detail_url, DEFAULT_DETAIL_DELAY_SECONDS))
-            else:
-                # No page of its own is known. The listing URL is not the event's
-                # link, so the row gets none (WEB-BE-081).
-                logger.warning(f"No detail page for {event.get('title')}; storing no source link")
-                event["source_url"] = ""
+            await self._read_detail(event)
 
             # Insert event
             success = await self._insert_event(event)
@@ -1401,6 +1538,7 @@ Return ONLY the JSON array. No other text."""
         logger.info("=" * 60)
         logger.info(f"Total events extracted: {len(all_events)}")
         logger.info(f"Events inserted: {self.events_inserted}")
+        logger.info(f"Events updated: {self.events_updated} ({self.update_errors} failed)")
         logger.info(f"Duplicates skipped: {self.duplicates_skipped}")
         logger.info(f"Duplicate-check errors (skipped): {self.duplicate_check_errors}")
         logger.info(f"Extraction errors: {self.extraction_errors}")
@@ -1415,6 +1553,8 @@ Return ONLY the JSON array. No other text."""
             # Reported apart from duplicates so an operator can tell "already
             # there" from "could not find out" (WEB-BE-048).
             "duplicate_check_errors": self.duplicate_check_errors,
+            "updated": self.events_updated,
+            "update_errors": self.update_errors,
             "deferred": self.events_deferred,
             "robots_refused": self.robots_refused,
         }

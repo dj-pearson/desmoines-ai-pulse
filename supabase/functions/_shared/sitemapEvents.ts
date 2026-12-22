@@ -11,22 +11,21 @@
  *
  * THE RULE IS TIER 5 OF eventDedup.ts, imported rather than restated: a row is
  * a copy when an event with the same title and venue already runs over its
- * Central day, and that event's end passes the end-date rule. The kept URL is
+ * Central day as one run (runsAsOneEvent). The kept URL is
  * the earliest-starting row, the same keeper as
  * scripts/web-be-082-merge-running-event-copies.sql, so the URL in the sitemap
  * is the one that survives the merge.
  *
- * ONE STEP STRICTER THAN TIER 5: a row whose text says it is a weekly or
- * monthly series never absorbs another. The end-date rule keeps any end within
- * 14 days, so the second-to-last Tuesday of a trivia series "runs" until the
- * last Tuesday, and would take that night's URL with it. Those are two
- * performances.
+ * A row whose text says it is a weekly or monthly series never absorbs
+ * another: the second-to-last Tuesday of a trivia series carries the last
+ * Tuesday as its end, and those are two performances. That was a rule of this
+ * file until tier 5 took it over (WEB-BE-082).
  *
  * Copies are only left out of the sitemap. Their pages still resolve and keep
  * their own canonical, so no link breaks.
  */
 import { centralCalendarDate, isCoveredByRunningEvent, normalizeEventTitle, normalizeVenueName } from "./eventDedup.ts";
-import { END_DATE_RULE, keepsEndDate } from "./eventEndDateRule.ts";
+import { runsAsOneEvent } from "./eventEndDateRule.ts";
 
 /** What the rule reads. Every sitemap writer selects these columns. */
 export interface SitemapEventRow {
@@ -51,12 +50,7 @@ function isRunningEvent(row: SitemapEventRow): boolean {
   if (!row.end_date || !Number.isFinite(Date.parse(row.end_date))) return false;
   if (centralCalendarDate(row.end_date) <= centralCalendarDate(row.date!)) return false;
   const spanDays = (Date.parse(row.end_date) - Date.parse(row.date!)) / 86_400_000;
-  // A show that ends after midnight is one night, not a run.
-  if (spanDays <= 0.5) return false;
-  // Asked as if the span were past the free allowance, so the series words
-  // decide even for a short one. See the header.
-  const judgedSpan = Math.max(spanDays, END_DATE_RULE.maxSpanDays + 1);
-  return keepsEndDate(judgedSpan, row.title ?? "", row.category, row.original_description ?? "");
+  return runsAsOneEvent(spanDays, row.title ?? "", row.category, row.original_description ?? "");
 }
 
 /**

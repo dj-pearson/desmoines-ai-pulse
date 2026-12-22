@@ -221,6 +221,25 @@ Deno.test("a series end does not make a running event", () => {
   assert(createDedupIndex([santa]).find(incoming("Photos with Santa", "2024-12-20T18:00:00Z", "Merle Hay Mall")).isDuplicate);
 });
 
+Deno.test("the last nights of a weekly series are not copies of the one before", () => {
+  // Measured 2026-12-21: Pub Quiz's Dec 22 row carries the series end of
+  // Dec 29, seven days out, so the final night was skipped as covered.
+  const quiz: ExistingEvent = {
+    ...running("q", "Pub Quiz", "2024-12-18T01:00:00Z", "2024-12-25T05:59:59Z", "Truman's Pizza Tavern"),
+    category: "Entertainment",
+    original_description: "Recurring weekly on Tuesday until December 24, 2024. Pub quiz night.",
+  };
+  assertFalse(createDedupIndex([quiz]).find(incoming("Pub Quiz", "2024-12-25T01:00:00Z", "Truman's Pizza Tavern")).isDuplicate);
+  // Counter: the same row worded as running every day is one event.
+  const daily = { ...quiz, original_description: "Recurring weekly every day until December 24, 2024." };
+  assert(createDedupIndex([daily]).find(incoming("Pub Quiz", "2024-12-25T01:00:00Z", "Truman's Pizza Tavern")).isDuplicate);
+});
+
+Deno.test("a show ending after midnight does not swallow the next night", () => {
+  const late = running("l", "Late Night Comedy", "2024-12-20T04:00:00Z", "2024-12-20T07:00:00Z", "Teehee's");
+  assertFalse(createDedupIndex([late]).find(incoming("Late Night Comedy", "2024-12-21T04:00:00Z", "Teehee's")).isDuplicate);
+});
+
 Deno.test("the index agrees with a full scan when running rows are present", () => {
   const rows: ExistingEvent[] = [
     running("a", "Jolly Holiday Lights", "2024-11-28T01:31:58Z", "2025-01-05T05:59:59Z", "Iowa State Fairgrounds"),
