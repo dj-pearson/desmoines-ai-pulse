@@ -183,9 +183,21 @@ export async function onRequest(context: Ctx): Promise<Response> {
   let rows: FeedRow[];
   try {
     const query = feedRestQuery(target.criteria, centralDayStartUtcISO());
-    const res = await fetch(`${base}/rest/v1/events?${query.toString()}`, {
-      headers: { ...supabaseKeyHeaders(anon), Accept: "application/json" },
-    });
+    const read = () =>
+      fetch(`${base}/rest/v1/events?${query.toString()}`, {
+        headers: { ...supabaseKeyHeaders(anon), Accept: "application/json" },
+      });
+    // A cancelled event stays in the feed, marked CANCELLED: a client drops
+    // whatever a new copy leaves out, and the reader would just see it vanish.
+    // event_status is a 400 until migration 20261223150010 is applied; then the
+    // feed is what it was, with titles as the only notice (WEB-BE-082).
+    const columns = query.get("select")!;
+    query.set("select", `${columns},event_status`);
+    let res = await read();
+    if (res.status === 400) {
+      query.set("select", columns);
+      res = await read();
+    }
     if (!res.ok) return unavailable();
     rows = (await res.json()) as FeedRow[];
   } catch {

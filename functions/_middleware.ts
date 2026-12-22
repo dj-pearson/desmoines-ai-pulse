@@ -30,6 +30,7 @@ import { findNeighborhood } from "../src/lib/neighborhoods";
 import { brandedTitle, staticPageMeta, type StaticPageMeta } from "../src/lib/staticPageMeta";
 import { hasSpecificTime } from "../src/lib/timezone";
 import { eventCentralDate, eventCentralEndDate } from "../src/lib/eventTime";
+import { movedFromDay, pickMovedEvent } from "../src/lib/movedEvent";
 import { eventStatusNotice, eventStatusOf, eventStatusSchemaUrl } from "../src/lib/eventStatus";
 import { entityNodeId, isEntityNodeKind } from "../src/lib/schemaNodeIds";
 // Dependency-free, so the Pages bundler can take it from the edge function tree;
@@ -138,8 +139,8 @@ interface Resolved {
    */
   row?: Record<string, any>;
   /**
-   * Site path this URL should 301 to: the survivor of a merged duplicate, or
-   * the slug of a row that was asked for by its id.
+   * Site path this URL should 301 to: the survivor of a merged duplicate, the
+   * slug of a row that was asked for by its id, or an event's current day.
    */
   redirectTo?: string;
   /**
@@ -302,6 +303,34 @@ async function resolveRestaurant(base: string, anon: string, slug: string): Prom
   return { kind: "row", entity };
 }
 
+/**
+ * A dated event URL no row answers to, whose event has moved to another day: a
+ * 301 to where it is now (WEB-BE-082). A 400 is events.previous_days not being
+ * there yet (migration 20261224110010), which is the miss it was before; any
+ * other failure is an outage and must not be cached as a 404.
+ */
+async function movedEventOutcome(base: string, anon: string, slug: string): Promise<ResolveOutcome> {
+  const day = movedFromDay(slug);
+  if (!day) return { kind: "not-found" };
+  const res = await fetch(
+    `${base}/rest/v1/events?previous_days=cs.{${day}}&is_hidden=not.is.true&is_merged=not.is.true&select=id,title,date,event_start_utc&limit=100`,
+    { headers: { ...supabaseKeyHeaders(anon) } },
+  );
+  if (!res.ok) return { kind: res.status === 400 ? "not-found" : "error" };
+  const rows = await res.json();
+  const r = Array.isArray(rows) ? pickMovedEvent(slug, rows) : null;
+  if (!r) return { kind: "not-found" };
+  return {
+    kind: "row",
+    entity: {
+      id: r.id,
+      title: r.title,
+      description: "",
+      redirectTo: `/events/${eventSlug(r.title, r.event_start_utc || r.date)}`,
+    },
+  };
+}
+
 /** A lookup that found one row, none, or could not tell. */
 function outcomeOf(rows: any[] | null, pick: (rows: any[]) => Resolved | null): ResolveOutcome {
   if (!rows) return { kind: "error" };
@@ -371,7 +400,7 @@ export async function resolveEntity(
             ...(rich ? { row: r } : {}),
           },
         }
-      : { kind: "not-found" };
+      : movedEventOutcome(base, anon, slug);
   }
   if (type === "playground") {
     // Like attractions: no slug column, the app routes by createSlug(name).

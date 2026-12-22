@@ -5,6 +5,7 @@ import { createEventSlugWithCentralTime, upcomingFloorUtc } from "@/lib/timezone
 import { EVENT_LIST_COLUMNS, EVENT_SLUG_COLUMNS } from "@/lib/listColumns";
 import { createSlug, slugToTitlePattern } from "@/lib/slug";
 import { applyEventVisibility } from "@/lib/eventQuery";
+import { movedFromDay, pickMovedEvent } from "@/lib/movedEvent";
 import { upcomingOrRunningFilter } from "@/hooks/useEvents";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -228,9 +229,17 @@ async function fetchFullEvent(
 
 /**
  * The candidate read. `visibleOnly` false drops the merge and archive
- * predicates (never is_hidden's) for the second look in findUnlisted.
+ * predicates (never is_hidden's) for the second look in fetchEventBySlug.
+ *
+ * `movedFrom` asks for the rows that have moved off that day instead of the
+ * ones on it. Never part of the ordinary read: until migration 20261224110010
+ * is applied previous_days is a 42703, which here is null, "nothing moved".
  */
-async function fetchCandidates(slug: string, visibleOnly: boolean): Promise<SlugCandidate[] | null> {
+async function fetchCandidates(
+  slug: string,
+  visibleOnly: boolean,
+  movedFrom?: string
+): Promise<(SlugCandidate & UnlistedRow)[] | null> {
   const slugDate = parseSlugDate(slug);
 
   // The candidate scan asks for the columns the slug is DERIVED from, not the
@@ -244,7 +253,10 @@ async function fetchCandidates(slug: string, visibleOnly: boolean): Promise<Slug
     ? applyEventVisibility(base)
     : base.neq("is_hidden", true).or("is_merged.eq.true,archived_at.not.is.null");
 
-  if (slugDate) {
+  if (movedFrom) {
+    // .filter, not .contains: types.ts doesn't have the column yet.
+    query = query.filter("previous_days", "cs", `{${movedFrom}}`).limit(100);
+  } else if (slugDate) {
     // `date` is a timestamptz, not a DATE. Comparing `lte '2026-07-18'` resolves to
     // 2026-07-18T00:00:00 and so drops a 00:30 row on that very day, which is
     // exactly how an evening-Central event (stored as the next day in UTC) went
@@ -272,6 +284,7 @@ async function fetchCandidates(slug: string, visibleOnly: boolean): Promise<Slug
   const { data, error } = await query;
 
   if (error) {
+    if (movedFrom && error.code === "42703") return null;
     log.error("fetchEventBySlug", "Database query error", {
       slug,
       message: error.message,
@@ -281,45 +294,31 @@ async function fetchCandidates(slug: string, visibleOnly: boolean): Promise<Slug
     });
     throw error;
   }
-  return (data ?? []) as unknown as SlugCandidate[];
+  return (data ?? []) as unknown as (SlugCandidate & UnlistedRow)[];
 }
 
-/**
- * The second look, only after the visible lookup came back empty: the same
- * id or candidate read without the merge and archive predicates.
- */
-async function findUnlisted(slug: string): Promise<EventLookup | null> {
-  let row: UnlistedRow | null = null;
-  if (isEventIdSlug(slug)) {
-    const { data, error } = await supabase
-      .from("events")
-      .select(UNLISTED_COLUMNS)
-      .eq("id", slug)
-      .neq("is_hidden", true)
-      .or("is_merged.eq.true,archived_at.not.is.null")
-      .maybeSingle();
-    if (error) throw error;
-    row = (data as unknown as UnlistedRow) ?? null;
-  } else {
-    const candidates = await fetchCandidates(slug, false);
-    row = (pickSlugCandidate(slug, candidates ?? []) as (SlugCandidate & UnlistedRow) | null) ?? null;
-  }
+/** A row the lists leave out, by id: merged or archived, never hidden. */
+async function fetchUnlistedById(id: string): Promise<UnlistedRow | null> {
+  const { data, error } = await supabase
+    .from("events")
+    .select(UNLISTED_COLUMNS)
+    .eq("id", id)
+    .neq("is_hidden", true)
+    .or("is_merged.eq.true,archived_at.not.is.null")
+    .maybeSingle();
+  if (error) throw error;
+  return (data as unknown as UnlistedRow) ?? null;
+}
 
+/** What an unlisted row's URL shows: its survivor, a past event, or nothing. */
+async function resolveUnlisted(slug: string, row: UnlistedRow | null): Promise<EventLookup | null> {
   let verdict = classifyUnlisted(row);
   for (let hop = 0; hop < MAX_MERGE_HOPS && verdict.kind === "merged"; hop++) {
     const survivor = await fetchFullEvent(slug, verdict.survivorId);
     if (survivor) return { event: survivor, archived: false };
     // The survivor was merged or archived in turn. A hidden survivor reads
     // as null here, which classifyUnlisted turns into a 404.
-    const { data, error } = await supabase
-      .from("events")
-      .select(UNLISTED_COLUMNS)
-      .eq("id", verdict.survivorId)
-      .neq("is_hidden", true)
-      .or("is_merged.eq.true,archived_at.not.is.null")
-      .maybeSingle();
-    if (error) throw error;
-    verdict = classifyUnlisted((data as unknown as UnlistedRow) ?? null);
+    verdict = classifyUnlisted(await fetchUnlistedById(verdict.survivorId));
   }
 
   if (verdict.kind !== "archived") return null;
@@ -327,23 +326,49 @@ async function findUnlisted(slug: string): Promise<EventLookup | null> {
   return event ? { event, archived: true } : null;
 }
 
+/** The event that used to be on this slug's day and has moved (WEB-BE-082). */
+async function fetchMoved(slug: string): Promise<EventLookup | null> {
+  const day = movedFromDay(slug);
+  if (!day) return null;
+  // Listed rows first: a merged copy must not answer for the event itself.
+  const listed = await fetchCandidates(slug, true, day);
+  if (listed === null) return null;
+  const moved = pickMovedEvent(slug, listed);
+  if (!moved) return resolveUnlisted(slug, pickMovedEvent(slug, (await fetchCandidates(slug, false, day)) ?? []));
+  const event = await fetchFullEvent(slug, moved.id);
+  return event ? { event, archived: false } : null;
+}
+
+const isExactSlug = (slug: string, row: SlugCandidate | null): boolean =>
+  row !== null && createEventSlugWithCentralTime(row.title, row) === slug;
+
 /** Exported for the request-shape tests; components use useEventBySlug. */
 export async function fetchEventBySlug(slug: string): Promise<EventLookup | null> {
-  let event: Event | null = null;
   if (isEventIdSlug(slug)) {
     // A bare UUID (WP8 item 2, D9): look the row up by id with the same
     // visibility predicates. EventDetails then redirects to the canonical slug.
-    event = await fetchFullEvent(slug, slug);
-  } else {
-    const candidates = await fetchCandidates(slug, true);
-    if (candidates === null) return null;
-    const match = pickSlugCandidate(slug, candidates);
-    // Second round trip, only on a cache miss and only for the one row that
-    // matched.
-    if (match) event = await fetchFullEvent(slug, match.id);
+    const event = await fetchFullEvent(slug, slug);
+    return event ? { event, archived: false } : resolveUnlisted(slug, await fetchUnlistedById(slug));
   }
-  if (event) return { event, archived: false };
-  return findUnlisted(slug);
+
+  const candidates = await fetchCandidates(slug, true);
+  if (candidates === null) return null;
+  const listed = pickSlugCandidate(slug, candidates);
+  // The second look, only when the lists have nothing: the same read without
+  // the merge and archive predicates.
+  const unlisted = listed ? null : pickSlugCandidate(slug, (await fetchCandidates(slug, false)) ?? []);
+
+  // Only a row whose URL this is outranks one that is known to have had it.
+  // pickSlugCandidate's other answers are guesses ("the one show that day whose
+  // title shares a word"), and would send a moved event's link to another event.
+  if (!isExactSlug(slug, listed ?? unlisted)) {
+    const moved = await fetchMoved(slug);
+    if (moved) return moved;
+  }
+
+  // One more round trip, on a cache miss and only for the row that matched.
+  const event = listed ? await fetchFullEvent(slug, listed.id) : null;
+  return event ? { event, archived: false } : resolveUnlisted(slug, unlisted);
 }
 
 /**

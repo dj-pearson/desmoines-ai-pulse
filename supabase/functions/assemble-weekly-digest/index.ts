@@ -50,6 +50,7 @@ import {
   mergeDigestEvents,
 } from './content.ts';
 import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
+import { withoutCalledOff } from '../_shared/calledOffEvents.ts';
 
 const PAUSE_FLAG = 'weekly_digest_enabled';
 const SUBJECT_MAX = 120;        // inbox-safe subject cap
@@ -171,10 +172,13 @@ async function gatherContent(supabase: SupabaseClient): Promise<DigestContent> {
   return {
     range,
     sponsor: await readSponsor(supabase as unknown as RpcClient),
-    events: mergeDigestEvents(
-      (starts ?? []) as unknown as EventRow[],
-      (runs ?? []) as unknown as EventRow[],
-      MAX_EVENTS,
+    events: await withoutCalledOff(
+      supabase,
+      mergeDigestEvents(
+        (starts ?? []) as unknown as EventRow[],
+        (runs ?? []) as unknown as EventRow[],
+        MAX_EVENTS,
+      ),
     ),
     restaurants: (restaurants ?? []) as unknown as RestaurantRow[],
     article: (article ?? null) as unknown as ArticleRow | null,

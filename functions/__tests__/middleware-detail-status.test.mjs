@@ -366,6 +366,28 @@ await atest('the shell says cancelled, and survives without event_status (WEB-BE
   assert.doesNotMatch(eventShellBody(on), /cancelled/);
 });
 
+await atest('the old URL of an event that moved is a 301 to its new day (WEB-BE-082)', async () => {
+  const OLD = 'jazz-night-2026-07-01';
+  const row = { id: 'j', title: 'Jazz Night', date: '2026-10-16T00:00:00Z', event_start_utc: '2026-10-16T00:00:00Z' };
+  const plan = async (answer) => {
+    const calls = fakePostgrest((pq) => (pq.includes('previous_days') ? answer : []));
+    const outcome = await resolveEntity(SB, 'anon', 'event', OLD);
+    assert.ok(calls.some((c) => c.includes('previous_days=cs.{2026-07-01}')), 'asked for that day');
+    return detailResponsePlan(outcome, 'event', OLD, ORIGIN, NOW);
+  };
+  const moved = await plan([row]);
+  assert.equal(moved.status, 301);
+  assert.equal(moved.location, `${ORIGIN}/events/jazz-night-2026-10-15`);
+
+  // Another title that left the same day is not this event. The slug is two
+  // months old, so the answer is the 410 it was.
+  assert.equal((await plan([{ ...row, title: 'Blues Night' }])).status, 410);
+  // Before the migration (42703 is a 400) it is the same miss.
+  assert.equal((await plan(400)).status, 410);
+  // An outage says nothing about the page.
+  assert.equal((await plan(503)).action, 'unavailable');
+});
+
 globalThis.fetch = realFetch;
 
 test('the handler serves the unavailable plan uncached and self-canonical', () => {

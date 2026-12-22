@@ -24,6 +24,7 @@ import { weeklyDigestOptedOut } from "../_shared/weeklyDigestOptOut.ts";
 import { mailedOtherWeeklyDigest } from "../_shared/weeklyDigestOverlap.ts";
 import { digestIsAdFree, pickDigestPlaces, renderDigestPlaces, type DigestPlaceRow } from "../_shared/digestSponsored.ts";
 import { serviceKey } from "../_shared/supabaseKeys.ts";
+import { withoutCalledOff } from "../_shared/calledOffEvents.ts";
 
 const AGENT_KEY = "weekly-digest-personal";
 const BATCH = 300;
@@ -70,7 +71,7 @@ Deno.serve(async (req) => {
       supabase.from("restaurants").select("id, name, is_sponsored, sponsored_until").gte("created_at", since14).order("created_at", { ascending: false }).limit(20),
       supabase.from("attractions").select("id, name, is_sponsored, sponsored_until").gte("created_at", since14).order("created_at", { ascending: false }).limit(20),
     ]);
-    const events = (evs ?? []) as EventItem[];
+    const events = await withoutCalledOff(supabase, (evs ?? []) as EventItem[]);
     const restaurants = (rests ?? []) as DigestPlaceRow[];
     const attractions = (attrs ?? []) as DigestPlaceRow[];
 

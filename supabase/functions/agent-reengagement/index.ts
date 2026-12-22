@@ -24,6 +24,7 @@ import { sendNurtureEmail } from "../_shared/sendNurtureEmail.ts";
 import { recentlyMessaged, shouldAgeOut } from "../_shared/nurtureCoordination.ts";
 import { hasMarketingConsent } from "../_shared/marketingConsent.ts";
 import { serviceKey } from "../_shared/supabaseKeys.ts";
+import { withoutCalledOff } from "../_shared/calledOffEvents.ts";
 
 const AGENT_KEY = "dormant-reengagement";
 const KIND = "reengagement";
@@ -94,7 +95,10 @@ Deno.serve(async (req) => {
     // link when there are no highlights, so a failed read costs personalisation
     // and not the send (WEB-BE-032 AC3).
     if (evsError) console.warn(`[dormant-reengagement] highlights read failed: ${evsError.message}`);
-    const highlights = (evs ?? []) as { id: string; title: string | null; date: string; city: string | null }[];
+    const highlights = await withoutCalledOff(
+      supabase,
+      (evs ?? []) as { id: string; title: string | null; date: string; city: string | null }[],
+    );
 
     const { data: profiles, error: profilesError } = await supabase
       .from("profiles")

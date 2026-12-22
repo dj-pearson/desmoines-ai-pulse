@@ -388,6 +388,10 @@ const PENDING_MIGRATIONS = [
   // is a separate request that yields nothing (useEventStatuses) or is retried
   // without the column (useEventBySlug), and the scrapers skip the write.
   { table: 'events', column: 'event_status', migration: '20261223150010' },
+  // Old dated event URLs (WEB-BE-082). The last lookup in useEventBySlug; until
+  // it is applied the 42703 reads as "nothing moved" and the page is the same
+  // not-found it was.
+  { table: 'events', column: 'previous_days', migration: '20261224110010' },
 ];
 
 const isPending = (table, column) =>

@@ -274,6 +274,24 @@ describe('all-day events (time_tbd)', () => {
   });
 });
 
+describe('a cancelled event (WEB-BE-082)', () => {
+  const row = { id: 'x', title: 'Opera/CANCELLED', date: '2026-10-02T00:00:00Z', event_status: 'cancelled' };
+
+  it('downloads as cancelled, says it once, and rings no alarm', () => {
+    const ics = buildEventIcs(toIcsEvent(row))!;
+    expect(ics).toContain('SUMMARY:CANCELLED: Opera\r\n');
+    expect(ics).toContain('STATUS:CANCELLED');
+    expect(ics).not.toContain('VALARM');
+  });
+
+  it('is labelled in the Google and Outlook links', () => {
+    const input = toIcsEvent({ ...row, title: 'Opera' });
+    expect(new URL(googleCalendarUrl(input)!).searchParams.get('text')).toBe('CANCELLED: Opera');
+    expect(new URL(outlookCalendarUrl(input)!).searchParams.get('subject')).toBe('CANCELLED: Opera');
+    expect(new URL(googleCalendarUrl({ ...input, status: undefined })!).searchParams.get('text')).toBe('Opera');
+  });
+});
+
 describe('toIcsEvent matches the page (events-pass2 WP4 item 3)', () => {
   it('exports a 19:31:58 sentinel row as an all-day DATE on its Central day', () => {
     // 19:31:58 CDT Fri Sep 4 is 00:31:58Z on the 5th.
