@@ -29,6 +29,16 @@ on:
         description: 'What failed and why, for the issue body'
         required: true
         type: string
+      assignee:
+        description: 'Login to assign a new issue to, so GitHub notifies them'
+        required: false
+        default: ''
+        type: string
+      quiet_hours:
+        description: 'Skip the comment if the open issue changed within this many hours. For callers that run often.'
+        required: false
+        default: 0
+        type: number
 
 permissions:
   issues: write
@@ -47,6 +57,8 @@ jobs:
           OUTCOME: ${{ inputs.outcome }}
           TITLE: ${{ inputs.title }}
           SUMMARY: ${{ inputs.summary }}
+          ASSIGNEE: ${{ inputs.assignee }}
+          QUIET_HOURS: ${{ inputs.quiet_hours }}
         run: |
           existing=$(gh api "repos/$REPO/issues?state=open&labels=agent-work&per_page=100" \
             --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty')
@@ -62,10 +74,18 @@ jobs:
 
           A successful run closes this issue."
           if [ -n "$existing" ]; then
+            if [ "${QUIET_HOURS:-0}" -gt 0 ]; then
+              updated=$(gh api "repos/$REPO/issues/$existing" --jq '.updated_at | fromdate')
+              if [ $(( $(date +%s) - updated )) -lt $(( QUIET_HOURS * 3600 )) ]; then
+                echo "#$existing changed in the last $QUIET_HOURS hours; not commenting again"
+                exit 0
+              fi
+            fi
             gh api "repos/$REPO/issues/$existing/comments" -f body="$body" > /dev/null
             echo "Commented on #$existing"
           else
             gh api "repos/$REPO/issues" -f title="$TITLE" -f body="$body" \
-              -f 'labels[]=agent-work' -f 'labels[]=project:desmoinespulse' > /dev/null
+              -f 'labels[]=agent-work' -f 'labels[]=project:desmoinespulse' \
+              ${ASSIGNEE:+-f "assignees[]=$ASSIGNEE"} > /dev/null
             echo "Opened a new issue"
           fi

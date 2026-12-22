@@ -554,16 +554,55 @@ If a coordinated rollback across all layers is needed:
 
 ### 5.2 Escalation Contacts
 
-> **NOTE**: Replace the placeholders below with actual contact information.
+One person runs this platform, so there is no rota: every level goes to the
+repository owner, [@dj-pearson](https://github.com/dj-pearson). This repository
+is public, so no phone number or private address belongs in this table.
 
-| Role | Contact | Escalation Level |
+| Who | How they are reached | For |
 |------|---------|------------------|
-| On-Call Engineer | `<name>` / `<phone>` / `<email>` | P1-P4 first responder |
-| Engineering Lead | `<name>` / `<phone>` / `<email>` | P1-P2 escalation |
-| Infrastructure / DevOps | `<name>` / `<phone>` / `<email>` | P1 infrastructure issues |
+| Owner, `@dj-pearson` | An issue assigned to them, opened by the monitor below. GitHub sends the email and the phone push | P1-P4 |
 | Supabase Support | https://supabase.com/dashboard/support | Database/edge function emergencies |
 | Cloudflare Support | https://dash.cloudflare.com/support | CDN / Pages deployment issues |
 | Stripe Support | https://support.stripe.com/ | Payment processing emergencies |
+
+**Availability target: 99.5% a month**, which allows 3 hours 39 minutes down.
+
+**The monitor** is [Uptime](https://github.com/dj-pearson/desmoines-ai-pulse/actions/workflows/uptime.yml)
+(`.github/workflows/uptime.yml`). It runs on GitHub every 30 minutes, so it still
+works when Supabase or Cloudflare does not. It reads `/`, `/events`,
+`/restaurants`, one event, one restaurant, the sitemaps, the database API and
+the `version-check` edge function, and an empty list counts as a failure.
+
+| Alert (issue title) | Raised when | Commented again |
+|---|---|---|
+| Production site check is failing (WEB-OPS-032) | Two passes 5 minutes apart both failed. Expect it within about 45 minutes of an outage starting | Every 6 hours |
+| No new events are arriving (WEB-OPS-032) | No event was inserted for 36 hours: the crawler did not run, or added nothing | Every 24 hours |
+
+A green run closes the issue. To run the same check by hand, with the two public
+values from `.env.example` in the environment:
+
+```bash
+node scripts/check-live-site.mjs                  # the site, the API and an edge function
+node scripts/check-live-site.mjs --data-age 36    # the age of the newest event
+```
+
+**Against the target.** A month has about 1,460 runs, so the target is missed at
+8 site failures or more. This counts every red run, including the ones red only
+for old data, so it can overstate downtime:
+
+```bash
+gh run list --workflow uptime.yml --status failure --limit 200 \
+  --created ">=$(date -u +%Y-%m-01)" --json databaseId --jq length
+```
+
+**Prove the alert works** after changing it: Actions > Uptime > Run workflow,
+with `also_path` set to `/uptime-negative-control`. The run must go red after
+about 6 minutes and open the first issue above; the next scheduled run closes it.
+
+**What it can't see:** signing in, payments, an outage shorter than 30 minutes
+that falls between runs, the `pg_cron` jobs, or GitHub itself being down. GitHub
+can delay or drop a scheduled run, and turns schedules off in a public
+repository after 60 days without a commit.
 
 ### 5.3 Incident Response Process
 

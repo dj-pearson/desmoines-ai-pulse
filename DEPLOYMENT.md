@@ -371,10 +371,7 @@ Complete checklist for deploying to production safely and successfully.
   - [ ] Verify page views tracked
 
 - [ ] Uptime monitoring
-  - [ ] Configure UptimeRobot or similar
-  - [ ] Monitor homepage
-  - [ ] Monitor API endpoints
-  - [ ] Set up alerts
+  - [ ] The last scheduled Uptime run is green (`.github/workflows/uptime.yml`; what it checks and who it alerts: `docs/PRODUCTION_RUNBOOK.md` 5.2)
 
 ### SEO Verification
 
