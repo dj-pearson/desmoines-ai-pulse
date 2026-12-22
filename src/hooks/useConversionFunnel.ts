@@ -6,6 +6,7 @@ import { createLogger } from '@/lib/logger';
 import { storage } from '@/lib/safeStorage';
 import { hasConsent } from '@/lib/cookieConsent';
 import { ADVERTISER_FUNNEL_STEPS } from '@/lib/advertiserFunnel';
+import { checkoutSource } from '@/lib/signupSource';
 
 const log = createLogger('useConversionFunnel');
 
@@ -45,6 +46,8 @@ export function useConversionFunnel() {
 
       try {
         const sessionId = getSessionId();
+        // utm_* and the paywall feature (`from`), when this visit has them.
+        const payload = { ...checkoutSource(window.location.search), ...details };
         const { error } = await supabase
           .from('user_analytics')
           .insert({
@@ -60,7 +63,7 @@ export function useConversionFunnel() {
             session_id: sessionId,
             user_id: user?.id || null,
             page_url: window.location.pathname,
-            filters_used: details ? JSON.parse(JSON.stringify(details)) : null,
+            filters_used: Object.keys(payload).length ? JSON.parse(JSON.stringify(payload)) : null,
           });
 
         // A lost funnel row is not the visitor's problem, so it is reported in

@@ -27,6 +27,8 @@
  *   VITE_SUPABASE_URL=... VITE_SUPABASE_ANON_KEY=... node scripts/review-ai-writeups.mjs
  *   node scripts/review-ai-writeups.mjs --limit 200 --json
  */
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
+
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
   const i = args.indexOf(name);
@@ -38,15 +40,13 @@ const AS_JSON = args.includes('--json');
 const SELF_TEST = args.includes('--self-test');
 
 const URL_ = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
-if (!SELF_TEST) {
 const KEY = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
-if (!URL_ || !KEY) {
+if (!SELF_TEST && (!URL_ || !KEY)) {
   console.error(
     'Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (or SUPABASE_URL / SUPABASE_ANON_KEY).\n' +
       'This script only reads; the anon key is enough if ai_writeup is publicly readable.',
   );
   process.exit(2);
-  }
 }
 
 /**
@@ -157,7 +157,7 @@ async function fetchWriteups() {
     limit: String(LIMIT),
   });
   const res = await fetch(`${URL_}/rest/v1/events?${params}`, {
-    headers: { apikey: KEY, Authorization: `Bearer ${KEY}` },
+    headers: supabaseKeyHeaders(KEY),
   });
   if (!res.ok) {
     const body = await res.text();

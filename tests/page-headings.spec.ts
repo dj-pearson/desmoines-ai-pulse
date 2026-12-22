@@ -150,6 +150,9 @@ test('the skip link moves keyboard focus past the header', async ({ page }) => {
   await page.goto('/events', { waitUntil: 'domcontentloaded' });
   const skip = page.getByRole('link', { name: 'Skip to main content' });
   await expect(skip).toHaveCount(1, { timeout: 30_000 });
+  // The header paints before the lazy page does. Until then <main> holds only
+  // "Loading page content...", so Tab has nothing in it to land on.
+  await expect(page.locator('main h1')).toBeVisible({ timeout: 30_000 });
 
   // focus() rather than a first Tab: the cookie banner and accessibility
   // widget can sit ahead of it in tab order depending on consent state.

@@ -24,6 +24,9 @@ export const NEWSLETTER_SOURCES = [
   "confirm_page",
   "reminder_notice",
   "unsubscribe_page",
+  "weekend_hub",
+  "today_hub",
+  "events_hub",
 ] as const;
 
 export type NewsletterSource = (typeof NEWSLETTER_SOURCES)[number];

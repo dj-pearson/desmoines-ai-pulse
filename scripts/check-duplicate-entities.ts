@@ -34,6 +34,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { nearGroups } from './lib/mergeDuplicateEvents.ts';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -84,8 +85,7 @@ async function fetchAll(table: string, columns: string): Promise<Row[]> {
   for (let from = 0; ; from += pageSize) {
     const res = await fetch(`${URL_}/rest/v1/${table}?select=${columns}`, {
       headers: {
-        apikey: KEY!,
-        Authorization: `Bearer ${KEY}`,
+        ...supabaseKeyHeaders(KEY!),
         Range: `${from}-${from + pageSize - 1}`,
       },
     });

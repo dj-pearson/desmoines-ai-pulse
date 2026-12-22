@@ -12,6 +12,7 @@ import { errorResponse } from "../_shared/errorResponse.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { validateURLForSSRFResolved } from "../_shared/validation.ts";
 import { safeFetch } from "../_shared/fetchGuard.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -61,7 +62,7 @@ serve(async (req) => {
     if (authFailure) return authFailure;
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseServiceKey = serviceKey();
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
     const { url, auditType = "full", saveResults = true }: AuditRequest =

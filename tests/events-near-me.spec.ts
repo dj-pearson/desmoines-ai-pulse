@@ -331,6 +331,8 @@ test.describe('/events/<suburb>', () => {
     await page.goto('/events/waukee');
     await expect(page.getByRole('heading', { level: 1, name: 'Events in Waukee' })).toBeVisible();
     await expect.poll(() => seen.some((u) => u.includes(group))).toBe(true);
+    // The request being sent is not the cards being drawn.
+    await expect(page.locator(CARD_LINK).first()).toBeVisible();
     const suburbHrefs = await page
       .locator(CARD_LINK)
       .evaluateAll((els) => els.map((el) => el.getAttribute('href')));

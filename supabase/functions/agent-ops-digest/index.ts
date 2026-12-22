@@ -16,6 +16,7 @@ import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { runJob } from "../_shared/jobRunner.ts";
 import { notifyOps } from "../_shared/notifyOps.ts";
 import { composeDigest, renderCount, unavailable, type Counted } from "../_shared/digestFormat.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 // deno-lint-ignore no-explicit-any
 type Client = any;
@@ -60,7 +61,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const result = await runJob("ops-digest", async (ctx) => {
@@ -91,12 +92,14 @@ Deno.serve(async (req) => {
     // Backup status: the most recent verification (AOS-MAINT-003).
     const { data: lastBackup, error: backupError } = await supabase
       .from("backup_checks")
-      .select("ok, method, backup_age_hours, checked_at")
+      .select("ok, method, backup_age_hours, checked_at, details")
       .order("checked_at", { ascending: false })
       .limit(1)
       .maybeSingle();
     const backupLine = backupError
       ? unavailable("Backups", backupError)
+      : lastBackup?.ok === false && lastBackup.details?.restoreUnavailable && !lastBackup.details.problems?.length
+      ? unavailable("Backups", { message: lastBackup.details.restoreUnavailable })
       : lastBackup
       ? `Backups — last check ${lastBackup.ok ? "OK" : "FAILED"} (${lastBackup.method}` +
         `${lastBackup.backup_age_hours != null ? `, ${lastBackup.backup_age_hours}h old` : ""}) at ${String(lastBackup.checked_at).slice(0, 16)}`

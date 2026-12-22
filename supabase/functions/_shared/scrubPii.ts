@@ -10,6 +10,8 @@ export function scrubPii(input: string): string {
     .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>")
     // JWTs / bearer tokens
     .replace(/eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g, "<jwt>")
+    // sb_publishable_ / sb_secret_ keys, which are not JWTs (WEB-SEC-112)
+    .replace(/sb_(publishable|secret)_[A-Za-z0-9_-]{12,}/g, "<key>")
     .replace(/(sk|rk|pk)_[a-z]+_[0-9a-zA-Z]{12,}/g, "<key>")
     // UUIDs
     .replace(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g, "<uuid>")

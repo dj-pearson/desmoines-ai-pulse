@@ -100,4 +100,20 @@ class HotelDetailViewModelTest {
         assertEquals("https://h2.com", siteOnly.bookingUrl)
         assertNull(Hotel(id = "h3", name = "H3", address = "x").bookingUrl)
     }
+
+    @Test
+    fun `affiliate booking carries a disclosure`() {
+        assertEquals(
+            "Affiliate link: we may earn a commission if you book, at no extra cost to you.",
+            hotel("h1").affiliateDisclosure,
+        )
+    }
+
+    @Test
+    fun `no disclosure when booking falls back to the hotel site`() {
+        val site = Hotel(id = "h2", name = "H2", address = "x", website = "https://h2.com")
+        assertNull(site.affiliateDisclosure)
+        assertNull(site.copy(affiliateUrl = "  ", affiliateProvider = "hilton.com").affiliateDisclosure)
+        assertNull(Hotel(id = "h3", name = "H3", address = "x").affiliateDisclosure)
+    }
 }

@@ -159,6 +159,39 @@ test.describe('admin: hide a restaurant (WEB-FEAT-103)', () => {
   });
 });
 
+test.describe('admin: booking links to add (WEB-FEAT-105)', () => {
+  test('a pasted link is checked, saved with its provider, and the row leaves the list', async ({ page }) => {
+    await seedAdmin(page);
+    await adminBackend(page);
+    const patches: unknown[] = [];
+    await page.route('**/rest/v1/restaurants*', (route) => {
+      if (route.request().method() === 'PATCH') {
+        patches.push(route.request().postDataJSON());
+        return json(route, [{ id: ROW.id }]);
+      }
+      if (!decodeURIComponent(route.request().url()).includes('reservable=eq.true')) return route.fallback();
+      return json(route, patches.length > 0 ? [] : [{ ...ROW, website: 'https://gonegrill.example/', google_maps_uri: null }]);
+    });
+    await page.goto('/admin/content?tab=restaurants');
+    await page.getByRole('button', { name: 'Booking links' }).click();
+
+    const list = page.getByRole('region', { name: 'Booking links to add' });
+    const input = list.getByRole('textbox', { name: 'Booking link for Gone Grill' });
+    await expect(input).toHaveValue('');
+    await input.fill('https://book.example/gone-grill');
+    await list.getByRole('button', { name: 'Save booking link for Gone Grill' }).click();
+    await expect(list.getByRole('alert')).toContainText('not a booking site we know');
+    expect(patches).toEqual([]);
+
+    await input.fill('https://www.opentable.com/r/gone-grill');
+    await list.getByRole('button', { name: 'Save booking link for Gone Grill' }).click();
+    await expect(input).toHaveCount(0);
+    expect(patches).toEqual([
+      { reservation_url: 'https://www.opentable.com/r/gone-grill', reservation_provider: 'opentable' },
+    ]);
+  });
+});
+
 test.describe('the public page of a hidden restaurant (WEB-FEAT-103)', () => {
   async function publicBackend(page: Page) {
     await installFixtureBackend(page);

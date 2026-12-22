@@ -37,6 +37,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BASELINE = join(ROOT, 'anon-exposure-baseline.json');
@@ -67,7 +68,7 @@ const types = readFileSync(join(ROOT, 'src/integrations/supabase/types.ts'), 'ut
 const tablesBlock = types.slice(types.indexOf('  public: {'), types.indexOf('    Views: {'));
 const tables = [...new Set([...tablesBlock.matchAll(/^ {6}([a-z0-9_]+): \{$/gm)].map((m) => m[1]))];
 
-const headers = { apikey: KEY, Authorization: `Bearer ${KEY}`, Prefer: 'count=exact', Range: '0-0' };
+const headers = { ...supabaseKeyHeaders(KEY), Prefer: 'count=exact', Range: '0-0' };
 const exposed: Record<string, number> = {};
 
 for (const t of tables) {
@@ -83,6 +84,13 @@ for (const t of tables) {
 }
 
 const names = Object.keys(exposed).sort();
+
+// events and restaurants are public, so zero readable tables means the probe
+// failed (bad key, API down), not that everything is locked.
+if (names.length === 0) {
+  console.error('[anon-exposure] no table returned rows to the anon key - refusing to pass.');
+  process.exit(1);
+}
 
 if (UPDATE) {
   writeFileSync(BASELINE, `${JSON.stringify({ tables: names }, null, 2)}\n`);

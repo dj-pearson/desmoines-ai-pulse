@@ -31,6 +31,7 @@ import { buildTrialNotice, planAmount } from "../_shared/trialNotice.ts";
 import { buildDunningEmail, buildUpgradePromptEmail } from "../_shared/billingLinks.ts";
 import { DUNNING_KIND, isWebBilled, paymentFailedNoticeSentSince, WEB_BILLED_FILTER } from "../_shared/paymentFailedNotice.ts";
 import { hasMarketingConsent } from "../_shared/marketingConsent.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "subscription-nurture";
 const TRIAL_WINDOW_DAYS = 3;
@@ -113,7 +114,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const ledger = await runAgent(AGENT_KEY, async (ctx) => {

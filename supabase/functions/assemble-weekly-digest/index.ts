@@ -35,7 +35,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
-import { runJob } from '../_shared/jobRunner.ts';
+import { runJob, sendJobAlert } from '../_shared/jobRunner.ts';
+import { readSponsor, renderSponsor, type RpcClient, type SponsorPick } from '../_shared/newsletterSponsor.ts';
 import { applyPromotableRestaurantFilters } from '../_shared/sponsoredPickFilters.ts';
 import { renderEmail, SITE_URL } from '../_shared/emailLayout.ts';
 import { escapeHtml } from '../_shared/escapeHtml.ts';
@@ -48,6 +49,8 @@ import {
   formatDigestEventDate,
   mergeDigestEvents,
 } from './content.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
+import { withoutCalledOff } from '../_shared/calledOffEvents.ts';
 
 const PAUSE_FLAG = 'weekly_digest_enabled';
 const SUBJECT_MAX = 120;        // inbox-safe subject cap
@@ -88,6 +91,7 @@ interface DigestContent {
   events: EventRow[];
   restaurants: RestaurantRow[];
   article: ArticleRow | null;
+  sponsor: SponsorPick;
 }
 
 // Mirrors createSlug in send-weekly-digest — events resolve by a title slug.
@@ -167,10 +171,14 @@ async function gatherContent(supabase: SupabaseClient): Promise<DigestContent> {
 
   return {
     range,
-    events: mergeDigestEvents(
-      (starts ?? []) as unknown as EventRow[],
-      (runs ?? []) as unknown as EventRow[],
-      MAX_EVENTS,
+    sponsor: await readSponsor(supabase as unknown as RpcClient),
+    events: await withoutCalledOff(
+      supabase,
+      mergeDigestEvents(
+        (starts ?? []) as unknown as EventRow[],
+        (runs ?? []) as unknown as EventRow[],
+        MAX_EVENTS,
+      ),
     ),
     restaurants: (restaurants ?? []) as unknown as RestaurantRow[],
     article: (article ?? null) as unknown as ArticleRow | null,
@@ -185,6 +193,9 @@ function buildSubject(content: DigestContent): string {
   return base.length > SUBJECT_MAX ? `${base.slice(0, SUBJECT_MAX - 1)}…` : base;
 }
 
+const sponsorBlock = (content: DigestContent) =>
+  renderSponsor(content.sponsor, SITE_URL, Deno.env.get('SUPABASE_URL') ?? '');
+
 function buildBodyHtml(content: DigestContent): string {
   const sections: string[] = [];
 
@@ -192,6 +203,9 @@ function buildBodyHtml(content: DigestContent): string {
     <h1 style="font-size:22px;margin:0 0 4px;">This week in Des Moines</h1>
     <p style="color:#666;margin:0 0 24px;">Your weekly roundup of what's happening around the metro.</p>
   `);
+
+  // Above the first section, or nothing at all (LEAP-001).
+  sections.push(sponsorBlock(content).html);
 
   if (content.events.length > 0) {
     const items = content.events
@@ -250,6 +264,8 @@ function buildBodyHtml(content: DigestContent): string {
 
 function buildBodyText(content: DigestContent): string {
   const lines: string[] = ['This week in Des Moines', ''];
+  const sponsorText = sponsorBlock(content).text;
+  if (sponsorText) lines.push(sponsorText, '');
   if (content.events.length > 0) {
     lines.push('Upcoming events:');
     for (const e of content.events) {
@@ -349,7 +365,7 @@ Deno.serve(async (req) => {
   if (authFailure) return authFailure;
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(url, serviceKey);
 
   const body = await req.json().catch(() => ({}));
@@ -371,6 +387,7 @@ Deno.serve(async (req) => {
             restaurants: content.restaurants.length,
             article: content.article ? 1 : 0,
           },
+          sponsor: content.sponsor,
         }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
@@ -463,8 +480,27 @@ Deno.serve(async (req) => {
       throw new Error(`failed to create digest campaign: ${insertError?.message ?? 'unknown'}`);
     }
 
+    // 6) the sponsor slot. The digest is already scheduled, so nothing here
+    // throws: a retry would find it created and skip.
+    if (content.sponsor.state === 'sponsor') {
+      const { error: markError } = await supabase
+        .from('newsletter_sponsor_issues')
+        .update({ newsletter_campaign_id: campaign.id })
+        .eq('campaign_id', content.sponsor.sponsor.campaignId);
+      if (markError) {
+        console.error('[assemble-weekly-digest] could not record the sponsored issue:', markError.message);
+      }
+    } else if (content.sponsor.state === 'blocked') {
+      await sendJobAlert(
+        'assemble-weekly-digest',
+        `This week's digest was scheduled without its sponsor block: ${content.sponsor.reason}. ` +
+          `Campaign: ${content.sponsor.campaignId ?? 'unknown'}. If it was paid for, it is owed another issue or a refund.`,
+      );
+    }
+
     ctx.processed(1);
     ctx.meta({
+      sponsor: content.sponsor,
       campaignId: campaign.id,
       subject,
       recipientCount,

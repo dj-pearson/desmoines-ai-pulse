@@ -53,6 +53,7 @@
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
@@ -330,12 +331,26 @@ const PENDING_MIGRATIONS = [
   // reports PGRST202 and changes nothing, and the detail page's removed-listing
   // lookup answers null, so it shows its ordinary not-found.
   { table: 'restaurants', column: 'hidden_at', migration: '20261121000140' },
+  // WEB-FEAT-105: the booking-link worklist. Both are in production (anon read
+  // 2026-12-22); types.ts has not been regenerated since.
+  { table: 'restaurants', column: 'reservable', migration: '20260909000001' },
+  { table: 'restaurants', column: 'reservation_url', migration: '20260909000001' },
   { rpc: 'hide_restaurant', migration: '20261121000140' },
   { rpc: 'unhide_restaurant', migration: '20261121000140' },
   { rpc: 'get_removed_restaurant', migration: '20261121000140' },
   // WEB-BE-076: the hub's default-sort search orders by text relevance through
   // this RPC, and falls back to the table (ordered by name) on PGRST202.
   { rpc: 'search_restaurants_by_relevance', migration: '20261121000170' },
+  // WEB-ADS-042: sign-up and subscription source. The RPC call logs PGRST202
+  // and moves on, the checkout's profile read falls back to no source, and the
+  // webhook writes its columns in a separate UPDATE that only logs a failure.
+  { rpc: 'record_signup_source', migration: '20261221150010' },
+  { table: 'profiles', column: 'signup_utm_source', migration: '20261221150010' },
+  { table: 'profiles', column: 'signup_utm_medium', migration: '20261221150010' },
+  { table: 'profiles', column: 'signup_utm_campaign', migration: '20261221150010' },
+  // The admin breakdown of the same labels. Until applied, the panel on the
+  // funnel tab says the function is not installed instead of showing zeroes.
+  { rpc: 'get_subscription_source_breakdown', migration: '20261222160010' },
   // WEB-SHARE-005: "Who's in?" polls. useSharePoll surfaces PGRST202 as
   // kind 'unavailable' until the migration is applied.
   { rpc: 'create_share_poll', migration: '20261220000020' },
@@ -346,6 +361,43 @@ const PENDING_MIGRATIONS = [
   { rpc: 'get_share_poll_trip', migration: '20261220000060' },
   // restaurants.business_status (20260919000009) was here. SEO-054 confirmed it
   // and hours_json in production on 2026-10-01 and added both to types.ts.
+  // The review queue restaurant-discovery fills (WEB-BE-088). Until it is
+  // applied the function's first read fails and it stops before any paid call.
+  { table: 'restaurant_candidates', migration: '20261221080010' },
+  // /admin/restaurant-candidates. Until it is applied each click is PGRST202:
+  // the page says the migration is missing and nothing is written.
+  { rpc: 'approve_restaurant_candidate', migration: '20261222150010' },
+  { rpc: 'reject_restaurant_candidate', migration: '20261222150010' },
+  { rpc: 'undo_restaurant_candidate_rejection', migration: '20261224170010' },
+  // LEAP-001: the digest's sponsor slot. Until applied, the digest reads
+  // PGRST202 as "no sponsor", and checkout never makes the claim, because no
+  // campaign can hold a placement the enum doesn't have.
+  { table: 'newsletter_sponsor_issues', migration: '20261221180011' },
+  { rpc: 'claim_newsletter_sponsor_issue', migration: '20261221180011' },
+  { rpc: 'newsletter_sponsor_for_issue', migration: '20261221180011' },
+  // The digest's tracked sponsor link. Until applied it lands on the home page
+  // and counts nothing.
+  { rpc: 'newsletter_sponsor_click_target', migration: '20261224120010' },
+  { table: 'ad_clicks', column: 'newsletter_campaign_id', migration: '20261224120010' },
+  // /advertise reads PGRST202 as "not on sale" and shows nothing.
+  { rpc: 'newsletter_sponsor_offer', migration: '20261223120010' },
+  // Events past their end date (WEB-BE-080). Until it is applied the call is
+  // PGRST202 and cleanup-old-events selects by start date, which is what the
+  // purge function in force then deletes by.
+  { rpc: 'stale_events', migration: '20261222140010' },
+  // Approved venue organizers skip the queue (LEAP-003). Until it is applied
+  // the call is PGRST202, which triage reads as "not an organizer". For the
+  // record: publishChecked passes the name as an argument, so the scanner
+  // cannot see the call.
+  { rpc: 'publish_organizer_submission', migration: '20261223130010' },
+  // Cancelled and postponed events (WEB-BE-082). Until it is applied each read
+  // is a separate request that yields nothing (useEventStatuses) or is retried
+  // without the column (useEventBySlug), and the scrapers skip the write.
+  { table: 'events', column: 'event_status', migration: '20261223150010' },
+  // Old dated event URLs (WEB-BE-082). The last lookup in useEventBySlug; until
+  // it is applied the 42703 reads as "nothing moved" and the page is the same
+  // not-found it was.
+  { table: 'events', column: 'previous_days', migration: '20261224110010' },
 ];
 
 const isPending = (table, column) =>
@@ -1043,7 +1095,7 @@ async function probe() {
     process.exit(2);
   }
   const base = url.replace(/\/+$/, '');
-  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  const headers = supabaseKeyHeaders(key);
   const schema = parseSchema();
   const { tables, rpcs } = collectReferences();
 

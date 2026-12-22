@@ -1,0 +1,77 @@
+# Production Drift (WEB-CI-042, issue #483)
+#
+# Fails when a released migration is not applied to production or a released
+# function directory has no deployed function. In November 2026 production ran a
+# month behind the repo and nothing said so. rls-config-audit.yml has a function
+# check, but an earlier step failed on every run from 2026-12-18 to 12-21, so
+# that check was skipped, and nothing read the migration ledger at all.
+#
+# TWO CHECKOUTS, on purpose:
+#   - the script comes from the commit this workflow file came from (develop on a
+#     schedule), so a script change works before the next release;
+#   - what production is compared with comes from main, because develop holds
+#     migrations and functions that are waiting for a release.
+#
+# "Unavailable - <reason>" means production could not be read. It fails the run:
+# not knowing is not the same as being in step.
+#
+# Read-only: two GETs to Supabase's Management API with the SUPABASE_ACCESS_TOKEN
+# deploy-edge-functions.yml uses. It applies and deploys nothing.
+
+name: Production Drift
+
+on:
+  schedule:
+    - cron: '40 10 * * *' # daily at 10:40 UTC (04:40 Central in winter)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Compare production with main
+    runs-on: ubuntu-latest
+    # SUPABASE_ACCESS_TOKEN is scoped to this environment; without this line the
+    # job gets an empty string and reports Unavailable.
+    environment: Scrape
+    timeout-minutes: 10
+    outputs:
+      reason: ${{ steps.drift.outputs.reason }}
+    steps:
+      - name: Check out the script
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out released code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: released
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      # Node built-ins only, so there is no npm ci.
+      - name: Compare migrations and functions
+        id: drift
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/check-production-drift.mjs --tree released
+
+  alert:
+    name: Failure alert
+    needs: check
+    if: ${{ !cancelled() }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/run-alert.yml
+    with:
+      outcome: ${{ needs.check.result }}
+      title: Production is behind main, or could not be read (WEB-CI-042)
+      summary: "${{ needs.check.outputs.reason || 'Unavailable - the check stopped before it read production, so read the log.' }} Migrations are applied with `supabase db push`; functions are deployed by running deploy-edge-functions.yml with their names."

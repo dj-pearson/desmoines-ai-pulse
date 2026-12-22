@@ -11,6 +11,8 @@ import { describe, it, expect } from 'vitest';
 import {
   providerLabel,
   resolveReservation,
+  checkReservationLink,
+  RESERVATION_PROVIDERS,
   safeWebUrl,
   takesReservations,
   telHref,
@@ -218,5 +220,55 @@ describe('unsafe URLs never become links', () => {
 
   it('does not count an unsafe reservation_url as evidence', () => {
     expect(takesReservations({ reservation_url: 'javascript:alert(1)' })).toBe(false);
+  });
+});
+
+describe('checkReservationLink (WEB-FEAT-105)', () => {
+  it.each([
+    ['https://www.opentable.com/r/alba-des-moines', 'opentable'],
+    ['https://resy.com/cities/des-moines-ia/venues/x', 'resy'],
+    ['https://widgets.resy.com/?venueId=1', 'resy'],
+    ['www.exploretock.com/x', 'tock'],
+    ['https://www.yelp.com/reservations/alba-des-moines', 'yelp'],
+    ['https://www.sevenrooms.com/reservations/x', 'sevenrooms'],
+  ])('names the provider from the host: %s', (raw, provider) => {
+    expect(checkReservationLink(raw)).toMatchObject({ ok: true, provider });
+  });
+
+  it('only offers providers the database CHECK accepts', () => {
+    const r = checkReservationLink('https://book.example.com/x', { confirmedDirect: true });
+    expect(r).toEqual({ ok: true, url: 'https://book.example.com/x', provider: 'direct' });
+    expect(RESERVATION_PROVIDERS).toContain('direct');
+  });
+
+  it.each([
+    'https://www.opentable.com/',
+    'https://www.yelp.com/biz/alba-des-moines',
+    'javascript:alert(1)',
+    'call us',
+  ])('refuses %s, and a confirmation does not help', (raw) => {
+    expect(checkReservationLink(raw, { confirmedDirect: true })).toMatchObject({ ok: false, needsConfirm: false });
+  });
+
+  it.each(['https://opentable.com.evil.example/r/x', 'https://notresy.com/x'])('does not take %s for a platform', (raw) => {
+    expect(checkReservationLink(raw)).toMatchObject({ ok: false, needsConfirm: true });
+  });
+
+  it("takes a page on the restaurant's own site as direct, but not its home page or a stranger's", () => {
+    const website = 'http://www.albadsm.com/';
+    expect(checkReservationLink('https://albadsm.com/reserve', { website })).toMatchObject({ ok: true, provider: 'direct' });
+    expect(checkReservationLink('https://book.albadsm.com/x', { website })).toMatchObject({ ok: true, provider: 'direct' });
+    expect(checkReservationLink('https://albadsm.com/', { website })).toMatchObject({ ok: false, needsConfirm: true });
+    expect(checkReservationLink('https://other.com/reserve', { website })).toMatchObject({ ok: false, needsConfirm: true });
+  });
+
+  it('a Facebook profile listed as the website does not make every Facebook link their own', () => {
+    expect(
+      checkReservationLink('https://www.facebook.com/someone-else/book', { website: 'https://www.facebook.com/alba' }),
+    ).toMatchObject({ ok: false, needsConfirm: true });
+  });
+
+  it('clears both columns for empty text', () => {
+    expect(checkReservationLink('  ')).toEqual({ ok: true, url: null, provider: null });
   });
 });

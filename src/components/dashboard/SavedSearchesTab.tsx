@@ -152,7 +152,7 @@ export function SavedSearchesTab() {
           <p className="rounded-lg border p-3 text-sm">
             Alerts paused: email alerts come with an Insider plan, and your account
             doesn't have one right now.{" "}
-            <Link to="/pricing" className="font-medium text-primary underline underline-offset-4">
+            <Link to="/pricing?from=create_alerts" className="font-medium text-primary underline underline-offset-4">
               See plans
             </Link>
           </p>

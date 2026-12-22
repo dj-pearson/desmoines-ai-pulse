@@ -503,9 +503,9 @@ Rate-limited responses return `429 Too Many Requests` with `Retry-After` header.
 - **Method**: POST
 - **Auth**: JWT
 - **Rate Limit**: Default
-- **Description**: Generates affiliate tracking URLs for hotel booking links.
-- **Request**: `{ hotel_id: string, platform: "booking" | "hotels" }`
-- **Response**: `{ affiliate_url: string }`
+- **Description**: Writes `hotels.affiliate_url` as an impact.com link to each hotel's own page. Brands and the `HOTEL_IMPACT_LINK_<BRAND>` secrets are listed in `supabase/functions/_shared/hotelAffiliates.ts`; a brand with no secret is skipped.
+- **Request**: `{ hotel_ids?: string[], hotel_id?: string, brand_parent?: string }` (admin only)
+- **Response**: `{ updated: number, skipped: number, results: object[], configured_brands: string[], unconfigured_brands: string[] }`
 
 ---
 

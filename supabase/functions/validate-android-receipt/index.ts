@@ -37,6 +37,7 @@ import {
   isOwnershipEnforced,
 } from '../_shared/googleOwnership.ts';
 import { buildGoogleReceiptRow, googleReceiptState } from '../_shared/googleSubscriptionRow.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -181,7 +182,7 @@ serve(async (req) => {
     // -----------------------------------------------------------------------
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      serviceKey()
     );
 
     const authHeader = req.headers.get('Authorization');

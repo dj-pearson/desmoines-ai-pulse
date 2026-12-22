@@ -52,6 +52,7 @@ import {
   isEventStillOn,
   isRestaurantOpenForBusiness,
 } from '../_shared/sponsoredPickFilters.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 type Surface = 'ask_pulse' | 'surprise_me' | 'trip_planner';
 const VALID_SURFACES: Surface[] = ['ask_pulse', 'surprise_me', 'trip_planner'];
@@ -86,7 +87,7 @@ serve(async (req) => {
   if (!rl.success && rl.response) return addRateLimitHeaders(rl.response, rl);
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  const serviceKey = resolveServiceKey();
   if (!supabaseUrl || !serviceKey) {
     return json({ error: 'Server configuration error' }, 500);
   }

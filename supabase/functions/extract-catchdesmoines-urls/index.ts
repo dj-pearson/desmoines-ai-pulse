@@ -8,6 +8,11 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scrapeUrl } from "../_shared/scraper.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
+import {
+  extractExternalUrlFallback,
+  extractVisitWebsiteUrl,
+} from "../_shared/domain-adapters/catchdesmoinesParse.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -22,24 +27,6 @@ interface ExtractResponse {
   updated: Array<{ eventId: string; oldUrl: string; newUrl: string }>;
   skipped: Array<{ eventId: string; reason: string }>;
 }
-
-// Domains to exclude from Visit Website URLs - matches firecrawl-scraper
-const EXCLUDED_DOMAINS = [
-  "catchdesmoines.com",
-  "simpleview",
-  "facebook.com",
-  "twitter.com",
-  "instagram.com",
-  "youtube.com",
-  "vimeo.com",
-  "google.com",
-  "googleapis.com",
-  "cloudflare",
-  "doubleclick",
-  "mailto:",
-  "tel:",
-  "#",
-];
 
 /**
  * Check if a URL is a valid CatchDesMoines event detail page URL
@@ -220,178 +207,14 @@ async function extractVisitWebsiteFromDetailPage(
     const html = result.html;
     console.log(`✅ Scraped ${html.length} chars from detail page`);
 
-    // Check if URL is excluded
-    const isExcluded = (url: string) =>
-      EXCLUDED_DOMAINS.some(d => url.toLowerCase().includes(d.toLowerCase()));
-
-    // Debug: Log a sample of the HTML around "Website" text to understand structure
-    const websiteTextIndex = html.indexOf('Website');
-    if (websiteTextIndex > -1) {
-      const contextStart = Math.max(0, websiteTextIndex - 200);
-      const contextEnd = Math.min(html.length, websiteTextIndex + 200);
-      console.log(`🔍 DEBUG: HTML around "Website" text:\n${html.substring(contextStart, contextEnd)}`);
-    } else {
-      console.log(`🔍 DEBUG: No "Website" text found in HTML`);
-    }
-
-    // Also check for "website" lowercase
-    const websiteLowerIndex = html.toLowerCase().indexOf('website');
-    if (websiteLowerIndex > -1 && websiteLowerIndex !== websiteTextIndex) {
-      const contextStart = Math.max(0, websiteLowerIndex - 200);
-      const contextEnd = Math.min(html.length, websiteLowerIndex + 200);
-      console.log(`🔍 DEBUG: HTML around "website" (lowercase):\n${html.substring(contextStart, contextEnd)}`);
-    }
-
-    // Multiple regex patterns to find the Visit Website link
-    // The actual HTML structure is:
-    // <a href="URL" target="_blank" class="action-item"><i ...></i>Visit Website</a>
-    const patterns = [
-      // Pattern 1: EXACT match for CatchDesMoines structure (href before class)
-      // <a href="URL" target="_blank" class="action-item">...Visit Website...</a>
-      /<a\s+href=["']([^"']+)["'][^>]*class=["']action-item["'][^>]*>[\s\S]*?Visit\s*Website[\s\S]*?<\/a>/gi,
-
-      // Pattern 2: Class before href variant
-      /<a\s+class=["']action-item["'][^>]*href=["']([^"']+)["'][^>]*>[\s\S]*?Visit\s*Website[\s\S]*?<\/a>/gi,
-
-      // Pattern 3: Simple - any link with "Visit Website" text (most permissive)
-      /<a\s[^>]*href=["']([^"']+)["'][^>]*>(?:[^<]*<[^>]*>)*[^<]*Visit\s*Website[^<]*(?:<[^>]*>[^<]*)*<\/a>/gi,
-
-      // Pattern 4: href with target="_blank" (external links)
-      /<a\s+href=["']([^"']+)["']\s+target=["']_blank["'][^>]*>[\s\S]*?Visit\s*Website[\s\S]*?<\/a>/gi,
-
-      // Pattern 5: Look for action-item class and extract href (two-step approach)
-      /<a[^>]+class=["'][^"']*action-item[^"']*["'][^>]+href=["']([^"']+)["'][^>]*>/gi,
-
-      // Pattern 6: Reverse - href then action-item class
-      /<a[^>]+href=["']([^"']+)["'][^>]+class=["'][^"']*action-item[^"']*["'][^>]*>/gi,
-    ];
-
-    for (let i = 0; i < patterns.length; i++) {
-      const pattern = patterns[i];
-      // Reset lastIndex for global regex
-      pattern.lastIndex = 0;
-      let match;
-      while ((match = pattern.exec(html)) !== null) {
-        let url = match[1]?.trim();
-        if (!url) continue;
-
-        // Normalize URL
-        if (url.startsWith("//")) {
-          url = `https:${url}`;
-        } else if (url.startsWith("/")) {
-          url = `https://www.catchdesmoines.com${url}`;
-        }
-
-        // Must be http/https
-        if (!url.startsWith("http")) continue;
-
-        // Skip excluded domains
-        if (isExcluded(url)) {
-          console.log(`⏭️ Skipping excluded URL (pattern ${i + 1}): ${url}`);
-          continue;
-        }
-
-        console.log(`✅ Found Visit Website URL (pattern ${i + 1}): ${url}`);
-        return url;
-      }
-    }
-
-    // Fallback 1: Look for any external URL in anchor tags on the page
-    // Find all anchor hrefs and look for external ones
-    const allLinksPattern = /<a[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>/gi;
-    const externalUrls: string[] = [];
-    let linkMatch;
-    while ((linkMatch = allLinksPattern.exec(html)) !== null) {
-      const url = linkMatch[1]?.trim();
-      if (url && !isExcluded(url)) {
-        externalUrls.push(url);
-      }
-    }
-
-    // Priority domains for event-specific URLs (tickets, registration, etc.)
-    const priorityDomains = [
-      'eventbrite', 'ticketmaster', 'tickets', 'register', 'signup', 'rsvp',
-      'axs.com', 'ticketfly', 'seetickets', 'stubhub', 'vivid', 'seatgeek',
-      'etix', 'showclix', 'eventeny', 'universe.com', 'dice.fm', 'goelevent',
-      'godrakebulldogs', 'iowaeventscenter', 'wellsfargoarena', 'prairimeadows'
-    ];
-
-    if (externalUrls.length > 0) {
-      console.log(`🔍 DEBUG: Found ${externalUrls.length} external URLs on page:`);
-      externalUrls.slice(0, 10).forEach((url, i) => {
-        console.log(`   ${i + 1}. ${url}`);
-      });
-
-      // First priority: Look for event/ticket-specific URLs
-      for (const url of externalUrls) {
-        const urlLower = url.toLowerCase();
-        if (priorityDomains.some(d => urlLower.includes(d))) {
-          console.log(`✅ Found priority external URL: ${url}`);
-          return url;
-        }
-      }
-    } else {
-      console.log(`🔍 DEBUG: No external URLs in anchor tags`);
-    }
-
-    // Fallback 2: Check for weburl/ticketUrl in embedded JSON
-    // Note: weburl often contains venue website (like drake.edu), not event-specific URLs
-    // So we prioritize ticketUrl, eventUrl, linkUrl first
-    const weburlPatterns = [
-      // High priority: Event-specific URL fields
-      { pattern: /["']ticketUrl["']\s*:\s*["'](https?:\/\/[^"']+)["']/gi, name: 'ticketUrl' },
-      { pattern: /["']eventUrl["']\s*:\s*["'](https?:\/\/[^"']+)["']/gi, name: 'eventUrl' },
-      { pattern: /["']linkUrl["']\s*:\s*["'](https?:\/\/[^"']+)["']/gi, name: 'linkUrl' },
-      { pattern: /["']externalUrl["']\s*:\s*["'](https?:\/\/[^"']+)["']/gi, name: 'externalUrl' },
-      // Lower priority: General website fields (might be venue website, not event-specific)
-      { pattern: /["']weburl["']\s*:\s*["'](https?:\/\/[^"']+)["']/gi, name: 'weburl' },
-      { pattern: /["']web_url["']\s*:\s*["'](https?:\/\/[^"']+)["']/gi, name: 'web_url' },
-      { pattern: /["']website_url["']\s*:\s*["'](https?:\/\/[^"']+)["']/gi, name: 'website_url' },
-    ];
-
-    // Collect all JSON URLs
-    const jsonUrls: { url: string; field: string }[] = [];
-    for (const { pattern, name } of weburlPatterns) {
-      pattern.lastIndex = 0;
-      let match;
-      while ((match = pattern.exec(html)) !== null) {
-        const url = match[1]?.trim();
-        if (url && !isExcluded(url)) {
-          jsonUrls.push({ url, field: name });
-        }
-      }
-    }
-
-    if (jsonUrls.length > 0) {
-      console.log(`🔍 DEBUG: Found ${jsonUrls.length} URLs in JSON data:`);
-      jsonUrls.slice(0, 5).forEach(({ url, field }, i) => {
-        console.log(`   ${i + 1}. ${field}: ${url}`);
-      });
-
-      // First: Return high-priority fields (ticketUrl, eventUrl, linkUrl, externalUrl)
-      for (const { url, field } of jsonUrls) {
-        if (['ticketUrl', 'eventUrl', 'linkUrl', 'externalUrl'].includes(field)) {
-          console.log(`✅ Found ${field} in JSON: ${url}`);
-          return url;
-        }
-      }
-
-      // Second: Return weburl if it looks event-specific (contains ticket, event, etc.)
-      for (const { url, field } of jsonUrls) {
-        const urlLower = url.toLowerCase();
-        if (priorityDomains.some(d => urlLower.includes(d))) {
-          console.log(`✅ Found priority ${field} in JSON: ${url}`);
-          return url;
-        }
-      }
-
-      // Last resort: Return the first weburl (might be venue website)
-      // Only if there are NO external anchor URLs at all
-      if (externalUrls.length === 0) {
-        const firstUrl = jsonUrls[0];
-        console.log(`✅ Using ${firstUrl.field} as fallback: ${firstUrl.url}`);
-        return firstUrl.url;
-      }
+    // WEB-BE-081: the button, then the adapter's own fallbacks. This used to
+    // try six looser patterns and then any external link on the page, and wrote
+    // the cookie banner's vendor link over good detail URLs.
+    const url = extractVisitWebsiteUrl(html, detailPageUrl) ??
+      extractExternalUrlFallback(html, detailPageUrl);
+    if (url) {
+      console.log(`✅ Found event website: ${url}`);
+      return url;
     }
 
     console.log(`⚠️ No Visit Website URL found on detail page: ${detailPageUrl}`);
@@ -473,7 +296,7 @@ serve(async (req) => {
   try {
     const supabaseClient = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     if (req.method === "POST") {

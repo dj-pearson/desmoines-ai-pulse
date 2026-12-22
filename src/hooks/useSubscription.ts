@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "./useAuth";
 import { tierHasFeature } from '@/lib/premiumFeatures';
 import { handleError } from "@/lib/errorHandler";
+import { checkoutSource } from "@/lib/signupSource";
 import {
   IN_PLACE_PLAN_CHANGE_ENABLED,
   PLAN_CHANGE_PAUSED_CODE,
@@ -404,9 +405,11 @@ export function useSubscription() {
       setCheckoutError(null);
 
       try {
+        // Labels for the owner's reporting; the plan and price are the server's.
+        const source = checkoutSource(window.location.search);
         const { data, error } = await supabase.functions.invoke(
           "create-subscription-checkout",
-          { body: { planId, billingInterval } },
+          { body: { planId, billingInterval, ...(source ? { source } : {}) } },
         );
 
         let result: CheckoutResult;

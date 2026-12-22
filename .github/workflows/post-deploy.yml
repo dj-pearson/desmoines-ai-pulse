@@ -1,0 +1,94 @@
+# Post-deploy check of the live site (WEB-OPS-037)
+#
+# Cloudflare Pages builds main by itself, so no workflow step runs after a deploy.
+# A build can succeed and serve a broken page: the redirect loop of 2026-08-29
+# did. Cloudflare reports each finished build as a check run named "Cloudflare
+# Pages" with the deployment id as its external_id, and that starts this.
+#
+# A failed build is reported too. Production then still serves the build before
+# it, so there is nothing to roll back.
+#
+# CHECKOUT: GitHub runs check_run workflows from the default branch, so both this
+# file and the scripts come from develop. That is wanted: they judge the live
+# site, not released code, and need no release to take effect.
+#
+# Pull request and develop previews finish as check runs as well; the job is
+# skipped for them, which costs nothing. The daily rebuild runs the same check in
+# prerender-rebuild.yml, which waits for its own build. If Cloudflare reports a
+# deploy-hook build as a check run too, a bad one opens both issues.
+
+name: Post-deploy check
+
+on:
+  check_run:
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Check the live site
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' || (
+      github.event.check_run.app.slug == 'cloudflare-workers-and-pages' &&
+      github.event.check_run.check_suite.head_branch == 'main' &&
+      contains(fromJSON('["success", "failure", "timed_out"]'), github.event.check_run.conclusion)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      reason: ${{ steps.build.outputs.reason || steps.site.outputs.reason }}
+      rollback: ${{ steps.rollback.outputs.rollback }}
+    env:
+      DEPLOYMENT: ${{ github.event.check_run.external_id }}
+    steps:
+      - name: Stop if the build failed
+        id: build
+        if: github.event_name == 'check_run' && github.event.check_run.conclusion != 'success'
+        env:
+          COMMIT: ${{ github.event.check_run.head_sha }}
+          LOG: ${{ github.event.check_run.details_url }}
+        run: |
+          reason="The Cloudflare Pages build of ${COMMIT} failed (deployment ${DEPLOYMENT}), so the site still serves the build before it. Log: ${LOG}"
+          echo "reason=${reason}" >> "$GITHUB_OUTPUT"
+          echo "::error::${reason}"
+          exit 1
+
+      - name: Check out the scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Request the live site
+        id: site
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: node scripts/check-live-site.mjs --retry-after 60
+
+      - name: Find the deployment to go back to
+        id: rollback
+        if: failure() && steps.site.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: node scripts/find-rollback-target.mjs pages "${DEPLOYMENT}"
+
+  alert:
+    name: Failure alert
+    needs: probe
+    if: ${{ !cancelled() && needs.probe.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/run-alert.yml
+    with:
+      outcome: ${{ needs.probe.result }}
+      title: The last production deploy is broken or did not build (WEB-OPS-037)
+      summary: "${{ needs.probe.outputs.reason || 'Unavailable - the run stopped before it could judge the site, so read the log.' }} ${{ needs.probe.outputs.rollback }}"
+      assignee: ${{ github.repository_owner }}

@@ -22,7 +22,7 @@ vi.mock("@/integrations/supabase/client", () => {
       return b;
     };
     b.in = () =>
-      Promise.resolve({ data: table === "restaurants" ? [{ id: "r1", name: "Zombie Burger", website: "https://zombieburger.com" }] : [], error: null });
+      Promise.resolve({ data: table === "known_venues" ? [{ id: "k1", name: "Hoyt Sherman Place", website: "https://hoytsherman.org" }] : table === "restaurants" ? [{ id: "r1", name: "Zombie Burger", website: "https://zombieburger.com" }] : [], error: null });
     b.order = () => Promise.resolve({ data: claims.filter((c) => c.status === status), error: null });
     return b;
   }
@@ -121,5 +121,39 @@ describe("BusinessClaimsManager", () => {
     expect(rpc).toHaveBeenCalledWith("revoke_business_claim", { p_claim_id: "v1", p_reason: "Sold in November" });
     expect(invoke).toHaveBeenCalledWith("notify-business-claim", { body: { claimId: "v1", decision: "revoked" } });
     expect(toast.success).toHaveBeenCalledWith("Owner removed. The claimant was emailed.");
+  });
+
+  // LEAP-003: approving a venue owner is what lets their events skip the queue.
+  const venue = { ...base, listing_type: "venue", listing_id: "k1" };
+
+  it("a pending venue claim says what approving grants, and links to no page that doesn't exist", async () => {
+    claims.push({ ...venue, id: "vp", status: "pending" });
+    render(<BusinessClaimsManager />);
+
+    expect(await screen.findByText(/publish events at Hoyt Sherman Place without review/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /open the listing/i })).not.toBeInTheDocument();
+  });
+
+  it("a domain-verified venue owner needs an admin's approval to publish directly", async () => {
+    claims.push({ ...venue, id: "vd", status: "verified", method: "email_domain", matched_domain: "hoytsherman.org" });
+    const user = userEvent.setup();
+    render(<BusinessClaimsManager />);
+
+    await user.click(await screen.findByRole("tab", { name: /verified owners/i }));
+    await user.click(await screen.findByRole("button", { name: /approve for direct publishing/i }));
+
+    await waitFor(() =>
+      expect(rpc).toHaveBeenCalledWith("review_business_claim", { p_claim_id: "vd", p_approve: true, p_notes: null }),
+    );
+  });
+
+  it("an approved venue owner is shown as publishing, with nothing left to approve", async () => {
+    claims.push({ ...venue, id: "va", status: "verified", method: "admin" });
+    const user = userEvent.setup();
+    render(<BusinessClaimsManager />);
+
+    await user.click(await screen.findByRole("tab", { name: /verified owners/i }));
+    expect(await screen.findByText("Publishes events at this venue without review.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument();
   });
 });

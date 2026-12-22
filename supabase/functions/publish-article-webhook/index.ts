@@ -17,6 +17,7 @@ import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { validateURLForSSRFResolved, type SSRFValidationOptions } from "../_shared/validation.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { safeFetch, UnsafeFetchError } from "../_shared/fetchGuard.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 /**
  * Webhook signature (WEB-BE-009).
@@ -117,7 +118,7 @@ serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+    const supabaseServiceKey = serviceKey();
     const supabaseClient = createClient(supabaseUrl, supabaseServiceKey);
 
     // Get article data

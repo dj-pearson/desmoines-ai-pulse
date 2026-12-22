@@ -18,6 +18,7 @@ import { checkRateLimitPersistent, addRateLimitHeaders } from "../_shared/rateLi
 import { scrubPii, errorSignature } from "../_shared/scrubPii.ts";
 import { classifyCaller, expectedSecrets, isMachineCaller, presentedCredentials } from "../_shared/callerKind.ts";
 import { resolveErrorUserId, resolveSource, shouldVerifyBearer } from "../_shared/errorPolicy.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...headers, "Content-Type": "application/json" } });
@@ -58,7 +59,7 @@ Deno.serve(async (req) => {
   const signature = await errorSignature(component, action, message);
 
   try {
-    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey());
 
     // user_id comes from a verified session, or from a machine caller's word;
     // an anonymous caller's userId is dropped (WEB-SEC-063). A token that fails

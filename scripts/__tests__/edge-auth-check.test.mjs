@@ -86,6 +86,20 @@ console.log('a guard named only in a comment does not count');
   ck('flags the function', flags(r, 'prose'), r.out);
 }
 
+console.log('a function that gets the key from serviceKey() is in scope, under any local name');
+{
+  const helper = (names) => `import { ${names} } from "../_shared/supabaseKeys.ts";\n`;
+  const r = sweep({
+    'plain/index.ts': helper('serviceKey') + 'const db = createClient(url, serviceKey());\n',
+    'alias/index.ts':
+      helper('publicKey, serviceKey as resolveServiceKey') + 'const db = createClient(url, resolveServiceKey());\n',
+    'low/index.ts': helper('publicKey') + 'const db = createClient(url, publicKey());\n',
+  });
+  ck('flags plain', flags(r, 'plain'), r.out);
+  ck('flags alias', flags(r, 'alias'), r.out);
+  ck('leaves a publicKey() client alone', !flags(r, 'low'), r.out);
+}
+
 console.log('a function without the service role is out of scope');
 {
   const r = sweep({

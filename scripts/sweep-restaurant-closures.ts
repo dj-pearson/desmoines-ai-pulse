@@ -41,6 +41,7 @@ import {
   pickConfidentPlace,
   placeLookupQuery,
 } from "../supabase/functions/_shared/placeLookup.ts";
+import { supabaseKeyHeaders } from "./lib/supabaseKeyHeaders.mjs";
 
 const OUT_DIR = resolve(process.cwd(), "scripts/content-backups/ops-026");
 const PROGRESS = resolve(OUT_DIR, "progress.json");
@@ -142,7 +143,7 @@ async function readAllRestaurants(url: string, key: string): Promise<RestaurantR
   for (let from = 0; ; from += page) {
     const res = await fetch(
       `${url}/rest/v1/restaurants?select=id,name,location,status,business_status,google_place_id,is_merged&order=id.asc`,
-      { headers: { apikey: key, Authorization: `Bearer ${key}`, Range: `${from}-${from + page - 1}` } },
+      { headers: { ...supabaseKeyHeaders(key), Range: `${from}-${from + page - 1}` } },
     );
     if (!res.ok) throw new Error(`Could not read restaurants (HTTP ${res.status}); refusing to report on a partial table.`);
     const batch = (await res.json()) as RestaurantRow[];
@@ -248,8 +249,7 @@ async function applyReport(reportPath: string): Promise<void> {
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
   const report = JSON.parse(readFileSync(resolve(reportPath), "utf8")) as { lines: SweepLine[] };
   const headers = {
-    apikey: key,
-    Authorization: `Bearer ${key}`,
+    ...supabaseKeyHeaders(key),
     "Content-Type": "application/json",
     Prefer: "return=minimal",
   };

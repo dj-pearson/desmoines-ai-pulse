@@ -73,6 +73,7 @@ are relative to the seeded URL.
 | DM Community Playhouse | `/` (root!) | `tribeEvents.ts` → `venueProfile.ts` | root → `/shows/` → production detail | TIER 3 - no cheap strategy. Listing fetched fine (362KB), 23 detail link(s), 0 events |
 | Theater Des Moines | `/events/` | `tribeEvents.ts` → `venueProfile.ts` | list → detail | OK `listing-jsonld` - 84 events, 84 dated, 84 own-url, 8 image |
 | Horizon Events Center | `/upcoming-events/` | `tribeEvents.ts` → `venueProfile.ts` | list → detail | OK `tribe-rest` - 7 events, 7 dated, 7 own-url, 7 image |
+| Botanical Garden, Art Center, Living History Farms | `/events/`, `/calendar/`, `/events/` | `tribeEvents.ts` | REST | OK `tribe-rest`, read live 2026-12-21. Other venues checked: [VENUE_FEED_RANKING.md](VENUE_FEED_RANKING.md) |
 | Wooly's / First Fleet | `/first-fleet-venues/woolys` | `venueProfile.ts` | venue page → `/events` → `/events/detail/<slug>` | TIER 3 - no cheap strategy. Listing fetched fine (47KB), 6 detail link(s), 0 events |
 | Iowa Wild | `/games` | `venueProfile.ts` | list → detail, home-only | TIER 3 - no cheap strategy. Listing fetched fine (167KB), 0 detail link(s), 0 events |
 | Iowa Wolves | `/schedule?month=3` | `venueProfile.ts` | list → detail, home-only | TIER 3 - no cheap strategy. Listing fetched fine (105KB), 0 detail link(s), 0 events |

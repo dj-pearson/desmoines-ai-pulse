@@ -1,0 +1,111 @@
+# Weekly restore drill (WEB-OPS-031)
+# Restores the newest off-platform backup into a throwaway Postgres on the
+# runner and compares table and row counts with the ones recorded at dump time.
+# agent-backup-verify reads this workflow's last success from the GitHub API, so
+# renaming the file breaks it (supabase/functions/_shared/restoreDrill.ts).
+#
+# This repo is public. Never print or upload the Postgres log here: a failed
+# COPY writes the row it failed on into it.
+
+name: Database Restore Drill
+
+on:
+  schedule:
+    - cron: '23 10 * * 0' # Sundays 10:23 UTC, two hours after that day's backup
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: database-restore-drill
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    name: Restore the newest backup
+    runs-on: ubuntu-latest
+    # Holds the private age key and a read-only bucket key. Separate from
+    # Backup, so the job with the production connection can't open old dumps.
+    environment: Backup Drill
+    timeout-minutes: 60
+    steps:
+      # Same refs as database-backup.yml: released code on schedule, the chosen
+      # branch on a manual run.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'main' || github.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install Postgres 17, PostGIS, pgvector and age
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-17 postgresql-17-postgis-3 postgresql-17-pgvector age
+
+      - name: Start a scratch server
+        run: |
+          bin=/usr/lib/postgresql/17/bin
+          "$bin/initdb" -D "$RUNNER_TEMP/pg" -U postgres --auth=trust > /dev/null
+          "$bin/pg_ctl" -D "$RUNNER_TEMP/pg" -l "$RUNNER_TEMP/pg.log" -w \
+            -o "-p 55432 -k $RUNNER_TEMP -c listen_addresses=127.0.0.1" start
+
+      - name: Restore and compare
+        env:
+          PG_BIN_DIR: /usr/lib/postgresql/17/bin
+          RESTORE_DB_URL: postgresql://postgres@127.0.0.1:55432/postgres
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_S3_REGION: ${{ secrets.BACKUP_S3_REGION }}
+          BACKUP_AGE_IDENTITY: ${{ secrets.BACKUP_AGE_IDENTITY }}
+        run: |
+          if [ ! -f scripts/db-backup.mjs ]; then
+            echo "::error::scripts/db-backup.mjs is not on main yet. It arrives with the next release; until then start this workflow by hand from develop."
+            exit 1
+          fi
+          node scripts/db-backup.mjs drill
+
+      # Opens a few files from each bucket. Runs after a failed restore too, so
+      # one run reports on both halves of the backup.
+      - name: Open a sample of the storage files
+        if: ${{ !cancelled() }}
+        env:
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_S3_REGION: ${{ secrets.BACKUP_S3_REGION }}
+          BACKUP_AGE_IDENTITY: ${{ secrets.BACKUP_AGE_IDENTITY }}
+        run: |
+          if [ ! -f scripts/storage-backup.mjs ]; then
+            echo "::error::scripts/storage-backup.mjs is not on main yet. It arrives with the next release; until then start this workflow by hand from develop."
+            exit 1
+          fi
+          node scripts/storage-backup.mjs drill
+
+      - name: Last successful drill
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/database-restore-drill.yml/runs?status=success&per_page=1" \
+            --jq '.workflow_runs[0].updated_at // "never"') || last="Unavailable - the GitHub API read failed"
+          echo "Last successful drill before this run: $last" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  alert:
+    name: Failure alert
+    needs: drill
+    if: ${{ always() }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/run-alert.yml
+    with:
+      outcome: ${{ needs.drill.result }}
+      title: Database restore drill is failing (WEB-OPS-031)
+      summary: 'The newest off-platform backup is not proven to restore. The Restore and compare step, or the storage sample step, names the reason; if it lists secrets, see docs/PRODUCTION_RUNBOOK.md 4.2.'

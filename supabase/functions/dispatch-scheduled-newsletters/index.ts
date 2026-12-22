@@ -34,6 +34,7 @@ import {
   type NewsletterRecipient,
   toAttempted,
 } from "../_shared/newsletterDispatch.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const FROM_ADDRESS =
   Deno.env.get("NEWSLETTER_FROM")
@@ -186,7 +187,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      serviceKey(),
     );
 
     // Reclaim campaigns stranded in 'sending' by a crashed/timed-out prior run

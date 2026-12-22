@@ -31,6 +31,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { PAGE_TYPES } from "../_shared/pseoTaxonomy.ts";
+import { serviceKey, supabaseKeyHeaders } from "../_shared/supabaseKeys.ts";
 import { allQueueRows, buildQueueRows, screenQueueItem } from "./queue.ts";
 
 const corsHeaders = {
@@ -105,7 +106,7 @@ serve(async (req) => {
 
   // ── Supabase client ───────────────────────────────────────────────────────
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const supabaseKey = serviceKey();
 
   if (!supabaseUrl || !supabaseKey) {
     return jsonResponse({ error: "Supabase env vars not configured" }, 500);
@@ -270,8 +271,7 @@ serve(async (req) => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${supabaseKey}`,
-          apikey: supabaseKey,
+          ...supabaseKeyHeaders(supabaseKey),
         },
         body: JSON.stringify({
           ...verdict.body,

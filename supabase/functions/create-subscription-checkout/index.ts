@@ -10,7 +10,9 @@
  * - Rate limited per IP and per user; every 429 carries CORS headers
  * - Validates plan existence in database
  *
- * Request: { planId, billingInterval?, preview?, confirm? }
+ * Request: { planId, billingInterval?, preview?, confirm?, source? }
+ *   source          { from?, utm_source?, utm_medium?, utm_campaign? }: labels
+ *                   for reporting, never read by the plan or price decision.
  *   preview: true   a plan change returns a quote and changes nothing.
  *   confirm: true   a plan change the member has seen a quote for: upgrades
  *                   are invoiced now, downgrades are scheduled for period end.
@@ -24,7 +26,13 @@ import { handleCors, getCorsHeaders, isOriginAllowed, addCorsHeaders } from "../
 import { checkRateLimit, checkRateLimitPersistent, addRateLimitHeaders } from "../_shared/rateLimit.ts";
 import { trialPeriodDays } from "../_shared/trialEligibility.ts";
 import { getSiteUrl } from "../_shared/siteUrl.ts";
+import {
+  resolveSubscriptionSource,
+  sourceKeySuffix,
+  sourceMetadata,
+} from "../_shared/signupSource.ts";
 import { decideCheckout, quoteFromUpcoming, type PlanChangeQuote } from "./decision.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 serve(async (req) => {
   // Handle CORS preflight
@@ -60,7 +68,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // Authenticate user
@@ -578,9 +586,25 @@ serve(async (req) => {
       priorStripeSubscriptionCount,
     });
 
+    // WEB-ADS-042. The account's own source is the fallback: what the sign-up
+    // form put in the metadata, else what a Google or Apple sign-up recorded.
+    // The read is best effort, and fails until 20261221150010 is applied.
+    let source = resolveSubscriptionSource(body.source, user.user_metadata?.signup_source);
+    if (!source.utm_source && !source.utm_campaign) {
+      const { data: signup, error: signupError } = await supabase
+        .from("profiles")
+        .select("utm_source:signup_utm_source, utm_medium:signup_utm_medium, utm_campaign:signup_utm_campaign")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (signupError) console.warn("[create-subscription-checkout] sign-up source not read:", signupError.message);
+      else source = resolveSubscriptionSource(body.source, signup);
+    }
+    const labels = sourceMetadata(source);
+    const fromParam = source.paywall_feature ? `&from=${source.paywall_feature}` : "";
+
     // Build success and cancel URLs (siteUrl is declared above)
-    const successUrl = `${siteUrl}/subscription/success?session_id={CHECKOUT_SESSION_ID}`;
-    const cancelUrl = `${siteUrl}/pricing?canceled=true`;
+    const successUrl = `${siteUrl}/subscription/success?session_id={CHECKOUT_SESSION_ID}${fromParam}`;
+    const cancelUrl = `${siteUrl}/pricing?canceled=true${fromParam}`;
 
     // Create checkout session options
     const sessionOptions: Stripe.Checkout.SessionCreateParams = {
@@ -600,6 +624,7 @@ serve(async (req) => {
       success_url: successUrl,
       cancel_url: cancelUrl,
       metadata: {
+        ...labels,
         userId: user.id,
         planId: planId,
         planName: plan.name,
@@ -607,6 +632,7 @@ serve(async (req) => {
       },
       subscription_data: {
         metadata: {
+          ...labels,
           userId: user.id,
           planId: planId,
           planName: plan.name,
@@ -633,7 +659,8 @@ serve(async (req) => {
     // A double click, or two tabs, inside the same minute gets the SAME
     // session back instead of a second one.
     const idempotencyKey =
-      `sub-checkout:${user.id}:${planId}:${billingInterval}:${Math.floor(Date.now() / 60_000)}`;
+      `sub-checkout:${user.id}:${planId}:${billingInterval}:${Math.floor(Date.now() / 60_000)}` +
+      await sourceKeySuffix(source);
     const session = await stripe.checkout.sessions.create(sessionOptions, { idempotencyKey });
 
     // Every OTHER open subscription checkout for this customer is expired, so

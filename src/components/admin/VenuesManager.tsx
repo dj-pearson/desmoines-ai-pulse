@@ -52,6 +52,7 @@ import {
 } from "@/hooks/useKnownVenues";
 import { createLogger } from '@/lib/logger';
 import { SafeExternalLink } from "@/components/SafeExternalLink";
+import { UnmatchedVenuesReport } from "@/components/admin/UnmatchedVenuesReport";
 
 const log = createLogger('VenuesManager');
 
@@ -968,6 +969,8 @@ export default function VenuesManager() {
           </Button>
         </div>
       </div>
+
+      <UnmatchedVenuesReport venues={venues ?? []} />
 
       {/* Venues Table */}
       <Card>

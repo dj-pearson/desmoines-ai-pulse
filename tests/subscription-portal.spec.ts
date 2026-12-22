@@ -320,8 +320,8 @@ test.describe('/subscription (pricing plan WP3)', () => {
     await page.goto('/subscription', { waitUntil: 'domcontentloaded' });
     const root = portal(page);
     await expect(root.getByRole('heading', { level: 2, name: 'Free' })).toBeVisible({ timeout: 20_000 });
-    await expect(root.getByRole('link', { name: /see insider/i })).toHaveAttribute('href', '/pricing?plan=insider');
-    await expect(root.getByRole('link', { name: /see vip/i })).toHaveAttribute('href', '/pricing?plan=vip');
+    await expect(root.getByRole('link', { name: /see insider/i })).toHaveAttribute('href', '/pricing?plan=insider&from=subscription_page');
+    await expect(root.getByRole('link', { name: /see vip/i })).toHaveAttribute('href', '/pricing?plan=vip&from=subscription_page');
     await expect(root).not.toContainText(/early access/i);
     await expect(root.getByRole('tab')).toHaveCount(0);
 

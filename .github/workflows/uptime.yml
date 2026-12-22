@@ -1,0 +1,128 @@
+# Uptime (WEB-OPS-032)
+#
+# Checks production from outside it. The other uptime monitor,
+# agent-uptime-monitor, is an edge function fired by pg_cron that mails through
+# an edge function, so it goes quiet in exactly the outage it exists to report.
+# This runs on GitHub and alerts through a GitHub issue assigned to the owner,
+# which GitHub mails and pushes itself.
+#
+# WHAT IT ASKS. scripts/check-live-site.mjs reads /, /events, /restaurants, one
+# event, one restaurant, the sitemaps, a PostgREST query and version-check, and
+# fails on an empty list as well as on an error. Then the dead-man check: no
+# event added for 36 hours means the crawler did not run or added nothing. In the
+# three months to 2026-12-21 the longest gap between inserts was 26 hours.
+#
+# TWO FAILURES. A failed pass is repeated after 5 minutes in the same run. Only a
+# second failure turns the run red, so a red run is an outage of 5 minutes or more.
+#
+# CHECKOUT: the commit this file came from (develop on a schedule), not main. It
+# judges the live site, not released code, so it needs no release to take effect.
+#
+# COST: 48 runs a day of about a minute, so about 1,500 minutes a month, plus a
+# minute per alert and 6 per failed run. This repository is public, so GitHub
+# does not bill them. If it goes private, `7 * * * *` halves it.
+#
+# NEGATIVE CONTROL: run it by hand with also_path = /uptime-negative-control.
+# That page does not exist, so the run goes red and opens the issue; the next
+# scheduled run closes it.
+
+name: Uptime
+
+on:
+  schedule:
+    - cron: '7,37 * * * *' # off the hour, when GitHub drops the most scheduled runs
+  workflow_dispatch:
+    inputs:
+      also_path:
+        description: 'Extra path that must answer 200. /uptime-negative-control does not exist and proves the alert works.'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Check the live site
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      site: ${{ steps.site.outcome }}
+      site_reason: ${{ steps.site.outputs.reason }}
+      data: ${{ steps.data.outcome }}
+      data_reason: ${{ steps.data.outputs.reason }}
+      open: ${{ steps.open.outputs.titles }}
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+    steps:
+      - name: Check out the script
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      # No setup-node: the script needs only fetch, which the runner's own Node
+      # has, and this runs 1,500 times a month.
+      - name: Request the live site
+        id: site
+        env:
+          ALSO: ${{ inputs.also_path }}
+        run: node scripts/check-live-site.mjs --retry-after 300 --also "${ALSO}"
+
+      - name: Check that events are still arriving
+        id: data
+        if: ${{ !cancelled() && steps.site.outcome != 'skipped' }}
+        run: node scripts/check-live-site.mjs --data-age 36
+
+      # A green run needs the alert job only when there is an issue to close.
+      # Skipping it otherwise halves the minutes.
+      - name: List open alerts
+        id: open
+        if: ${{ !cancelled() }}
+        continue-on-error: true # the site is still up; the next run closes the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          titles=$(gh api "repos/$REPO/issues?state=open&labels=agent-work&per_page=100" \
+            --jq '[.[].title | select(contains("(WEB-OPS-032)"))] | join(" | ")')
+          echo "titles=${titles}" >> "$GITHUB_OUTPUT"
+
+  # One issue each. The dead-man check can stay red for days, and it must not
+  # hold open the issue that a later outage would need to open.
+  site-alert:
+    name: Site alert
+    needs: probe
+    if: ${{ !cancelled() && (needs.probe.outputs.site != 'success' || contains(needs.probe.outputs.open, 'Production site check is failing')) }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/run-alert.yml
+    with:
+      outcome: ${{ needs.probe.outputs.site || 'failure' }}
+      title: Production site check is failing (WEB-OPS-032)
+      summary: "${{ needs.probe.outputs.site_reason && format('Two passes 5 minutes apart failed. {0}', needs.probe.outputs.site_reason) || 'Unavailable - the run stopped before it could judge the site, so read the log.' }} What to do: docs/PRODUCTION_RUNBOOK.md 5.3."
+      assignee: ${{ github.repository_owner }}
+      quiet_hours: 6
+
+  data-alert:
+    name: Data alert
+    needs: probe
+    if: ${{ !cancelled() && (needs.probe.outputs.data == 'failure' || (needs.probe.outputs.data == 'success' && contains(needs.probe.outputs.open, 'No new events are arriving'))) }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/run-alert.yml
+    with:
+      outcome: ${{ needs.probe.outputs.data }}
+      title: No new events are arriving (WEB-OPS-032)
+      summary: "${{ needs.probe.outputs.data_reason }} Start with the last event-crawler.yml run."
+      assignee: ${{ github.repository_owner }}
+      quiet_hours: 24

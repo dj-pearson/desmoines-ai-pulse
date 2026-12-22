@@ -19,6 +19,7 @@ import {
   resolveOpeningHoursSpecification,
 } from "../src/lib/restaurantHours";
 import { safeHttpUrl } from "../src/lib/safeUrl";
+import { supabaseKeyHeaders } from "../src/lib/supabaseKeyHeaders";
 import { restaurantReviewCount } from "../src/lib/googleFacts";
 import { isRestaurantPseoSlug } from "../src/pseo/restaurantAreaSlugs";
 import { isKnownPseoPath } from "../src/pseo/pseoPath";
@@ -29,6 +30,8 @@ import { findNeighborhood } from "../src/lib/neighborhoods";
 import { brandedTitle, staticPageMeta, type StaticPageMeta } from "../src/lib/staticPageMeta";
 import { hasSpecificTime } from "../src/lib/timezone";
 import { eventCentralDate, eventCentralEndDate } from "../src/lib/eventTime";
+import { movedFromDay, pickMovedEvent } from "../src/lib/movedEvent";
+import { eventStatusNotice, eventStatusOf, eventStatusSchemaUrl } from "../src/lib/eventStatus";
 import { entityNodeId, isEntityNodeKind } from "../src/lib/schemaNodeIds";
 // Dependency-free, so the Pages bundler can take it from the edge function tree;
 // og-image draws its card from the same helper, so the image and the text agree.
@@ -136,8 +139,8 @@ interface Resolved {
    */
   row?: Record<string, any>;
   /**
-   * Site path this URL should 301 to: the survivor of a merged duplicate, or
-   * the slug of a row that was asked for by its id.
+   * Site path this URL should 301 to: the survivor of a merged duplicate, the
+   * slug of a row that was asked for by its id, or an event's current day.
    */
   redirectTo?: string;
   /**
@@ -181,7 +184,7 @@ const EVENT_SHELL_COLUMNS =
 /** Rows, or null when PostgREST refused the query (bad column, outage). */
 async function sbGet(base: string, anon: string, pathAndQuery: string): Promise<any[] | null> {
   const res = await fetch(`${base}/rest/v1/${pathAndQuery}`, {
-    headers: { apikey: anon, Authorization: `Bearer ${anon}` },
+    headers: { ...supabaseKeyHeaders(anon) },
   });
   if (!res.ok) return null;
   const json = await res.json();
@@ -249,7 +252,7 @@ async function removedRestaurantOutcome(base: string, anon: string, slug: string
   try {
     const res = await fetch(`${base}/rest/v1/rpc/get_removed_restaurant`, {
       method: "POST",
-      headers: { apikey: anon, Authorization: `Bearer ${anon}`, "Content-Type": "application/json" },
+      headers: { ...supabaseKeyHeaders(anon), "Content-Type": "application/json" },
       body: JSON.stringify({ p_ref: slug }),
     });
     if (!res.ok) return { kind: "not-found" };
@@ -300,6 +303,34 @@ async function resolveRestaurant(base: string, anon: string, slug: string): Prom
   return { kind: "row", entity };
 }
 
+/**
+ * A dated event URL no row answers to, whose event has moved to another day: a
+ * 301 to where it is now (WEB-BE-082). A 400 is events.previous_days not being
+ * there yet (migration 20261224110010), which is the miss it was before; any
+ * other failure is an outage and must not be cached as a 404.
+ */
+async function movedEventOutcome(base: string, anon: string, slug: string): Promise<ResolveOutcome> {
+  const day = movedFromDay(slug);
+  if (!day) return { kind: "not-found" };
+  const res = await fetch(
+    `${base}/rest/v1/events?previous_days=cs.{${day}}&is_hidden=not.is.true&is_merged=not.is.true&select=id,title,date,event_start_utc&limit=100`,
+    { headers: { ...supabaseKeyHeaders(anon) } },
+  );
+  if (!res.ok) return { kind: res.status === 400 ? "not-found" : "error" };
+  const rows = await res.json();
+  const r = Array.isArray(rows) ? pickMovedEvent(slug, rows) : null;
+  if (!r) return { kind: "not-found" };
+  return {
+    kind: "row",
+    entity: {
+      id: r.id,
+      title: r.title,
+      description: "",
+      redirectTo: `/events/${eventSlug(r.title, r.event_start_utc || r.date)}`,
+    },
+  };
+}
+
 /** A lookup that found one row, none, or could not tell. */
 function outcomeOf(rows: any[] | null, pick: (rows: any[]) => Resolved | null): ResolveOutcome {
   if (!rows) return { kind: "error" };
@@ -348,7 +379,9 @@ export async function resolveEntity(
         ]);
         return a && b ? [...a, ...b] : null;
       };
-      const richRows = await inWindow(EVENT_SHELL_COLUMNS);
+      // event_status in its own tier: a 42703 until 20261223150010 is applied.
+      const richRows =
+        (await inWindow(`${EVENT_SHELL_COLUMNS},event_status`)) ?? (await inWindow(EVENT_SHELL_COLUMNS));
       rich = !!richRows;
       const all = richRows ?? (await inWindow("id,title,date,event_start_utc,seo_description,geo_summary"));
       if (!all) return { kind: "error" };
@@ -367,7 +400,7 @@ export async function resolveEntity(
             ...(rich ? { row: r } : {}),
           },
         }
-      : { kind: "not-found" };
+      : movedEventOutcome(base, anon, slug);
   }
   if (type === "playground") {
     // Like attractions: no slug column, the app routes by createSlug(name).
@@ -619,13 +652,24 @@ export type EntityShellRewrite =
   | { selector: string; setInnerHtml: string }
   | { selector: string; remove: true };
 
-// The client adds noindex to an event 30 days after it starts
-// (EnhancedEventSEO.tsx); the shell now says the same thing to a crawler that
+// The client adds noindex to an event 30 days after it ENDS (isStaleEvent in
+// src/lib/eventMeta.ts); the shell now says the same thing to a crawler that
 // never runs the client. touch-a-truck-2026-05-22 was index,follow in September.
 const LONG_PAST_MS = 30 * 24 * 60 * 60 * 1000;
 
-export function isLongPastEvent(startDate: string | null | undefined, now: Date = new Date()): boolean {
-  const t = startDate ? Date.parse(startDate) : NaN;
+/**
+ * Measured from the end when the row has one after its start. From the start, a
+ * six-week exhibit went noindex on day 31 while still open, and its first day
+ * is the one URL the sitemap submits for it (WEB-SEO-081).
+ */
+export function isLongPastEvent(
+  startDate: string | null | undefined,
+  now: Date = new Date(),
+  endDate?: string | null,
+): boolean {
+  const start = startDate ? Date.parse(startDate) : NaN;
+  const end = endDate ? Date.parse(endDate) : NaN;
+  const t = end > start ? end : start;
   return Number.isFinite(t) && now.getTime() - t > LONG_PAST_MS;
 }
 
@@ -811,7 +855,7 @@ export function eventShellNode(row: Record<string, any>, pageUrl: string): Recor
     ...(row.seo_description || row.geo_summary ? { description: truncate(row.seo_description || row.geo_summary) } : {}),
     ...(start ? { startDate: start.start } : {}),
     ...(endDate ? { endDate } : {}),
-    eventStatus: "https://schema.org/EventScheduled",
+    eventStatus: eventStatusSchemaUrl(row),
     eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
     ...(place
       ? {
@@ -853,6 +897,7 @@ export function eventShellBody(row: Record<string, any>, now: Date = new Date())
   );
   const locality = parseIowaAddress(row.location)?.addressLocality || row.city || "";
   const suburbSlug = slugify(locality);
+  const notice = eventStatusNotice(eventStatusOf(row));
   const past = when ? Date.parse(when) < now.getTime() - 24 * 60 * 60 * 1000 : false;
 
   const links: Array<[string, string]> = [
@@ -870,6 +915,7 @@ export function eventShellBody(row: Record<string, any>, now: Date = new Date())
     "<article>",
     breadcrumb("/events", "Events", row.title),
     `<h1>${escapeHtml(row.title)}</h1>`,
+    notice ? `<p><strong>${escapeHtml(notice)}</strong></p>` : "",
     past ? "<p><strong>This event has ended.</strong> Upcoming events are listed below.</p>" : "",
     "<ul>",
     whenText ? `<li>When: ${escapeHtml(whenText)}</li>` : "",
@@ -997,7 +1043,7 @@ export function entityShellRewrites(opts: {
     { selector: "head", appendHtml: jsonLdScript(node) },
   ];
 
-  if (type === "event" && isLongPastEvent(entity.startDate, now)) {
+  if (type === "event" && isLongPastEvent(entity.startDate, now, entity.row?.end_date)) {
     rules.push({ selector: 'meta[name="robots"]', setAttribute: "content", to: "noindex, follow" });
   }
   const restaurantRobots =
@@ -1051,6 +1097,29 @@ function rewriterFor(rules: EntityShellRewrite[]): HTMLRewriter {
   return rewriter;
 }
 
+/**
+ * Pages doesn't apply public/_headers to a response built here, but the shell
+ * from ASSETS carries them. Without these any site could frame the page.
+ */
+export const SECURITY_HEADERS = [
+  "Content-Security-Policy",
+  "X-Frame-Options",
+  "X-Content-Type-Options",
+  "Referrer-Policy",
+  "Permissions-Policy",
+  "Strict-Transport-Security",
+  "Cross-Origin-Opener-Policy",
+];
+
+export function securityHeaders(shell: Response): Record<string, string> {
+  return Object.fromEntries(
+    SECURITY_HEADERS.flatMap((name) => {
+      const value = shell.headers.get(name);
+      return value ? [[name, value]] : [];
+    }),
+  );
+}
+
 function entityShell(
   shell: Response,
   opts: { pageUrl: string; sbBase: string; type: string; entity: Resolved },
@@ -1058,12 +1127,13 @@ function entityShell(
   const rewriter = rewriterFor(entityShellRewrites(opts));
 
   const headers: Record<string, string> = {
+    ...securityHeaders(shell),
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "public, max-age=600",
   };
   // The header, not only the meta tag: the prerendered homepage carries a
   // robots meta, but a shell built without one would otherwise say nothing.
-  if (opts.type === "event" && isLongPastEvent(opts.entity.startDate)) headers["X-Robots-Tag"] = "noindex";
+  if (opts.type === "event" && isLongPastEvent(opts.entity.startDate, new Date(), opts.entity.row?.end_date)) headers["X-Robots-Tag"] = "noindex";
   const restaurantRobots =
     opts.type === "restaurant"
       ? opts.entity.removed ? "noindex, follow" : restaurantShellRobots(opts.entity.row)
@@ -1451,7 +1521,7 @@ export async function fetchSharedTripCard(
     // It, not the table, decides what of a plan is public.
     const res = await fetcher(`${base}/rest/v1/rpc/get_shared_trip`, {
       method: "POST",
-      headers: { apikey: anon, Authorization: `Bearer ${anon}`, "Content-Type": "application/json" },
+      headers: { ...supabaseKeyHeaders(anon), "Content-Type": "application/json" },
       body: JSON.stringify({ p_share_code: code }),
     });
     if (!res.ok) return "error";
@@ -1538,7 +1608,7 @@ export async function fetchSharePollTitle(
   try {
     const res = await fetcher(`${base}/rest/v1/rpc/get_share_poll`, {
       method: "POST",
-      headers: { apikey: anon, Authorization: `Bearer ${anon}`, "Content-Type": "application/json" },
+      headers: { ...supabaseKeyHeaders(anon), "Content-Type": "application/json" },
       body: JSON.stringify({ p_code: code }),
     });
     if (!res.ok) return "error";
@@ -1677,6 +1747,7 @@ function missingShell(shell: Response, pageUrl: string, status: number, cacheCon
   return new Response(rewritten.body, {
     status,
     headers: {
+      ...securityHeaders(shell),
       "Content-Type": "text/html; charset=utf-8",
       "X-Robots-Tag": "noindex",
       "Cache-Control": cacheControl,
@@ -1844,6 +1915,7 @@ export async function onRequest(context: EventContext) {
           return new Response(rewritten.body, {
             status: 200,
             headers: {
+              ...securityHeaders(passthrough()),
               "Content-Type": "text/html; charset=utf-8",
               "Cache-Control": SHARED_TRIP_SHELL_CACHE_CONTROL,
               "X-Robots-Tag": "noindex",
@@ -1864,6 +1936,7 @@ export async function onRequest(context: EventContext) {
           return new Response(rewritten.body, {
             status: 200,
             headers: {
+              ...securityHeaders(passthrough()),
               "Content-Type": "text/html; charset=utf-8",
               "Cache-Control": SHARE_POLL_SHELL_CACHE_CONTROL,
               "X-Robots-Tag": "noindex",

@@ -39,6 +39,7 @@ import {
   APPLE_HANDLED_NOTIFICATION_TYPES,
   appleNotificationTransition,
 } from '../_shared/appleSubscriptionRow.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -137,7 +138,7 @@ serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL') ?? '',
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    serviceKey(),
   );
 
   let payload: AppleNotificationPayload;

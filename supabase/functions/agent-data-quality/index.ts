@@ -25,6 +25,7 @@ import { handleCors, getCorsHeaders } from "../_shared/cors.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { runAgent } from "../_shared/agentRun.ts";
 import { createAgentTask } from "../_shared/agentTasks.ts";
+import { serviceKey, supabaseKeyHeaders } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "data-quality-sweeper";
 const TABLES = ["events", "restaurants", "attractions"] as const;
@@ -85,7 +86,7 @@ async function invokeFn(name: string, body: unknown): Promise<string | null> {
     const res = await fetch(url, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+        ...supabaseKeyHeaders(serviceKey()),
         "Content-Type": "application/json",
         "x-trigger-source": "data-quality-sweeper",
       },
@@ -108,7 +109,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const ledger = await runAgent(AGENT_KEY, async (ctx) => {

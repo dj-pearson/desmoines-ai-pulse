@@ -8,6 +8,7 @@ import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isNewsletterCampaign } from "@/hooks/useCampaignAnalytics";
 import { useCampaignById, paidDays, type CampaignById } from "@/hooks/useCampaignById";
 import {
   CAMPAIGN_STATUS,
@@ -19,11 +20,11 @@ import {
   CAMPAIGN_STATUS_BADGE_CLASS,
 } from "@/lib/campaignDisplay";
 import { BUSINESS_CONTACT_EMAIL, BUSINESS_CONTACT_HREF, CREATIVE_REVIEW_COPY } from "@/lib/businessCopy";
-import { PLACEMENT_SPECS, type PlacementType } from "@/lib/placementSpecs";
+import { placementSpec } from "@/lib/placementSpecs";
 
 function everyPlacementIsListingOnly(campaign: CampaignById): boolean {
-  const types = campaign.campaign_placements.map((p) => p.placement_type as PlacementType);
-  return types.length > 0 && types.every((t) => PLACEMENT_SPECS[t]?.noCreativeRequired);
+  const types = campaign.campaign_placements.map((p) => p.placement_type);
+  return types.length > 0 && types.every((t) => placementSpec(t)?.noCreativeRequired);
 }
 
 /** The status wording for this campaign, including where its artwork stands. */
@@ -95,7 +96,7 @@ function NextStep({ campaign, onStale }: { campaign: CampaignById; onStale: () =
       <Button asChild>
         <Link to={`/campaigns/${campaign.id}/analytics`}>
           <BarChart3 className="mr-2 h-4 w-4" aria-hidden="true" />
-          See impressions and clicks
+          {isNewsletterCampaign(campaign) ? "See clicks" : "See impressions and clicks"}
         </Link>
       </Button>
     );
@@ -231,12 +232,14 @@ export default function CampaignDetail() {
             </h2>
             <ul className="mt-3 divide-y rounded-xl border">
               {campaign.campaign_placements.map((placement) => {
-                const spec = PLACEMENT_SPECS[placement.placement_type as PlacementType];
+                const spec = placementSpec(placement.placement_type);
                 return (
                   <li key={placement.id} className="flex items-center justify-between gap-4 p-4">
                     <div>
                       <p className="font-medium">{spec?.name ?? placement.placement_type.replace(/_/g, " ")}</p>
-                      {placement.days_count ? (
+                      {spec?.soldPer === "issue" ? (
+                        <p className="text-sm text-muted-foreground">One issue</p>
+                      ) : placement.days_count ? (
                         <p className="text-sm text-muted-foreground">{placement.days_count} days</p>
                       ) : null}
                     </div>
@@ -276,7 +279,7 @@ export default function CampaignDetail() {
                         <Badge variant={creative.is_approved ? "default" : "outline"}>{verdict}</Badge>
                       </div>
                       <p className="text-sm text-muted-foreground">
-                        {PLACEMENT_SPECS[creative.placement_type as PlacementType]?.name ?? creative.placement_type}
+                        {placementSpec(creative.placement_type)?.name ?? creative.placement_type}
                         {creative.dimensions_width && creative.dimensions_height
                           ? `, ${creative.dimensions_width}x${creative.dimensions_height}`
                           : ""}

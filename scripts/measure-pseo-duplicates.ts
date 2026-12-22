@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { MAX_PARENT_OVERLAP, MIN_DISTINCT_ITEMS } from '../src/pseo/duplicateRule';
 import { measureDuplicates, readGscPages, readRedirects, readSitemapPaths, verdictFor, type DuplicatePageRow } from './lib/pseoDuplicates';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -55,7 +56,7 @@ if (!base || !key || !csv || !outCsv) {
 
 const res = await fetch(
   `${base.replace(/\/+$/, '')}/rest/v1/pseo_pages?select=slug,page_type_id,dimensions,seo,is_published&is_published=eq.true&order=slug&limit=1000`,
-  { headers: { apikey: key, Authorization: `Bearer ${key}` } },
+  { headers: supabaseKeyHeaders(key) },
 );
 if (!res.ok) throw new Error(`pseo_pages: HTTP ${res.status}`);
 const pages = (await res.json()) as DuplicatePageRow[];

@@ -21,13 +21,11 @@
  */
 
 import type { AdapterEvent, AdapterListingReport, ListingStop } from "./types.ts";
+import { catchDetailUrl } from "../sourceLinks.ts";
 
-export const SITE_ORIGIN = "https://www.catchdesmoines.com";
 export const HORIZON_DAYS = 90;
 
-const VALID_DETAIL_PATH = /^\/event\/[a-z0-9-]+\/\d+\/?$/i;
-const EVENT_LINK_RE =
-  /href="(https?:\/\/(?:www\.)?catchdesmoines\.com)?(\/event\/[a-z0-9-]+\/\d+\/?)"/gi;
+const HREF_RE = /\bhref=(["'])(.*?)\1/gi;
 const CENTRAL_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[ T]|$)/;
 
 export interface ListPage {
@@ -66,12 +64,9 @@ export function listPageUrl(baseUrl: string, page: number, pageSize: number): st
 /** `/event/<slug>/<id>/` links in a rendered list page, absolute, in order. */
 export function extractDetailUrls(html: string): string[] {
   const out: string[] = [];
-  EVENT_LINK_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = EVENT_LINK_RE.exec(html)) !== null) {
-    const path = m[2];
-    if (!VALID_DETAIL_PATH.test(path)) continue;
-    out.push(`${SITE_ORIGIN}${path.replace(/\/?$/, "/")}`);
+  for (const [, , href] of html.matchAll(HREF_RE)) {
+    const url = catchDetailUrl(href);
+    if (url) out.push(url);
   }
   return out;
 }

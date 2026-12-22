@@ -39,12 +39,15 @@ export interface CampaignAttribution {
 }
 
 interface StoredCampaignAttribution extends CampaignAttribution {
+  /** The first campaign's source; absent on copies stored before WEB-ADS-042. */
+  first_source?: string | null;
   expiresAt: number;
 }
 
 const EMPTY: CampaignAttribution = { utm_source: null, utm_medium: null, utm_campaign: null };
 
 let sessionAttribution: CampaignAttribution | null = null;
+let sessionFirstSource: string | null = null;
 
 function clean(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -86,8 +89,20 @@ export function readStoredCampaignAttribution(now = Date.now()): CampaignAttribu
 function persist(a: CampaignAttribution, now: number): void {
   storage.set<StoredCampaignAttribution>(CAMPAIGN_ATTRIBUTION_STORAGE_KEY, {
     ...a,
+    first_source: firstTouchSource(now) ?? a.utm_source,
     expiresAt: now + CAMPAIGN_ATTRIBUTION_TTL_MS,
   });
+}
+
+/**
+ * The utm_source of the first campaign still remembered (WEB-ADS-042). The
+ * campaign itself is the latest one, so without this the channel that found
+ * the visitor is lost as soon as a second link is followed.
+ */
+export function firstTouchSource(now = Date.now()): string | null {
+  const latest = readStoredCampaignAttribution(now);
+  const stored = latest && storage.get<StoredCampaignAttribution>(CAMPAIGN_ATTRIBUTION_STORAGE_KEY);
+  return (stored && (clean(stored.first_source) ?? latest.utm_source)) || sessionFirstSource;
 }
 
 /**
@@ -102,6 +117,7 @@ export function captureCampaignAttribution(
   const found = attributionFromSearch(search);
   if (!found) return;
   sessionAttribution = found;
+  sessionFirstSource ??= found.utm_source;
   if (canPersist) persist(found, now);
 }
 
@@ -134,4 +150,5 @@ export function resolveCampaignAttribution(search: string, now = Date.now()): Ca
 /** Test seam: forget the in-memory campaign. */
 export function resetSessionAttributionForTests(): void {
   sessionAttribution = null;
+  sessionFirstSource = null;
 }

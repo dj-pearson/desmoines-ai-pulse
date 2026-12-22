@@ -22,7 +22,7 @@ import { BRAND } from "@/lib/brandConfig";
 import { ErrorSeverity, handleError } from "@/lib/errorHandler";
 import { applyEventVisibility } from "@/lib/eventQuery";
 import { isPrerender } from "@/lib/isPrerender";
-import { EVENT_LIST_COLUMNS } from "@/lib/listColumns";
+import { EVENT_LIST_LINK_COLUMNS } from "@/lib/listColumns";
 import type { Event } from "@/lib/types";
 import {
   HOME_ABOUT,
@@ -66,7 +66,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  */
 async function fetchEventForQuickView(id: string): Promise<Event | null> {
   const { data, error } = await applyEventVisibility(
-    supabase.from("events").select(EVENT_LIST_COLUMNS),
+    supabase.from("events").select(EVENT_LIST_LINK_COLUMNS),
   )
     .eq("id", id)
     .maybeSingle();

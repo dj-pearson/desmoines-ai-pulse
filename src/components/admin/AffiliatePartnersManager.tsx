@@ -4,12 +4,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { ExternalLink, ImageIcon, Hotel } from 'lucide-react';
 
-/** Inactive placeholder brands that don't have assets yet */
-const PLACEHOLDER_BRANDS = [
-  { id: 'choice', name: 'Choice Hotels' },
-  { id: 'hilton', name: 'Hilton' },
-];
-
 /**
  * The affiliate banner partners, read-only (plan WP6).
  *
@@ -37,7 +31,8 @@ export function AffiliatePartnersManager() {
           one of these partners is shown to free-tier users. All slots on a page show the same
           brand, rotating every 30 minutes. To turn a partner on or off, change its{' '}
           <code>isActive</code> flag in <code>src/lib/affiliateAds.ts</code> and deploy; there is no
-          switch here because nothing on the site would read one.
+          switch here because nothing on the site would read one. Booking links on hotel pages are
+          separate: set them from Admin, Hotels, &quot;Regen affiliates&quot;.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -68,41 +63,34 @@ export function AffiliatePartnersManager() {
                 </TableCell>
                 <TableCell>
                   <div className="flex gap-1">
-                    {(['728x90', '300x250', '160x600'] as const).map((size) => (
-                      <Badge key={size} variant="outline" className="text-xs">
-                        {size}
+                    {partner.assets ? (
+                      Object.keys(partner.assets).map((size) => (
+                        <Badge key={size} variant="outline" className="text-xs">
+                          {size}
+                        </Badge>
+                      ))
+                    ) : (
+                      <Badge variant="outline" className="text-xs">
+                        <ImageIcon className="h-3 w-3 mr-1" />
+                        No banner
                       </Badge>
-                    ))}
+                    )}
                   </div>
                 </TableCell>
                 <TableCell>
-                  <img
-                    src={partner.assets['300x250']}
-                    alt={`${partner.name} preview`}
-                    className="h-16 w-auto rounded border"
-                  />
+                  {partner.assets && (
+                    <img
+                      src={partner.assets['300x250']}
+                      alt={`${partner.name} preview`}
+                      className="h-16 w-auto rounded border"
+                    />
+                  )}
                 </TableCell>
                 <TableCell>
                   <Badge variant={partner.isActive ? 'default' : 'outline'}>
                     {partner.isActive ? 'Live' : 'Off'}
                   </Badge>
                 </TableCell>
-              </TableRow>
-            ))}
-
-            {/* Placeholder brands without assets */}
-            {PLACEHOLDER_BRANDS.map((brand) => (
-              <TableRow key={brand.id} className="opacity-50">
-                <TableCell className="font-medium">{brand.name}</TableCell>
-                <TableCell className="text-sm text-muted-foreground">—</TableCell>
-                <TableCell>
-                  <Badge variant="outline" className="text-xs text-amber-600 border-amber-300">
-                    <ImageIcon className="h-3 w-3 mr-1" />
-                    No assets
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-sm text-muted-foreground">—</TableCell>
-                <TableCell className="text-sm text-muted-foreground">Off</TableCell>
               </TableRow>
             ))}
           </TableBody>

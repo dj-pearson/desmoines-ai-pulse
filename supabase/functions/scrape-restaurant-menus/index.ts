@@ -104,6 +104,7 @@ import {
   WEEKLY_MENU_REFRESH_WINDOW_DAYS,
 } from "../_shared/menu/menuRefresh.ts";
 import { runJob } from "../_shared/jobRunner.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -111,7 +112,7 @@ const corsHeaders = {
 };
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const supabaseKey = serviceKey();
 const claudeApiKey = getAnthropicApiKey()!;
 
 const supabase = createClient(supabaseUrl, supabaseKey);

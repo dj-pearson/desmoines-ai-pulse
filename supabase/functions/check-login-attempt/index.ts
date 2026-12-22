@@ -55,6 +55,7 @@ import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { checkRateLimit } from '../_shared/rateLimit.ts';
 import { renderEmail } from '../_shared/emailLayout.ts';
 import { sendEmail } from '../_shared/email.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 // WEB-SEC-006 thresholds, as amended by WEB-SEC-027: lock on >5 failures from
 // one IP within a 10-minute detection window; the lockout lasts 15 minutes.
@@ -109,7 +110,7 @@ Deno.serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const serviceRoleKey = serviceKey();
     const supabase = createClient(supabaseUrl, serviceRoleKey);
 
     // Normalize email for consistent lookups

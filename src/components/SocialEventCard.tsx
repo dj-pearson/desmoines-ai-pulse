@@ -6,9 +6,11 @@ import { FavoriteButton } from '@/components/FavoriteButton';
 import { AddToCalendarButton } from '@/components/AddToCalendarButton';
 import ShareDialog from '@/components/ShareDialog';
 import { useEventSocial } from '@/hooks/useEventSocial';
+import { useEventStatus } from '@/hooks/useEventStatuses';
 import { BatchEventSocialData } from '@/hooks/useBatchEventSocial';
 import { Event } from '@/lib/types';
 import { markdownToPlainText } from '@/lib/aiText';
+import { eventStatusLabel } from '@/lib/eventStatus';
 import { SpriteIcon } from '@/components/ui/SpriteIcon';
 import { createEventSlugWithCentralTime, formatInCentralTime } from '@/lib/timezone';
 import {
@@ -192,7 +194,8 @@ function SocialEventCardComponent({
   // LIVE means now (events-pass2 WP2 item 4). total_checkins is all-time, so a
   // check-in alone put LIVE on next week's show.
   const checkins = liveStats?.total_checkins ?? 0;
-  const isLive = checkins > 0 && timing.isHappeningNow;
+  const calledOff = eventStatusLabel(useEventStatus(event));
+  const isLive = checkins > 0 && timing.isHappeningNow && !calledOff;
   const cardEvent = event as CardEvent;
   const distanceMeters = cardEvent.distance_meters;
   const venueName = event.venue || event.location;
@@ -333,7 +336,10 @@ function SocialEventCardComponent({
 
         {/* Content Section */}
         <div className="p-4 space-y-2">
-          {relativeStart && (
+          {calledOff && (
+            <Badge className={`${STATUS_BADGE.calledOff} border-0`}>{calledOff}</Badge>
+          )}
+          {relativeStart && !calledOff && (
             <p className="text-sm font-semibold text-foreground">{relativeStart}</p>
           )}
 

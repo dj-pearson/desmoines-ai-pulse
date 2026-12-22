@@ -4,6 +4,7 @@ import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { runJob } from "../_shared/jobRunner.ts";
 import { isUnknownColumnError } from "../_shared/postgrestErrors.ts";
 import { enrichDueFilter, enrichRetryCutoff } from "../_shared/restaurantEnrich.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -46,7 +47,7 @@ serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supabaseKey = serviceKey();
     const supabase = createClient(supabaseUrl, supabaseKey);
 
     console.log('🔍 Starting auto-enrich process...');

@@ -25,6 +25,8 @@ import { runJob } from "../_shared/jobRunner.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { assertionExchangeBody, GOOGLE_TOKEN_URL, signGoogleAssertion } from "../_shared/googleServiceAccount.ts";
 import { submitToIndexNow } from "../_shared/indexNow.ts";
+import { collapseRunningEvents } from "../_shared/sitemapEvents.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const BASE_URL =
   Deno.env.get("SITE_URL") || Deno.env.get("VITE_SITE_URL") || "https://desmoinesinsider.com";
@@ -112,30 +114,43 @@ async function buildSitemaps(supabase: Supa) {
   // Events (exclude hidden/stale — WEB-AUTO-006)
   const evIndex = new Map<string, string>();
   {
-    const { data, error } = await supabase
-      .from("events")
-      .select("id, title, date, event_start_utc, updated_at")
-      // THE SAME FOUR PREDICATES AS scripts/generate-dynamic-sitemaps.ts, which
-      // writes the same file at build time; sitemap-event-filters.test.mjs
-      // holds all three writers to them. This one had no cutoff at all and no
-      // is_merged filter, so a merged duplicate (a soft-404 once merged) and
-      // every past event back to the table's start were submitted to Google.
-      .or(`date.gte.${sitemapEventCutoff()},end_date.gte.${sitemapEventCutoff()}`)
-      .neq("is_merged", true)
-      .neq("is_hidden", true)
-      // WEB-BE-034: and the other unpublish switch. Without it an archived
-      // event stayed in sitemap-events.xml and kept being crawled.
-      .is("archived_at", null)
-      .order("date", { ascending: false })
-      .limit(5000);
-    // THROW, do not fall back to an empty list. Every read in this builder
-    // feeds a file that is then WRITTEN over the live sitemap, so a dropped
-    // error publishes a sitemap with zero events in it and delists the whole
-    // section from every crawler. Failing the job leaves the previous sitemap
-    // in place, which is the correct outcome of a failed regeneration
-    // (WEB-BE-032 AC2).
-    if (error) throw new Error(`events read failed: ${error.message}`);
-    const urls: SitemapUrl[] = (data ?? []).map((e: any) => {
+    // Paged: PostgREST stops at max-rows (1000) whatever .limit() asks for, and
+    // the window held 1,007 rows on 2026-12-21. Newest first, so the cut fell on
+    // the earliest rows, which are the ones collapseRunningEvents keeps.
+    const PAGE = 1000;
+    const cutoff = sitemapEventCutoff();
+    const rows: any[] = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from("events")
+        .select("id, title, venue, category, original_description, date, end_date, event_start_utc, updated_at")
+        // THE SAME FOUR PREDICATES AS scripts/generate-dynamic-sitemaps.ts, which
+        // writes the same file at build time; sitemap-event-filters.test.mjs
+        // holds all three writers to them. This one had no cutoff at all and no
+        // is_merged filter, so a merged duplicate (a soft-404 once merged) and
+        // every past event back to the table's start were submitted to Google.
+        .or(`date.gte.${cutoff},end_date.gte.${cutoff}`)
+        .neq("is_merged", true)
+        .neq("is_hidden", true)
+        // WEB-BE-034: and the other unpublish switch. Without it an archived
+        // event stayed in sitemap-events.xml and kept being crawled.
+        .is("archived_at", null)
+        .order("date", { ascending: false })
+        .order("id")
+        .range(from, from + PAGE - 1);
+      // THROW, do not fall back to an empty list. Every read in this builder
+      // feeds a file that is then WRITTEN over the live sitemap, so a dropped
+      // error publishes a sitemap with zero events in it and delists the whole
+      // section from every crawler. Failing the job leaves the previous sitemap
+      // in place, which is the correct outcome of a failed regeneration
+      // (WEB-BE-032 AC2).
+      if (error) throw new Error(`events read failed: ${error.message}`);
+      rows.push(...(data ?? []));
+      if ((data ?? []).length < PAGE) break;
+    }
+    // WEB-SEO-081: one URL per running event. Copies are absent from evIndex
+    // too, so a crawl that touches one doesn't ask IndexNow to fetch it.
+    const urls: SitemapUrl[] = collapseRunningEvents(rows).kept.map((e: any) => {
       const loc = `${BASE_URL}/events/${eventSlug(e.title, e)}`;
       evIndex.set(e.id, loc);
       return {
@@ -341,7 +356,7 @@ serve(async (req) => {
   if (authFailure) return authFailure;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabaseKey = serviceKey();
   const supabase = createClient(supabaseUrl, supabaseKey);
 
   const job = await runJob("regenerate-sitemaps", async (ctx) => {

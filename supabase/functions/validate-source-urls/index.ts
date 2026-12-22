@@ -5,6 +5,7 @@ import { runJob } from '../_shared/jobRunner.ts';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
 import { getAnthropicApiKey, defaultModel, shapeClaudeRequest, extractClaudeText } from '../_shared/aiConfig.ts';
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 // This function rewrites events.source_url with the service role and spends
 // Claude calls, so it is cron/admin only. The weekly cron sends the
@@ -280,7 +281,7 @@ serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supabaseKey = serviceKey();
     const claudeApiKey = getAnthropicApiKey();
     const supabase = createClient(supabaseUrl, supabaseKey);
 

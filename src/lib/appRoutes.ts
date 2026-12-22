@@ -23,7 +23,7 @@ export const APP_ROUTE_PATTERNS: readonly string[] = [
   "/admin/attractions", "/admin/playgrounds", "/admin/social", "/admin/email", "/admin/deals",
   "/admin/guides", "/admin/itineraries", "/admin/meeting-venues", "/admin/venue-pages", "/admin/trails", "/admin/teams", "/admin/partnerships",
   "/admin/feedback", "/admin/trending", "/admin/event-submissions", "/admin/business-claims",
-  "/admin/closure-reviews", "/admin/articles/new", "/admin/articles/edit/:id", "/admin/cms",
+  "/admin/closure-reviews", "/admin/restaurant-candidates", "/admin/articles/new", "/admin/articles/edit/:id", "/admin/cms",
   "/admin/campaigns", "/admin/campaigns/:campaignId", "/admin/refunds",
   "/tools/event-promotion-planner", "/affiliate-disclosure", "/cookie-policy", "/dmca",
   "/acceptable-use", "/advertising-policies", "/dpa", "/unsubscribe", "/newsletter/confirm",

@@ -26,6 +26,7 @@ import { sendNurtureEmail } from "../_shared/sendNurtureEmail.ts";
 import { createApproval } from "../_shared/agentApprovals.ts";
 import { writeAgentAudit } from "../_shared/auditLog.ts";
 import { hasMarketingConsent } from "../_shared/marketingConsent.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "churn-winback";
 const BATCH = 200;
@@ -66,7 +67,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const ledger = await runAgent(AGENT_KEY, async (ctx) => {

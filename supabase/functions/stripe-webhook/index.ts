@@ -18,6 +18,7 @@ import { sendCampaignEmail } from "../_shared/campaignNotificationEmail.ts";
 import { buildTrialNotice, planAmount } from "../_shared/trialNotice.ts";
 import { getSiteUrl } from "../_shared/siteUrl.ts";
 import { sendEmail } from "../_shared/email.ts";
+import { recordSubscriptionSource } from "../_shared/signupSource.ts";
 import { verifyStripeWebhookRequest } from "../_shared/stripeWebhookSignature.ts";
 import {
   businessProTargetFromMetadata,
@@ -51,6 +52,7 @@ import {
   type PlanPriceRow,
   type StripeSubscriptionLike,
 } from "../_shared/stripeSubscriptionRow.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 // Stripe webhooks are server-to-server and do not require CORS headers.
 // Removing Access-Control-Allow-Origin prevents browser-based spoofing.
@@ -74,7 +76,7 @@ serve(async (req) => {
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // SECURITY: Webhook signature verification is REQUIRED.
@@ -732,6 +734,12 @@ async function handleSubscriptionPayment(
   // WP6 item 3: the first charge and any promotion code. After the row write,
   // never inside it; see recordCheckoutPayment.
   await recordCheckoutPayment(supabase, stripe, session, "user_subscriptions", {
+    user_id: userId,
+    stripe_subscription_id: subscriptionId,
+  });
+
+  // WEB-ADS-042: which campaign and paywall this checkout came from.
+  await recordSubscriptionSource(supabase, session.metadata ?? {}, {
     user_id: userId,
     stripe_subscription_id: subscriptionId,
   });

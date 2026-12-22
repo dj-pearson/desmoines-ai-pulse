@@ -24,6 +24,8 @@ export interface BusinessClaim {
   listing_type: ListingType;
   listing_id: string;
   status: ClaimStatus;
+  /** 'admin' once a person approved it; 'email_domain' before that. */
+  method: string | null;
   verified_at: string | null;
 }
 
@@ -38,7 +40,7 @@ export function useBusinessClaim(listingType: ListingType, listingId: string | u
     queryFn: async (): Promise<BusinessClaim | null> => {
       const { data, error } = await supabase
         .from("business_claims" as never)
-        .select("id, listing_type, listing_id, status, verified_at")
+        .select("id, listing_type, listing_id, status, method, verified_at")
         .eq("listing_type", listingType)
         .eq("listing_id", listingId!)
         .eq("user_id", user!.id)

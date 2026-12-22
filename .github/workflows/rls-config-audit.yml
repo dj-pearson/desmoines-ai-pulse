@@ -2,6 +2,11 @@
 # Regenerates the RLS audit + security config snapshot, diffs them against the
 # committed baselines, and reports drift to agent-config-audit (which opens a
 # tier-2 security task on new findings). Keeps WEB-SEC-005 from going stale.
+#
+# Every step with an id is one monitor (WEB-OPS-036). Each runs whatever the
+# others did, so one red check cannot hide the rest: on 2026-12-21 the anon-read
+# step failed and the twelve after it never ran.
+# To add a monitor, give it an id, the same `if`, and run it through audit-check.
 
 name: RLS Config Drift Audit
 
@@ -10,6 +15,9 @@ on:
     - cron: '15 7 * * *' # daily at 07:15 UTC
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -17,7 +25,9 @@ jobs:
     # a repository secret. The bucket-posture step below needs it, and a job
     # without this line silently receives an empty string (WEB-SEO-017).
     environment: Scrape
-    timeout-minutes: 15
+    timeout-minutes: 30
+    outputs:
+      detail: ${{ steps.summary.outputs.detail }}
     steps:
       # A scheduled run starts from the default branch, which is develop.
       # Released code is on main, and the audit compares production with the code deployed there.
@@ -32,9 +42,42 @@ jobs:
           cache: 'npm'
 
       - name: Install deps
+        id: deps
         run: npm ci
 
+      # Runs one monitor. Written here rather than committed as a script because
+      # the job checks out main, where a file added on develop does not exist
+      # until the next release.
+      #   audit-check "<env names it cannot run without>" <command...>
+      # A missing credential fails: the scripts exit 0 on one so that a fork is
+      # not broken, but here it means production is going unwatched.
+      - name: Install the check runner
+        id: runner
+        run: |
+          cat > "$RUNNER_TEMP/audit-check" <<'SH'
+          needs="$1"; shift
+          missing=""
+          for v in $needs; do [ -n "${!v}" ] || missing="$missing $v"; done
+          if [ -n "$missing" ]; then
+            echo "::error::Unavailable - not set:$missing"
+            echo "unavailable=not set:$missing" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          log=$(mktemp)
+          timeout 300 "$@" 2>&1 | tee "$log"
+          code=${PIPESTATUS[0]}
+          if [ "$code" = 124 ]; then
+            echo "::error::Timed out after 5 minutes"
+            echo "unavailable=timed out after 5 minutes" >> "$GITHUB_OUTPUT"
+          elif reason=$(grep -m1 '^Unavailable - ' "$log"); then
+            echo "unavailable=${reason#Unavailable - }" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$code"
+          SH
+
       - name: Regenerate audit + config snapshot
+        id: snapshot
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         run: |
           npx tsx scripts/audit-rls.ts --json
           npx tsx scripts/security-config-snapshot.ts
@@ -49,10 +92,12 @@ jobs:
       # baselined, because fixing them needs migrations that are not applied
       # yet (WEB-QA-020) and a check that is red on day one gets switched off.
       - name: Anon-read exposure ratchet
+        id: anon-read-exposure
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: npx tsx scripts/check-anon-exposure.ts
+        run: bash "$RUNNER_TEMP/audit-check" "VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY" npx tsx scripts/check-anon-exposure.ts
 
       # WEB-QA-020. storage-bucket-posture.test.ts reads the MIGRATIONS, so it
       # proves a bucket-closing migration was WRITTEN, not that it was APPLIED.
@@ -66,32 +111,12 @@ jobs:
       # returns [] and GET /storage/v1/bucket/<id> returns 400 for every bucket
       # regardless of posture, so anon cannot tell public from private.
       - name: Storage bucket posture drift
+        id: bucket-posture
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: npx tsx scripts/check-bucket-posture.ts
-
-      # WEB-OPS-007. The scheduler keeps its own verdict in cron.job_run_details,
-
-      # which PostgREST cannot reach, so nothing had ever read it. WEB-AUTO-001
-
-      # shipped "cron/job observability" over automation_job_runs -- a table the
-
-      # edge functions write WHEN THEY RUN -- so a job that never fires writes no
-
-      # row and looks like an agent with nothing to do. That is how 57 of 61 jobs
-
-      # failed every run for thirteen months without a single alert.
-
-      #
-
-      # Ratchets rather than demanding zero: the 44 currently failing are
-
-      # baselined, because one of the two causes needs a service-role key this
-
-      # repo must never write down, and a check that is red on day one gets
-
-      # switched off.
+        run: bash "$RUNNER_TEMP/audit-check" "SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY" npx tsx scripts/check-bucket-posture.ts
 
       # WEB-SEO-019 AC5. Two restaurants existed twice at the same address, the
       # second pair written EIGHT SECONDS apart - one ingest run inserting the
@@ -104,35 +129,41 @@ jobs:
       # insert into a hard failure inside a per-record loop that does not handle
       # one, which is a tightening in the CLAUDE.md sense.
       - name: Duplicate entity detector
+        id: duplicate-entities
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: npx tsx scripts/check-duplicate-entities.ts
+        run: bash "$RUNNER_TEMP/audit-check" "SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY" npx tsx scripts/check-duplicate-entities.ts
 
-      # WEB-OPS-007: 62 of 157 edge functions in the repo have never been
-      # deployed, so 34 of the 56 cron jobs that post to a function post to a
-      # 404. A function directory looks identical to a deployed function and
-      # there is no deploy step in CI, so nothing surfaced it. Probes with the
-      # anon key; sends {} so nothing is executed.
       # WEB-BE-032 AC4: `{ data }` without `error` cannot tell a missing table
       # from an empty one, which is why 29 missing tables went unnoticed for
       # months. Baselined at the existing sites; fails only on new ones.
       # Offline; no credentials needed.
       - name: Discarded Supabase errors
-        run: node scripts/check-discarded-supabase-errors.mjs
+        id: discarded-errors
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/audit-check" "" node scripts/check-discarded-supabase-errors.mjs
 
+      # WEB-OPS-007. A function directory looks identical to a deployed function,
+      # so a schedule can post to a 404 for months. Probes with OPTIONS, which
+      # runs no function logic.
       - name: Edge-function deploy ratchet
+        id: edge-deploys
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: npx tsx scripts/check-edge-deploys.ts
+        run: bash "$RUNNER_TEMP/audit-check" "SUPABASE_URL VITE_SUPABASE_ANON_KEY" npx tsx scripts/check-edge-deploys.ts
 
       # WEB-SEC-025: step 3 replaces the USING (true) SELECT policy on
       # votes. A read that is not scoped to the caller returns ballots today
       # and an empty array after, silently - a denied SELECT under RLS is an
       # empty result, not an error. Offline; no credentials needed.
       - name: Ballot read guard
-        run: bash scripts/check-ballot-reads.sh
+        id: ballot-reads
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/audit-check" "" bash scripts/check-ballot-reads.sh
 
       # WEB-SEO-011. How far behind the database the live sitemaps are, and how
       # long the oldest un-advertised event has been waiting. Reports, never
@@ -144,43 +175,61 @@ jobs:
       # nothing emits no ItemList and would be skipped by a DOM count. Reports;
       # each entry needs the 301-or-unpublish decision AC5 describes.
       - name: Hand-built hub inventory
+        id: hub-inventory
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: node scripts/check-hub-inventory.mjs
+        run: bash "$RUNNER_TEMP/audit-check" "VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY" node scripts/check-hub-inventory.mjs
 
       - name: Sitemap freshness
+        id: sitemap-freshness
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: npx tsx scripts/check-sitemap-freshness.ts
+        run: bash "$RUNNER_TEMP/audit-check" "VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY" npx tsx scripts/check-sitemap-freshness.ts
 
       # WEB-OPS-023. The /media route caches; rows written before the ingest
       # switch is set bypass it and cost egress per view. The count re-accrues
       # every crawl until MEDIA_CDN_BASE is set in the SUPABASE secrets (not
       # only in Pages), so it is worth watching rather than gating.
       - name: Images still served off the storage origin
+        id: media-url-drift
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: node scripts/check-media-url-drift.mjs
+        run: bash "$RUNNER_TEMP/audit-check" "VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY" node scripts/check-media-url-drift.mjs
 
       # WEB-OPS-007. A pg_cron job succeeds when net.http_post ENQUEUES, not
       # when the call lands - so a job posting to a function that was never
       # deployed reports healthy forever, and writes no automation_job_runs row
-      # either. Offline: migration URLs against the deploy baseline.
+      # either. Offline: migration URLs against the deploy baseline. Ratchets on
+      # cron-targets-baseline.json.
       - name: Scheduled jobs point at functions that exist
-        run: node scripts/check-cron-targets.mjs
+        id: cron-targets
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/audit-check" "" node scripts/check-cron-targets.mjs
 
+      # WEB-OPS-007. The scheduler keeps its own verdict in cron.job_run_details,
+      # which PostgREST cannot reach, so nothing had ever read it. WEB-AUTO-001
+      # shipped "cron/job observability" over automation_job_runs -- a table the
+      # edge functions write WHEN THEY RUN -- so a job that never fires writes no
+      # row and looks like an agent with nothing to do. That is how 57 of 61 jobs
+      # failed every run for thirteen months without a single alert.
+      #
+      # Ratchets rather than demanding zero: the 44 currently failing are
+      # baselined, because one of the two causes needs a service-role key this
+      # repo must never write down, and a check that is red on day one gets
+      # switched off.
       - name: Scheduled-job health ratchet
-
+        id: cron-health
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         env:
-
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-
-        run: npx tsx scripts/check-cron-health.ts
+        run: bash "$RUNNER_TEMP/audit-check" "SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY" npx tsx scripts/check-cron-health.ts
 
       # WEB-OPS-007 AC4. The step above reads cron.job_run_details, which says
       # the POST was ENQUEUED. This reads net._http_response, which says what
@@ -188,17 +237,18 @@ jobs:
       # scheduled jobs getting 404s and 500s while every other monitor was
       # green. Ratchets: fails on a failure signature that is not baselined.
       - name: What the scheduled POSTs got back
+        id: cron-http-responses
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: npx tsx scripts/check-cron-http-responses.ts
+        run: bash "$RUNNER_TEMP/audit-check" "SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY" npx tsx scripts/check-cron-http-responses.ts
 
-
-
-      - name: Diff against committed baselines and report drift
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          EDGE_FUNCTION_API_KEY: ${{ secrets.EDGE_FUNCTION_API_KEY }}
+      # Skipped when the snapshot failed: the files on disk would still be the
+      # committed ones, and the diff would report no drift.
+      - name: Diff against committed baselines
+        id: config-drift
+        if: ${{ !cancelled() && steps.snapshot.outcome == 'success' }}
         run: |
           node <<'EOF' > drift.json
           const { execSync } = require('child_process');
@@ -223,13 +273,54 @@ jobs:
           process.stdout.write(JSON.stringify({ newFindings, configDrift }));
           EOF
           echo "drift: $(cat drift.json)"
-          if [ -z "$SUPABASE_URL" ] || [ -z "$EDGE_FUNCTION_API_KEY" ]; then
-            echo "SUPABASE_URL / EDGE_FUNCTION_API_KEY not set — skipping report."
-            exit 0
-          fi
-          curl -sS -X POST \
+
+      - name: Report drift to agent-config-audit
+        id: drift-report
+        if: ${{ !cancelled() && steps.config-drift.outcome == 'success' }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          EDGE_FUNCTION_API_KEY: ${{ secrets.EDGE_FUNCTION_API_KEY }}
+        run: |
+          bash "$RUNNER_TEMP/audit-check" "SUPABASE_URL EDGE_FUNCTION_API_KEY" \
+            curl -sS --fail-with-body -X POST \
             "${SUPABASE_URL}/functions/v1/agent-config-audit" \
             -H "x-api-key: ${EDGE_FUNCTION_API_KEY}" \
             -H "Content-Type: application/json" \
-            --data-binary @drift.json \
-            && echo "reported drift"
+            --data-binary @drift.json
+
+      - name: Summary
+        id: summary
+        if: ${{ !cancelled() }}
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          node <<'EOF'
+          const { appendFileSync } = require('fs');
+          const failed = [], unavailable = [], rows = [];
+          for (const [id, step] of Object.entries(JSON.parse(process.env.STEPS))) {
+            const why = step.outputs?.unavailable || (step.outcome === 'skipped' ? 'did not run' : '');
+            if (why) unavailable.push(`${id} (${why})`);
+            else if (step.outcome !== 'success') failed.push(id);
+            rows.push(`| ${id} | ${why ? `Unavailable - ${why}` : step.outcome === 'success' ? 'pass' : 'FAIL'} |`);
+          }
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            `## Production audit\n\n| Check | Result |\n|---|---|\n${rows.join('\n')}\n`);
+          const detail = [
+            failed.length && `Failing: ${failed.join(', ')}.`,
+            unavailable.length && `Unavailable: ${unavailable.join(', ')}.`,
+          ].filter(Boolean).join(' ');
+          appendFileSync(process.env.GITHUB_OUTPUT, `detail=${detail}\n`);
+          console.log(detail || 'Every check passed.');
+          EOF
+
+  alert:
+    name: Failure alert
+    needs: audit
+    if: ${{ !cancelled() }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/run-alert.yml
+    with:
+      outcome: ${{ needs.audit.result }}
+      title: Production drift audit is failing (WEB-OPS-036)
+      summary: "${{ needs.audit.outputs.detail || 'The job stopped before its summary, so read the log.' }}"

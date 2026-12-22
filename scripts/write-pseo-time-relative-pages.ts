@@ -30,6 +30,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { buildTimeRelativePage, HUB_DUPLICATES, isTimeRelative, TIME_TEMPLATE_GENERATOR } from '../src/pseo/timeRelative';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -97,7 +98,7 @@ async function main() {
   if (!base || !key) throw new Error('VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are required.');
   const res = await fetch(
     `${base.replace(/\/+$/, '')}/rest/v1/pseo_pages?select=slug,dimensions,seo,is_published&is_published=eq.true&order=slug&limit=1000`,
-    { headers: { apikey: key, Authorization: `Bearer ${key}` } },
+    { headers: supabaseKeyHeaders(key) },
   );
   if (!res.ok) throw new Error(`pseo_pages: HTTP ${res.status}`);
   const rows = (await res.json()) as TimeRow[];

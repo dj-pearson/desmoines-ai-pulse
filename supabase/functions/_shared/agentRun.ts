@@ -30,6 +30,7 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { agentPaused } from "./agentGuards.ts";
 import { notifyOps } from "./notifyOps.ts";
+import { serviceKey } from "./supabaseKeys.ts";
 
 export type AgentRunStatus =
   | "running"
@@ -77,7 +78,7 @@ export interface AgentRunResult<T> {
 
 function serviceClient(): SupabaseClient | null {
   const url = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const key = serviceKey();
   if (!url || !key) return null;
   return createClient(url, key);
 }

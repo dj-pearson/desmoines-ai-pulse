@@ -94,10 +94,11 @@ function run(body, fns, fail = '') {
     const r = spawnSync('bash', [join(dir, 'step.sh')], {
       cwd: dir,
       encoding: 'utf8',
-      env: { ...process.env, PATH: join(dir, 'bin') + ':' + process.env.PATH, STUB_LOG: log, STUB_FAIL: fail },
+      env: { ...process.env, PATH: join(dir, 'bin') + ':' + process.env.PATH, STUB_LOG: log, STUB_FAIL: fail, GITHUB_OUTPUT: join(dir, 'output') },
     });
     const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-    return { status: r.status, out: (r.stdout || '') + (r.stderr || ''), calls };
+    const output = readFileSync(join(dir, 'output'), 'utf8');
+    return { status: r.status, out: (r.stdout || '') + (r.stderr || ''), calls, output };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -129,6 +130,11 @@ ck(
 const oneBad = run(script, fns, 'version-check');
 ck('one function failing turns the step red', oneBad.status === 1, `exit ${oneBad.status}\n${oneBad.out}`);
 ck('the functions after the failure are still attempted', oneBad.calls.length === fns.length, JSON.stringify(oneBad.calls));
+ck(
+  'the probe is told what shipped, and the issue what did not (WEB-OPS-037)',
+  good.output === `deployed=${fns.join(' ')}\nfailed=\n` && oneBad.output === 'deployed=og-image stripe-webhook\nfailed=version-check\n',
+  good.output + oneBad.output,
+);
 ck('the failure count is reported', /1 function\(s\) failed to deploy/.test(oneBad.out), oneBad.out);
 
 // Counter-assertion: the step as it was before WEB-CI-041 fails on the same

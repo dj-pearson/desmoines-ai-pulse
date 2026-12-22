@@ -44,6 +44,19 @@ describe("readCheckoutFailure", () => {
     expect(await readCheckoutFailure(err)).toEqual({ kind: "not_payable" });
   });
 
+  it("reads a refused newsletter issue with the dates still open", async () => {
+    const err = httpError(409, {
+      error: "That newsletter issue already has a sponsor. Pick another date.",
+      code: "ISSUE_DATE_TAKEN",
+      nextOpenDates: ["2026-10-06", 7, "soon"],
+    });
+    expect(await readCheckoutFailure(err)).toEqual({
+      kind: "issue_date",
+      message: "That newsletter issue already has a sponsor. Pick another date.",
+      nextOpenDates: ["2026-10-06"],
+    });
+  });
+
   it("passes any other server sentence through", async () => {
     const err = httpError(400, { error: "Campaign has no placements" });
     expect(await readCheckoutFailure(err)).toEqual({ kind: "error", message: "Campaign has no placements" });

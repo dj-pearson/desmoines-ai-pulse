@@ -19,6 +19,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
 import { runJob } from '../_shared/jobRunner.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 const AUTO_MERGE_MIN = 0.9;       // name similarity to auto-merge
 const QUEUE_MIN = 0.7;            // name similarity to surface for review
@@ -46,7 +47,7 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+    serviceKey(),
   );
 
   const job = await runJob('dedupe-content', async (ctx) => {

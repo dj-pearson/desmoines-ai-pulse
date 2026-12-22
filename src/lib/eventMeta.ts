@@ -35,6 +35,7 @@
 import { markdownToPlainText } from "@/lib/aiText";
 import { BRAND } from "@/lib/brandConfig";
 import { parseEventPrice } from "@/lib/eventOffers";
+import { eventStatusLabel, eventStatusOf } from "@/lib/eventStatus";
 import { eventEnd, eventTiming } from "@/lib/eventTiming";
 import { formatEventPart, formatInCentralTime, hasSpecificTime } from "@/lib/timezone";
 import type { Event } from "@/lib/types";
@@ -48,6 +49,7 @@ export const EVENT_DESCRIPTION_BUDGET = 155;
 type EventLike = Pick<
   Event,
   | "title"
+  | "event_status"
   | "date"
   | "location"
   | "venue"
@@ -192,6 +194,9 @@ export function eventSummary(event: EventLike, now: Date = new Date()): string {
 
   const timing = eventTiming(event, now);
   const where = venue ? ` at ${venue} ${inPlace(event)}` : ` ${inPlace(event)}`;
+
+  const calledOff = eventStatusLabel(eventStatusOf(event));
+  if (calledOff) return `${title}${date ? `, planned for ${date}` : ""}${where}, has been ${calledOff.toLowerCase()}.`;
 
   let first: string;
   if (timing.isOver) {

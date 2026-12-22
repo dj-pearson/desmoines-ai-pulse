@@ -1,0 +1,129 @@
+{
+  "events": [
+    {
+      "id": 13137,
+      "status": "publish",
+      "url": "https://desmoinesartcenter.org/event/museum-highlights-tour-5/",
+      "title": "Museum Highlights Tour",
+      "description": "<p>Discover the vast variety of the Des Moines Art Center’s permanent collection during our Museum Highlights Tour. This tour offers a unique journey through our galleries, featuring a selection of timeless paintings, sculptures, and more. Join our",
+      "excerpt": "",
+      "image": {
+        "url": "https://desmoinesartcenter.org/wp-content/uploads/2025/02/Copy-of-web-tile-4.jpg",
+        "width": 730,
+        "sizes": {}
+      },
+      "all_day": false,
+      "start_date": "2026-12-26 13:00:00",
+      "end_date": "2026-12-26 14:00:00",
+      "timezone": "America/Chicago",
+      "cost": "",
+      "categories": [
+        {
+          "name": "Guided Tours"
+        }
+      ],
+      "venue": {
+        "venue": "Des Moines Art Center",
+        "address": "4700 Grand Ave",
+        "city": "Des Moines",
+        "stateprovince": "IA",
+        "zip": "50312"
+      }
+    },
+    {
+      "id": 14992,
+      "status": "publish",
+      "url": "https://desmoinesartcenter.org/event/let-us-gather-in-a-flourishing-way-exhibition-tour-2/",
+      "title": "&#8220;Let Us Gather in a Flourishing Way&#8221; Exhibition Tour",
+      "description": "<p>Join us for a free guided tour of the exhibition <a href=\"https://desmoinesartcenter.org/art/exhibitions/let-us-gather-in-a-flourishing-way/\">&#8220;Let Us Gather in a Flourishing Way: Contemporary Latinx Painting&#8221;</a>, on view in the Anna K.",
+      "excerpt": "",
+      "image": {
+        "url": "https://desmoinesartcenter.org/wp-content/uploads/2026/08/web-tile-1.jpg",
+        "width": 730,
+        "sizes": {}
+      },
+      "all_day": false,
+      "start_date": "2027-01-02 13:00:00",
+      "end_date": "2027-01-02 14:00:00",
+      "timezone": "America/Chicago",
+      "cost": "",
+      "categories": [
+        {
+          "name": "Exhibitions"
+        },
+        {
+          "name": "Guided Tours"
+        }
+      ],
+      "venue": {
+        "venue": "Des Moines Art Center",
+        "address": "4700 Grand Ave",
+        "city": "Des Moines",
+        "stateprovince": "IA",
+        "zip": "50312"
+      }
+    },
+    {
+      "id": 12435,
+      "status": "publish",
+      "url": "https://desmoinesartcenter.org/event/homeschool-day/",
+      "title": "Homeschool Day",
+      "description": "<p>Make art a family adventure this winter! Each week, homeschool students and parents will explore new ways of looking at art through guided gallery experiences, fun activities, and hands-on projects. Each week will have a different",
+      "excerpt": "",
+      "image": {
+        "url": "https://desmoinesartcenter.org/wp-content/uploads/2025/11/web-tile-1.jpg",
+        "width": 730,
+        "sizes": {}
+      },
+      "all_day": false,
+      "start_date": "2027-01-07 10:30:00",
+      "end_date": "2027-01-07 12:00:00",
+      "timezone": "America/Chicago",
+      "cost": "",
+      "categories": [
+        {
+          "name": "Family Programs"
+        }
+      ],
+      "venue": {
+        "venue": "Des Moines Art Center",
+        "address": "4700 Grand Ave",
+        "city": "Des Moines",
+        "stateprovince": "IA",
+        "zip": "50312"
+      }
+    },
+    {
+      "id": 15109,
+      "status": "publish",
+      "url": "https://desmoinesartcenter.org/event/third-thursday-art-noir/",
+      "title": "Third Thursday: Art Noir",
+      "description": "<p>Come together at the Des Moines Art Center every third Thursday of the month for an evening of art, creativity, drinks, and community. Enjoy a relaxed, social atmosphere with opportunities to connect, create, and experience the Art Center in a new",
+      "excerpt": "",
+      "image": {
+        "url": "https://desmoinesartcenter.org/wp-content/uploads/2026/11/web-tile-5.jpg",
+        "width": 730,
+        "sizes": {}
+      },
+      "all_day": false,
+      "start_date": "2027-01-21 16:00:00",
+      "end_date": "2027-01-21 19:00:00",
+      "timezone": "America/Chicago",
+      "cost": "",
+      "categories": [
+        {
+          "name": "Events and Programs"
+        }
+      ],
+      "venue": {
+        "venue": "Des Moines Art Center",
+        "address": "4700 Grand Ave",
+        "city": "Des Moines",
+        "stateprovince": "IA",
+        "zip": "50312"
+      }
+    }
+  ],
+  "total": 16,
+  "total_pages": 1
+}

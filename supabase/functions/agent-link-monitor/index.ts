@@ -31,6 +31,7 @@ import { createAgentTask } from "../_shared/agentTasks.ts";
 import { writeAgentAudit } from "../_shared/auditLog.ts";
 import { safeFetch } from "../_shared/fetchGuard.ts";
 import { validateURLForSSRFResolved } from "../_shared/validation.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "link-content-monitor";
 const ARCHIVE_LIMIT = 100; // max past events auto-archived per run
@@ -117,7 +118,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const ledger = await runAgent(AGENT_KEY, async (ctx) => {

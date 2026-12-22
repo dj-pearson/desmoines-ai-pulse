@@ -26,6 +26,7 @@ import { writeAgentAudit } from "../_shared/auditLog.ts";
 import { listUnsubscribeHeaders, renderEmail } from "../_shared/emailLayout.ts";
 import { sendEmail } from "../_shared/email.ts";
 import { ensureOutreachUnsubscribeToken, isOutreachSuppressed } from "../_shared/outreachSuppression.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "outreach-sequencer";
 const BATCH = 100;
@@ -55,7 +56,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
   const from = Deno.env.get("OUTREACH_FROM") || Deno.env.get("NURTURE_FROM") || "Des Moines Insider <partnerships@desmoinesinsider.com>";
 

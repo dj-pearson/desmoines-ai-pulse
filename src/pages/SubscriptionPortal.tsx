@@ -509,7 +509,7 @@ function FreePlanCard({ plans }: FreePlanCardProps) {
                   ))}
                 </ul>
                 <Button asChild variant={name === "insider" ? "default" : "outline"} className="w-full">
-                  <Link to={`/pricing?plan=${name}`}>See {TIER_LABEL[name]}</Link>
+                  <Link to={`/pricing?plan=${name}&from=subscription_page`}>See {TIER_LABEL[name]}</Link>
                 </Button>
               </div>
             );

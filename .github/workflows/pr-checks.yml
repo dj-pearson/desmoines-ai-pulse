@@ -714,6 +714,11 @@ jobs:
       - name: Service-role functions verify their caller
         run: node scripts/check-edge-auth.mjs
 
+      # A function that reads SUPABASE_SERVICE_ROLE_KEY itself keeps the leaked
+      # legacy key from being disabled (WEB-SEC-112).
+      - name: Edge functions take their Supabase keys from the shared helper
+        run: node scripts/check-edge-supabase-keys.mjs
+
       # profiles.communication_preferences is one JSONB column with four owners,
       # and a PostgREST update REPLACES it. PreferencesManager sent a fresh
       # literal, so Save Preferences deleted taste_preferences, ui_preferences

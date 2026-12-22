@@ -65,6 +65,7 @@ import {
   cancelBillingBeforeErasure,
   type BillingClient,
 } from "../_shared/cancelBillingBeforeErasure.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const TOKEN_EXPIRY_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -330,7 +331,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // Get the authenticated user

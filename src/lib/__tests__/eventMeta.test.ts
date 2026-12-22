@@ -139,6 +139,12 @@ describe("eventMetaDescription", () => {
 });
 
 describe("eventSummary", () => {
+  it("does not say a cancelled event takes place, or sell tickets to it", () => {
+    expect(eventSummary(ev({ event_status: "cancelled" }), BEFORE)).toBe(
+      "Jazz in the Gardens, planned for Sunday, September 27, 2026 at Greater Des Moines Botanical Garden in Des Moines, Iowa, has been cancelled.",
+    );
+  });
+
   it("answers what, when, where and price in two sentences", () => {
     expect(eventSummary(ev(), BEFORE)).toBe(
       "Jazz in the Gardens takes place on Sunday, September 27, 2026 at 7:00 PM Central at Greater Des Moines Botanical Garden in Des Moines, Iowa. Tickets are $15.",

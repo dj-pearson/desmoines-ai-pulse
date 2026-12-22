@@ -7,6 +7,8 @@ import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { checkRateLimitPersistent } from "../_shared/rateLimit.ts";
 import { buildDoNotIngestList, isDoNotIngest, loadDoNotIngest } from "../_shared/restaurantDoNotIngest.ts";
+import { isExcludedChain } from "../_shared/restaurantChains.ts";
+import { serviceKey, publicKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -98,8 +100,7 @@ serve(async (req) => {
 
     // Initialize Supabase client
     const supabaseUrl = globalThis.Deno?.env?.get("SUPABASE_URL") ?? "";
-    const supabaseAnonKey =
-      globalThis.Deno?.env?.get("SUPABASE_ANON_KEY") ?? "";
+    const supabaseAnonKey = publicKey();
     const supabase = createClient(supabaseUrl, supabaseAnonKey);
     // The blacklist is admin-only (WEB-SEC-074): its rows name the
     // admin who blocked each place (blocked_by), so it has no public read.
@@ -108,7 +109,7 @@ serve(async (req) => {
     // service role.
     const serviceClient = createClient(
       supabaseUrl,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      serviceKey(),
     );
 
     console.log(
@@ -262,33 +263,6 @@ serve(async (req) => {
 
     // Filter out fast food chains and already existing restaurants
     const filteredRestaurants = placesData.places.filter((place: any) => {
-      // Skip fast food chains (common chain indicators)
-      const fastFoodChains = [
-        "mcdonald",
-        "burger king",
-        "kfc",
-        "taco bell",
-        "subway",
-        "pizza hut",
-        "domino",
-        "papa john",
-        "wendys",
-        "arbys",
-        "dairy queen",
-        "sonic",
-        "popeyes",
-        "chipotle",
-        "panera",
-        "jimmy john",
-        "starbucks",
-        "dunkin",
-        "casey's",
-        "kwik trip",
-        "hy-vee",
-        "walmart",
-        "target",
-      ];
-
       const nameLower = (
         place.displayName?.text ||
         place.displayName ||
@@ -296,7 +270,7 @@ serve(async (req) => {
         ""
       ).toLowerCase();
 
-      const isChain = fastFoodChains.some((chain) => nameLower.includes(chain));
+      const isChain = isExcludedChain(nameLower);
 
       // Only include actual restaurants (not just food)
       const isRestaurant = place.types?.includes("restaurant") || false;

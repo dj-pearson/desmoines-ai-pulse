@@ -30,6 +30,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { automationResolvesUpcoming, staleUpcomingReason } from '../src/lib/restaurantOpenings';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -70,7 +71,7 @@ const params = new URLSearchParams({
   order: 'slug',
 });
 const res = await fetch(`${URL_}/rest/v1/restaurants?${params}`, {
-  headers: { apikey: KEY, Authorization: `Bearer ${KEY}` },
+  headers: supabaseKeyHeaders(KEY),
 });
 if (!res.ok) {
   console.error(`[stale-openings] restaurants query failed: HTTP ${res.status} ${await res.text()}`);

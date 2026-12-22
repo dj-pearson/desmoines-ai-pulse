@@ -88,6 +88,14 @@ data class Hotel(
     val isAffiliateBooking: Boolean
         get() = !affiliateUrl?.trim().isNullOrEmpty()
 
+    /**
+     * FTC disclosure to show beside the booking CTA, or null when the link pays
+     * us nothing. Same wording as the web's AFFILIATE_DISCLOSURE.
+     */
+    val affiliateDisclosure: String?
+        get() = "Affiliate link: we may earn a commission if you book, at no extra cost to you."
+            .takeIf { isAffiliateBooking }
+
     /** "Book on Expedia" / "Book Now" depending on whether a provider is known. */
     val bookCtaLabel: String
         get() = affiliateProvider?.trim()?.takeIf { it.isNotEmpty() && isAffiliateBooking }

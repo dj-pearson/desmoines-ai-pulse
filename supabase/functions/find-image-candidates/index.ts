@@ -23,6 +23,7 @@ import {
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { validateURLForSSRF } from "../_shared/validation.ts";
 import { fetchTextWithSizeCap } from "../_shared/fetchGuard.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -124,7 +125,7 @@ Deno.serve(async (req) => {
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      serviceKey(),
     );
 
     const { data: record, error: recErr } = await supabase

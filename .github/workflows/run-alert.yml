@@ -1,0 +1,91 @@
+# Failure alert shared by the scheduled workflows (WEB-OPS-028, WEB-OPS-047).
+#
+# A red scheduled run is invisible unless someone opens the Actions tab. The
+# caller passes its outcome: a failure opens one agent-work issue, or comments
+# on the one already open; a later green run closes it. The issue is found by
+# its exact title, so a caller must not change its title while one is open.
+#
+# A reusable workflow, not a script or composite action, because the callers
+# check out `main` while GitHub reads their YAML from develop: a file added on
+# develop would not be on disk until the next release. A local `uses:` always
+# resolves to the caller's own commit.
+#
+# The calling job needs `permissions: issues: write`.
+
+name: Run Alert
+
+on:
+  workflow_call:
+    inputs:
+      outcome:
+        description: "'success' closes the issue; anything else opens or comments on it"
+        required: true
+        type: string
+      title:
+        description: 'Exact issue title, unique to the caller'
+        required: true
+        type: string
+      summary:
+        description: 'What failed and why, for the issue body'
+        required: true
+        type: string
+      assignee:
+        description: 'Login to assign a new issue to, so GitHub notifies them'
+        required: false
+        default: ''
+        type: string
+      quiet_hours:
+        description: 'Skip the comment if the open issue changed within this many hours. For callers that run often.'
+        required: false
+        default: 0
+        type: number
+
+permissions:
+  issues: write
+
+jobs:
+  alert:
+    name: Open or close the failure issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open, comment on or close the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME: ${{ inputs.outcome }}
+          TITLE: ${{ inputs.title }}
+          SUMMARY: ${{ inputs.summary }}
+          ASSIGNEE: ${{ inputs.assignee }}
+          QUIET_HOURS: ${{ inputs.quiet_hours }}
+        run: |
+          existing=$(gh api "repos/$REPO/issues?state=open&labels=agent-work&per_page=100" \
+            --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty')
+          if [ "$OUTCOME" = "success" ]; then
+            if [ -n "$existing" ]; then
+              gh api "repos/$REPO/issues/$existing/comments" -f body="Green run: ${RUN_URL}" > /dev/null
+              gh api -X PATCH "repos/$REPO/issues/$existing" -f state=closed -f state_reason=completed > /dev/null
+              echo "Closed #$existing"
+            fi
+            exit 0
+          fi
+          body="Failed on $(date -u '+%Y-%m-%d'). ${SUMMARY} Run: ${RUN_URL}
+
+          A successful run closes this issue."
+          if [ -n "$existing" ]; then
+            if [ "${QUIET_HOURS:-0}" -gt 0 ]; then
+              updated=$(gh api "repos/$REPO/issues/$existing" --jq '.updated_at | fromdate')
+              if [ $(( $(date +%s) - updated )) -lt $(( QUIET_HOURS * 3600 )) ]; then
+                echo "#$existing changed in the last $QUIET_HOURS hours; not commenting again"
+                exit 0
+              fi
+            fi
+            gh api "repos/$REPO/issues/$existing/comments" -f body="$body" > /dev/null
+            echo "Commented on #$existing"
+          else
+            gh api "repos/$REPO/issues" -f title="$TITLE" -f body="$body" \
+              -f 'labels[]=agent-work' -f 'labels[]=project:desmoinespulse' \
+              ${ASSIGNEE:+-f "assignees[]=$ASSIGNEE"} > /dev/null
+            echo "Opened a new issue"
+          fi

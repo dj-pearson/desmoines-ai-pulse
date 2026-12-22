@@ -14,6 +14,8 @@
  * fake fetch and nothing here needs the network.
  */
 
+import { serviceKey, supabaseKeyHeaders } from "./supabaseKeys.ts";
+
 export const VERSION_PATTERN = /^[0-9]{1,4}(\.[0-9]{1,4}){0,3}$/;
 
 /** The version to record, or null when it is not a plain dotted number. */
@@ -43,14 +45,13 @@ export async function recordVersionCheck(
     const v = recordableVersion(version);
     if (!v) return { ok: false, reason: "version is not a plain dotted number; not recorded" };
     const url = deps.url ?? Deno.env.get("SUPABASE_URL");
-    const key = deps.serviceKey ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    if (!url || !key) return { ok: false, reason: "SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not set" };
+    const key = deps.serviceKey ?? serviceKey();
+    if (!url || !key) return { ok: false, reason: "SUPABASE_URL or the service key is not set" };
     const doFetch = deps.fetchImpl ?? fetch;
     const res = await doFetch(`${url.replace(/\/$/, "")}/rest/v1/rpc/record_version_check`, {
       method: "POST",
       headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
+        ...supabaseKeyHeaders(key),
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ p_platform: platform, p_version: v }),

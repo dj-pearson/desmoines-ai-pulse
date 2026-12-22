@@ -51,6 +51,7 @@ import {
   type AddressDataClient,
   type TableFailure,
 } from "../_shared/addressKeyedData.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 Deno.serve(async (req) => {
   const corsResponse = handleCors(req);
@@ -69,7 +70,7 @@ Deno.serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      serviceKey(),
     );
 
     const authHeader = req.headers.get("Authorization");

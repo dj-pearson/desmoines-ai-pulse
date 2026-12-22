@@ -17,6 +17,7 @@ import { sendNurtureEmail } from "../sendNurtureEmail.ts";
 import { recentlyMessaged, shouldAgeOut } from "../nurtureCoordination.ts";
 import type { AgentRun } from "./types.ts";
 import { hasMarketingConsent } from "../marketingConsent.ts";
+import { withoutCalledOff } from "../calledOffEvents.ts";
 
 const AGENT_KEY = "dormant-reengagement";
 const KIND = "reengagement";
@@ -66,7 +67,10 @@ export const run: AgentRun = async (ctx, { supabase }) => {
   // link when there are no highlights, so a failed read costs personalisation
   // and not the send (WEB-BE-032 AC3).
   if (evsError) console.warn(`[dormant-reengagement] highlights read failed: ${evsError.message}`);
-  const highlights = (evs ?? []) as { id: string; title: string | null; date: string; city: string | null }[];
+  const highlights = await withoutCalledOff(
+    supabase,
+    (evs ?? []) as { id: string; title: string | null; date: string; city: string | null }[],
+  );
 
   const { data: profiles, error: profilesError } = await supabase
     .from("profiles")

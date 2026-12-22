@@ -27,7 +27,6 @@ import {
   prepareContentForExtraction,
   SPORTS_CONTENT_BUDGET,
 } from "../_shared/htmlContentWindow.ts";
-import { DOMParser } from "https://deno.land/x/deno_dom@v0.1.38/deno-dom-wasm.ts";
 import { getAIConfig, buildClaudeRequest, getClaudeHeaders, getAnthropicApiKey, extractClaudeText } from "../_shared/aiConfig.ts";
 import { scrapeUrl, scrapeUrls } from "../_shared/scraper.ts";
 import { fetchAndStoreImage as _fetchAndStoreImageShared } from "../_shared/imageStorage.ts";
@@ -37,6 +36,8 @@ import { extractEventsFromJsonLd } from "../_shared/jsonLdEvents.ts";
 import { parseEventDateTime } from "../_shared/eventDateTime.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { isHostAllowed } from "../_shared/fetchGuard.ts";
+import { extractExternalUrlFallback, extractVisitWebsiteUrl } from "../_shared/domain-adapters/catchdesmoinesParse.ts";
+import { catchDetailUrl, linkCatchItems } from "../_shared/sourceLinks.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { recordAnthropicUsage } from "../_shared/providerUsage.ts";
 import { sanitizeLikeInput } from "../_shared/validation.ts";
@@ -45,6 +46,7 @@ import { normalizeCategory } from "../_shared/eventCategories.ts";
 import { findKnownVenue, ingestCoordinates } from "../_shared/knownVenues.ts";
 import { loadDoNotIngest, withoutDoNotIngest } from "../_shared/restaurantDoNotIngest.ts";
 import type { SourceCounts } from "../_shared/ingestionHealth.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -219,174 +221,8 @@ async function extractCatchDesMoinesVisitWebsiteUrl(
     const html = scrapeResult.html;
     console.log(`✅ Scraped ${html.length} chars using ${scrapeResult.backend} (took ${scrapeResult.duration}ms)`);
 
-    // Define excluded domains
-    const excludeDomains = [
-      "catchdesmoines.com",
-      "simpleview.com",
-      "simpleviewinc.com",
-      "assets.simpleviewinc.com",
-      "simpleviewcrm.com",
-      "simpleviewcms.com",
-      "extranet.simpleview",
-      "vimeo.com/api",
-      "vimeo.com/player",
-      "player.vimeo.com",
-      "youtube.com/embed",
-      "youtube.com/player",
-      "youtube.com/watch",
-      "facebook.com",
-      "twitter.com",
-      "instagram.com",
-      "google.com",
-      "maps.google.com",
-      "cloudflare.com",
-      "googleapis.com",
-      "gstatic.com",
-      "googletagmanager.com",
-      "doubleclick.net",
-      "mailto:",
-      "tel:",
-      "#",
-    ];
-
-    const isExcluded = (url: string) =>
-      excludeDomains.some((d) => url.toLowerCase().includes(d.toLowerCase()));
-
-    // Use DOMParser from deno_dom to properly parse HTML
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, "text/html");
-    
-    if (!doc) {
-      console.error("❌ Failed to parse HTML");
-      return null;
-    }
-
-    console.log("✅ Successfully parsed HTML document");
-
-    // Helper function to check if text matches "visit website"
-    const isVisitWebsiteText = (text: string): boolean => {
-      const normalized = text.trim().toLowerCase().replace(/\s+/g, ' ');
-      return (
-        normalized.includes('visit website') ||
-        normalized.includes('visit web site') ||
-        (normalized.includes('visit') && normalized.includes('website'))
-      );
-    };
-
-    // Helper function to validate and normalize URL
-    const validateAndNormalizeUrl = (href: string | null, strategy: string): string | null => {
-      if (!href) {
-        console.log(`  [${strategy}] ⏭️ Skipped: no href attribute`);
-        return null;
-      }
-
-      let normalizedUrl = href.trim();
-      if (normalizedUrl.startsWith("//")) {
-        normalizedUrl = `https:${normalizedUrl}`;
-      } else if (normalizedUrl.startsWith("/")) {
-        const baseUrl = new URL(eventUrl);
-        normalizedUrl = `${baseUrl.origin}${normalizedUrl}`;
-      }
-
-      if (!normalizedUrl.match(/^https?:\/\//i)) {
-        console.log(`  [${strategy}] ⏭️ Skipped: not an http(s) URL: ${normalizedUrl}`);
-        return null;
-      }
-
-      if (isExcluded(normalizedUrl)) {
-        console.log(`  [${strategy}] ⏭️ Skipped: excluded domain: ${normalizedUrl}`);
-        return null;
-      }
-
-      return normalizedUrl;
-    };
-
-    // Strategy 1: Direct anchor text match
-    const allAnchors = doc.querySelectorAll("a") as NodeListOf<HTMLAnchorElement>;
-    console.log(`📊 [Strategy 1] Found ${allAnchors.length} total anchor tags on page`);
-
-    let foundCount = 0;
-    for (const anchor of allAnchors) {
-      const href = anchor.getAttribute("href");
-      const textContent = anchor.textContent || "";
-      
-      if (isVisitWebsiteText(textContent)) {
-        foundCount++;
-        console.log(`🔗 [Strategy 1] Found potential "Visit Website" link #${foundCount}: href="${href}", text="${textContent.trim()}"`);
-        
-        const normalizedUrl = validateAndNormalizeUrl(href, "Strategy 1");
-        if (normalizedUrl) {
-          console.log(`  ✅ [Strategy 1] Found valid URL: ${normalizedUrl}`);
-          return normalizedUrl;
-        }
-      }
-    }
-
-    console.log(`[Strategy 1] Checked ${foundCount} matches out of ${allAnchors.length} anchors`);
-
-    // Strategy 2: Check buttons
-    console.log(`📊 [Strategy 2] Searching for buttons with "visit website" text...`);
-    const allButtons = doc.querySelectorAll("button, .button, .btn");
-    console.log(`Found ${allButtons.length} button elements`);
-    
-    for (const button of allButtons) {
-      const buttonText = button.textContent || "";
-      if (isVisitWebsiteText(buttonText)) {
-        console.log(`🔘 [Strategy 2] Found button: "${buttonText.trim()}"`);
-        
-        const innerAnchor = button.querySelector("a");
-        if (innerAnchor) {
-          const href = innerAnchor.getAttribute("href");
-          const normalizedUrl = validateAndNormalizeUrl(href, "Strategy 2");
-          if (normalizedUrl) {
-            console.log(`  ✅ [Strategy 2] Found URL in button: ${normalizedUrl}`);
-            return normalizedUrl;
-          }
-        }
-      }
-    }
-
-    // Strategy 3: Look for common class patterns
-    console.log(`📊 [Strategy 3] Searching for links with common classes...`);
-    const classSelectors = [
-      'a[class*="visit"]',
-      'a[class*="website"]',
-      'a[class*="external"]',
-      '.visit-website a',
-      '.event-website a'
-    ];
-    
-    for (const selector of classSelectors) {
-      const links = doc.querySelectorAll(selector);
-      if (links.length > 0) {
-        console.log(`[Strategy 3] Found ${links.length} links matching: ${selector}`);
-        for (const link of links) {
-          const href = link.getAttribute("href");
-          const normalizedUrl = validateAndNormalizeUrl(href, `Strategy 3`);
-          if (normalizedUrl) {
-            console.log(`  ✅ [Strategy 3] Found URL: ${normalizedUrl}`);
-            return normalizedUrl;
-          }
-        }
-      }
-    }
-
-    console.log(`⚠️ No valid "Visit Website" link found after trying all strategies`);
-    
-    // Fallback: Check for linkUrl in JSON embedded in the page
-    const linkUrlMatch = html.match(
-      /["']linkUrl["']\s*:\s*["'](https?:\/\/[^"']+)["']/i
-    );
-    if (linkUrlMatch) {
-      const url = linkUrlMatch[1].trim();
-      if (!isExcluded(url)) {
-        console.log("✅ Found linkUrl in JSON:", url);
-        return url;
-      }
-    }
-
-    console.log(`⚠️ No suitable external URL found for: ${eventUrl}`);
-    return null;
+    // The same two readers the adapter and extract-catchdesmoines-urls use.
+    return extractVisitWebsiteUrl(html, eventUrl) ?? extractExternalUrlFallback(html, eventUrl);
   } catch (error) {
     console.error(`❌ Error extracting URL from ${eventUrl}:`, error);
     return null;
@@ -958,7 +794,7 @@ Return empty array [] if no attractions found.`,
     console.log(`📝 Content preview: ${relevantContent.substring(0, 500)}...`);
 
       const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-      const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+      const supabaseKey = serviceKey();
       
       const config = await getAIConfig(supabaseUrl, supabaseKey);
       const headers = await getClaudeHeaders(claudeApiKey, supabaseUrl, supabaseKey);
@@ -1048,7 +884,7 @@ Return empty array [] if no attractions found.`,
 
            // Add source_url to each extracted item
            const itemsWithSource = await Promise.all(
-             extractedData.map(async (item) => {
+             (category === "events" ? linkCatchItems(extractedData, html, url) : extractedData).map(async (item) => {
                let actualSourceUrl = url;
 
                // Sports schedules: use AI-extracted source_url (ticket link) when present
@@ -1067,23 +903,11 @@ Return empty array [] if no attractions found.`,
                }
                // CatchDesMoines events: try to extract the "Visit Website" link
                else if (category === "events" && url.includes("catchdesmoines.com")) {
+                 // The event's own page, or "" when the listing did not say
+                 // which it is. Never the listing (WEB-BE-081).
+                 const eventDetailUrl = catchDetailUrl(item.source_url) ?? catchDetailUrl(url);
+                 actualSourceUrl = eventDetailUrl ?? "";
                  try {
-                   let eventDetailUrl = null;
-                   
-                   // Check if we have a detail_url from the AI extraction
-                   if (item.detail_url) {
-                     // If it's a relative URL, make it absolute
-                     if (item.detail_url.startsWith('/')) {
-                       eventDetailUrl = `https://www.catchdesmoines.com${item.detail_url}`;
-                     } else if (item.detail_url.includes('catchdesmoines.com')) {
-                       eventDetailUrl = item.detail_url;
-                     }
-                   }
-                   // If the URL we're crawling is already an event detail page, use it
-                   else if (url.includes('catchdesmoines.com/event/')) {
-                     eventDetailUrl = url;
-                   }
-                   
                    // If we have an event detail URL, extract the "Visit Website" link from it
                    if (eventDetailUrl) {
                      console.log(`🔗 Fetching event detail page: ${eventDetailUrl}`);
@@ -1093,10 +917,9 @@ Return empty array [] if no attractions found.`,
                        console.log(`✅ Extracted Visit Website URL: ${visitWebsiteUrl}`);
                      } else {
                        console.log(`⚠️ No Visit Website URL found, using event detail URL: ${eventDetailUrl}`);
-                       actualSourceUrl = eventDetailUrl; // Use the event detail URL if we can't find Visit Website
                      }
                    } else {
-                     console.log(`⚠️ No event detail URL available, using list page URL`);
+                     console.log(`⚠️ No event detail URL available, storing no link`);
                    }
                  } catch (error) {
                    console.error(
@@ -1732,7 +1555,7 @@ Deno.serve(async (req) => {
 
     // Initialize services
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseKey = serviceKey();
     const claudeApiKey = getAnthropicApiKey();
 
     if (!claudeApiKey) {
@@ -1919,7 +1742,7 @@ Deno.serve(async (req) => {
     // downstream filter/dedupe/insert pipeline handles them unchanged.
     if (category === "events") {
       try {
-        const jsonLdEvents = extractEventsFromJsonLd(bestHtml, bestUrl);
+        const jsonLdEvents = linkCatchItems(extractEventsFromJsonLd(bestHtml, bestUrl), bestHtml, bestUrl);
         if (jsonLdEvents.length > 0) {
           console.log(
             `🧩 JSON-LD structured data yielded ${jsonLdEvents.length} events from ${bestUrl}`

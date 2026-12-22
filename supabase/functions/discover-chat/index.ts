@@ -46,6 +46,7 @@ import {
   validatePicks,
   type EnrichedPick,
 } from './picks.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 // ---------------------------------------------------------------------------
 // Tier-gated daily quotas
@@ -396,7 +397,7 @@ serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL') ?? '',
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    serviceKey(),
   );
 
   // Auth — required for tier gating
@@ -479,7 +480,7 @@ serve(async (req) => {
   // the centralized config.
   const aiConfig = await getAIConfig(
     Deno.env.get('SUPABASE_URL') ?? '',
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    serviceKey(),
   );
   const model = defaultModel();
 

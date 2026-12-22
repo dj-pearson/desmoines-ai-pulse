@@ -37,7 +37,12 @@ from zoneinfo import ZoneInfo
 from urllib.robotparser import RobotFileParser
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
-from event_detail import detail_fields, event_end_date, keeps_end_date
+from event_detail import (
+    EVENT_PATH_PATTERN, detail_fields, event_end_date, is_event_detail_url, runs_as_one_event, split_title_status,
+)
+from listing_update import (
+    clock_times, confirmed_change, differs, listing_id, match_listing, split_date, status_change, without_locked,
+)
 from venue_match import ingest_coordinates, match_known_venue
 logger = logging.getLogger("test")
 

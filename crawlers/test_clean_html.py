@@ -20,11 +20,17 @@ than the page itself: a large attribute-heavy preamble carrying no events, then
 the event cards. Committing 430 KB of someone else's HTML to assert one
 property would be the expensive way to make the same point.
 """
+import json
 import os
 import re
 import sys
 
-CRAWLER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "catchdesmoines_crawler.py")
+from listing_update import listing_id
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CRAWLER = os.path.join(HERE, "catchdesmoines_crawler.py")
+PATHS_JSON = os.path.join(
+    HERE, "..", "supabase", "functions", "_tests", "fixtures", "catchdesmoines-event-paths.json")
 
 
 # The module-level region between these two markers is pure logic - regexes,
@@ -35,6 +41,7 @@ CRAWLER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "catchdesmoin
 PRELUDE = """
 import logging, re
 from typing import Optional
+from event_detail import EVENT_PATH_PATTERN
 from urllib.robotparser import RobotFileParser
 from urllib.parse import urlsplit
 from urllib.request import urlopen
@@ -142,6 +149,20 @@ def main():
         len(link_re.findall(windowed)) > 0,
         "(window landed before the first event link)",
     )
+
+    # --- slugs with punctuation (WEB-BE-106) --------------------------------
+    # Real paths, the ones catchdesmoines-listing.test.ts reads. A page listing
+    # only these used to count zero event links and read as "did not render".
+    with open(PATHS_JSON, encoding="utf-8") as fh:
+        paths = json.load(fh)
+    page = "".join('<a href="%s">x</a>' % e["path"] for e in paths["events"])
+    check("a link is found, whole, for every real slug",
+          [m + "/" for m in link_re.findall(clean(page))] == [e["path"] for e in paths["events"]],
+          str(link_re.findall(clean(page))))
+    check("each gives its listing id",
+          all(listing_id("https://www.catchdesmoines.com" + e["path"]) == e["id"] for e in paths["events"]))
+    check("the listing and incomplete paths are not event links",
+          not any(link_re.search('<a href="%s">' % p) for p in paths["notEvents"]))
 
     # --- robots.txt ---------------------------------------------------------
     # WEB-SEC-024 covers supabase/functions/_shared/scraper.ts. This crawler is

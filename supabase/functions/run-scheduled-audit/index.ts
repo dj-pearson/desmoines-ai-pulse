@@ -10,6 +10,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 
 import { errorResponse } from "../_shared/errorResponse.ts";
 import { requireAdminOrApiKey, timingSafeEqual } from "../_shared/apiKeyAuth.ts";
+import { serviceKey, supabaseKeyHeaders } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -24,7 +25,7 @@ serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseServiceKey = serviceKey();
     const cronSecret = Deno.env.get("CRON_SECRET");
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
@@ -107,7 +108,7 @@ serve(async (req) => {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              Authorization: `Bearer ${supabaseServiceKey}`,
+              ...supabaseKeyHeaders(supabaseServiceKey),
             },
             body: JSON.stringify({
               url: targetUrl,
@@ -222,7 +223,7 @@ serve(async (req) => {
                     method: "POST",
                     headers: {
                       "Content-Type": "application/json",
-                      Authorization: `Bearer ${supabaseServiceKey}`,
+                      ...supabaseKeyHeaders(supabaseServiceKey),
                     },
                     body: JSON.stringify({
                       alertId: alert.id,

@@ -135,7 +135,7 @@ Deno.test('campaigns: the self-service RPCs and sync_campaign_total_cost stay al
   const defs: Array<[string, string]> = [
     ['20260920000003_campaign_self_service.sql', 'cancel_campaign'],
     ['20260920000003_campaign_self_service.sql', 'set_campaign_paused'],
-    ['20260920000004_campaign_renewal.sql', 'renew_campaign'],
+    ['20261223120010_newsletter_sponsor_offer.sql', 'renew_campaign'],
     ['20260902000008_campaign_pricing_authority.sql', 'sync_campaign_total_cost'],
   ];
   for (const [file, name] of defs) {

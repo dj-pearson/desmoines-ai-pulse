@@ -16,6 +16,7 @@ import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { runAgent } from "../_shared/agentRun.ts";
 import { createAgentTask } from "../_shared/agentTasks.ts";
 import { MAX_NEW_TASKS_PER_RUN, pickClustersToCreate } from "../_shared/errorPolicy.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "error-triage";
 const WINDOW_H = 24;
@@ -52,7 +53,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const ledger = await runAgent(AGENT_KEY, async (ctx) => {

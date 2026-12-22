@@ -28,6 +28,7 @@ import {
   reconcileBatch,
   type ReconcileStore,
 } from "../_shared/subscriptionReconcile.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const JOB = "subscription-reconcile";
 
@@ -49,7 +50,7 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    serviceKey(),
   );
 
   const result = await runJob(JOB, async (ctx) => {

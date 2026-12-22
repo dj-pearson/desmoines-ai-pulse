@@ -130,6 +130,28 @@ ck('cached without the query string', store.has('https://desmoinesinsider.com/ca
 res = await route.onRequest(c);
 ck('second request is a cache hit', res.status === 200 && fetched.length === 1);
 
+console.log('\ncancelled and postponed (WEB-BE-082)');
+const feedWith = async (answer) => {
+  store.clear();
+  const { c, pending } = ctx('/calendar/music.ics');
+  globalThis.fetch = async (url) => answer(new URL(url).searchParams.get('select'));
+  const res = await route.onRequest(c);
+  await Promise.all(pending);
+  return { status: res.status, text: await res.text() };
+};
+const off = await feedWith(() => new Response(JSON.stringify([
+  { ...rows[1], event_status: 'cancelled' },
+  { ...rows[1], id: 'e4', title: 'Fair', event_status: 'postponed' },
+  { ...rows[1], id: 'e5', title: 'Parade' },
+]), { status: 200 }));
+ck('a cancelled event says so', off.text.includes('SUMMARY:CANCELLED: Market') && off.text.includes('STATUS:CANCELLED\r\nSEQUENCE:1'));
+ck('a postponed one says so', off.text.includes('SUMMARY:POSTPONED: Fair') && off.text.includes('STATUS:TENTATIVE'));
+ck('the rest are unchanged', off.text.includes('SUMMARY:Parade') && off.text.includes('STATUS:CONFIRMED\r\nSEQUENCE:0'));
+const before = await feedWith((select) => select.includes('event_status')
+  ? new Response('{"code":"42703"}', { status: 400 })
+  : new Response(JSON.stringify(rows.slice(0, 2)), { status: 200 }));
+ck('the feed survives without the column', before.status === 200 && before.text.includes('STATUS:CONFIRMED'));
+
 store.clear();
 globalThis.fetch = async () => new Response('boom', { status: 500 });
 ({ c, pending } = ctx('/calendar/arts.ics'));

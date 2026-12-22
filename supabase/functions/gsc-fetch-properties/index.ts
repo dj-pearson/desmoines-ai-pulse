@@ -12,6 +12,7 @@ import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts";
 import { checkRateLimitPersistent, addRateLimitHeaders } from "../_shared/rateLimit.ts";
 import { validateInput } from "../_shared/validation.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -46,7 +47,7 @@ serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseServiceKey = serviceKey();
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
     let body: Record<string, unknown> = {};

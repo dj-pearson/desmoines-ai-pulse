@@ -37,6 +37,13 @@ import { installFixtureBackend } from './support/fixtureBackend';
  * holds the number of exact counts per route, since that, not the request
  * count, is what costs a scan.
  *
+ * WEB-BE-082 (2026-12-22) added one read to each route, decided here: which
+ * events are cancelled or postponed (useEventStatuses), shared by every card.
+ * It is its own request because naming events.event_status in a list select
+ * before migration 20261223150010 is applied fails the whole list. /events
+ * 12 -> 13, /events/today 5 -> 6, detail 7 -> 8. Once the column is applied and
+ * in types.ts, move it into EVENT_LIST_COLUMNS and take these back down.
+ *
  * Each ceiling is the measured count, not the count plus headroom. A new read
  * on first view should be a decision somebody makes in this file, not
  * something that fits under slack. Run with EVENTS_BUDGET_REPORT=1 to print
@@ -50,9 +57,9 @@ import { installFixtureBackend } from './support/fixtureBackend';
  */
 
 const CEILINGS: Record<string, number> = {
-  '/events': 12,
-  '/events/today': 5,
-  '/events/jazz-night-at-the-fixture-2026-10-01': 7,
+  '/events': 13,
+  '/events/today': 6,
+  '/events/jazz-night-at-the-fixture-2026-10-01': 8,
 };
 
 /**

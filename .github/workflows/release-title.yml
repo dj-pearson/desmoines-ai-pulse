@@ -1,0 +1,43 @@
+# A PR into main must be one release-tag.yml can tag (WEB-CI-058).
+#
+# The version of a release is its PR title, and until this existed the title was
+# first read after the merge, when production had already shipped. The rule and
+# the message live in scripts/lib/release.mjs, shared with release-tag.yml.
+#
+# Its own workflow, not a job in pr-checks.yml, because it has to run again on
+# `edited`: retitling the PR is the fix, and must not restart the whole suite.
+# It runs on every PR into main and passes on one that makes no release, so it
+# can be a required check without leaving those PRs pending.
+
+name: Release title
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+concurrency:
+  group: release-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-title:
+    name: Release title
+    # `edited` also fires on a merged PR, whose version is tagged by then.
+    if: ${{ github.event.pull_request.state == 'open' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The PR's merge commit, so the rule is the one release-tag.yml will use
+      # once this PR is on main.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - name: The merge can be tagged from this title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD: ${{ github.event.pull_request.head.ref }}
+        run: node scripts/check-release-title.mjs

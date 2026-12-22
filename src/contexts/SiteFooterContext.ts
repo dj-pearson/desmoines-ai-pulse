@@ -12,6 +12,11 @@ export interface SiteFooterOptions {
    */
   preferredSource?: boolean;
   /**
+   * Show the footer's newsletter form. Off on pages with a signup of their own
+   * under the results, so no page asks for an address twice (WEB-ADS-044).
+   */
+  newsletter?: boolean;
+  /**
    * Classes for a spacer after the footer, for a page with a fixed bar of its
    * own so the bar can't cover the footer's last lines.
    */

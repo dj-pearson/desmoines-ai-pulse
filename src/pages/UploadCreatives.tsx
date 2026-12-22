@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCampaignById } from "@/hooks/useCampaignById";
 import { campaignStatusLabel, formatCampaignDate } from "@/lib/campaignDisplay";
 import { BUSINESS_CONTACT_EMAIL, BUSINESS_CONTACT_HREF, CREATIVE_REVIEW_COPY } from "@/lib/businessCopy";
-import { PLACEMENT_SPECS, type PlacementType } from "@/lib/placementSpecs";
+import { placementSpec, type CampaignPlacementType } from "@/lib/placementSpecs";
 
 /**
  * Mirrors UPLOADABLE_STATUSES in CreativeUploadForm.tsx, which isn't exported
@@ -71,21 +71,21 @@ export default function UploadCreatives() {
   }
 
   // Placements that take artwork. A sponsored listing uses the listing's own
-  // image, and PLACEMENT_SPECS says so; offering it an uploader meant a blank
+  // image, and its spec says so; offering it an uploader meant a blank
   // tab that rejected every file.
   const uploadTypes = Array.from(
     new Set(
       campaign.campaign_placements
-        .map((p) => p.placement_type as PlacementType)
-        .filter((type) => PLACEMENT_SPECS[type] && !PLACEMENT_SPECS[type].noCreativeRequired),
+        .map((p) => p.placement_type as CampaignPlacementType)
+        .filter((type) => placementSpec(type) && !placementSpec(type)?.noCreativeRequired),
     ),
   );
   const hasListingPlacement = campaign.campaign_placements.some(
-    (p) => PLACEMENT_SPECS[p.placement_type as PlacementType]?.noCreativeRequired,
+    (p) => placementSpec(p.placement_type)?.noCreativeRequired,
   );
   const startText = campaign.start_date ? formatCampaignDate(campaign.start_date) : "the start date";
   const uploadable = UPLOADABLE_STATUSES.includes(campaign.status);
-  const selected = activeTab && uploadTypes.includes(activeTab as PlacementType) ? activeTab : uploadTypes[0];
+  const selected = activeTab && uploadTypes.includes(activeTab as CampaignPlacementType) ? activeTab : uploadTypes[0];
 
   let content;
   if (uploadTypes.length === 0) {
@@ -128,14 +128,14 @@ export default function UploadCreatives() {
           <TabsList className="flex h-auto w-full flex-wrap justify-start">
             {uploadTypes.map((type) => (
               <TabsTrigger key={type} value={type}>
-                {PLACEMENT_SPECS[type].name}
+                {placementSpec(type)?.name}
               </TabsTrigger>
             ))}
           </TabsList>
         )}
         {uploadTypes.map((type) => (
           <TabsContent key={type} value={type} className="mt-6">
-            {uploadTypes.length === 1 && <h2 className="mb-4 text-lg font-semibold">{PLACEMENT_SPECS[type].name}</h2>}
+            {uploadTypes.length === 1 && <h2 className="mb-4 text-lg font-semibold">{placementSpec(type)?.name}</h2>}
             <CreativeUploadForm
               campaignId={campaign.id}
               placementType={type}

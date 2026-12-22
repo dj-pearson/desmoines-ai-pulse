@@ -49,7 +49,7 @@ export function useAffiliateAd(placement: AffiliatePlacement) {
 
     const partner: AffiliatePartner = partners[index];
     const size = AFFILIATE_PLACEMENT_SIZE_MAP[placement];
-    const imageUrl = partner.assets[size];
+    const imageUrl = partner.assets?.[size] ?? null;
 
     // WEB-PERF-041: the banner rendered `w-full h-auto` with no width or
     // height, so it reserved nothing and pushed the page down when it loaded -

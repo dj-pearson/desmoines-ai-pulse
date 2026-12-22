@@ -22,6 +22,12 @@
  * charged; the hotel or the booking site does that.
  */
 import { safeWebUrl } from '@/lib/reservations';
+import {
+  HOTEL_AFFILIATE_PROGRAMMES,
+  impactDestination,
+  isBrandOnlyAffiliateLink,
+  isImpactTrackingLink,
+} from '../../supabase/functions/_shared/hotelAffiliates.ts';
 
 export { safeWebUrl };
 
@@ -67,8 +73,7 @@ const PROVIDER_NAMES: Record<string, string> = {
 
 /**
  * Affiliate NETWORKS, not places anyone books. generate-hotel-affiliate-urls
- * stores the network in affiliate_provider ("Partnerize", "Awin",
- * "Commission Junction"), so "Book via Awin" is what the first pass printed
+ * used to store the network in affiliate_provider, so "Book via Awin" is what the first pass printed
  * on a link that lands on hilton.com (plan-stay-pass2 WP2 item 2).
  */
 const NETWORK_NAMES = new Set([
@@ -97,7 +102,7 @@ export function bookingProviderName(provider: string | null | undefined): string
   return PROVIDER_NAMES[trimmed.toLowerCase()] ?? trimmed;
 }
 
-/** CJ's click domains. generate-hotel-affiliate-urls writes anrdoezrs.net. */
+/** CJ's click domains. */
 const CJ_HOSTS = new Set([
   'anrdoezrs.net',
   'dpbolvw.net',
@@ -118,14 +123,17 @@ function bareHost(hostname: string): string {
   return hostname.toLowerCase().replace(/^www\./, '');
 }
 
+/** impact.com gives each brand its own tracking domain (hilton.ijrn.net). */
+const IMPACT_HOSTS = new Set(HOTEL_AFFILIATE_PROGRAMMES.map((p) => new URL(p.brandLink).hostname));
+
 function isNetworkHost(host: string): boolean {
-  return host === 'awin1.com' || host === 'prf.hn' || host.endsWith('.prf.hn') || CJ_HOSTS.has(host);
+  return IMPACT_HOSTS.has(host) || host === 'awin1.com' || host === 'prf.hn' || host.endsWith('.prf.hn') || CJ_HOSTS.has(host);
 }
 
 /**
  * Where an affiliate redirect sends the visitor, as a safe http(s) URL, or
- * null. Reads the three shapes generate-hotel-affiliate-urls builds:
- * Awin `?ued=`, CJ `?url=` and Partnerize `/destination:<url>`.
+ * null. Reads impact.com `/c/1/2/3?u=` (what generate-hotel-affiliate-urls
+ * writes), and links an admin may paste: Awin `?ued=`, CJ `?url=` and Partnerize `/destination:<url>`.
  */
 export function affiliateDestination(affiliateUrl: string | null | undefined): string | null {
   const safe = safeWebUrl(affiliateUrl);
@@ -134,6 +142,7 @@ export function affiliateDestination(affiliateUrl: string | null | undefined): s
   if (!url) return null;
   const host = bareHost(url.hostname);
 
+  if (isImpactTrackingLink(safe)) return safeWebUrl(impactDestination(safe));
   if (host === 'awin1.com') return safeWebUrl(url.searchParams.get('ued'));
   if (CJ_HOSTS.has(host)) return safeWebUrl(url.searchParams.get('url'));
   if (host === 'prf.hn' || host.endsWith('.prf.hn')) {
@@ -169,7 +178,8 @@ export function bookingHost(url: string | null | undefined): string | null {
  * An affiliate URL wins and is sponsored. Its label names the site the
  * visitor lands on ("Book on hilton.com"): the link's own host, or for a
  * network redirect the destination decoded from it, then the hotel's own
- * website host. A network name is never printed. A plain website reads "Hotel website" and carries
+ * website host. A network name is never printed. A link that only opens the
+ * brand's own page is ignored: the guest picked this hotel (WEB-FEAT-021). A plain website reads "Hotel website" and carries
  * no sponsored rel, because nobody pays us for it and saying otherwise to a
  * crawler is a false claim.
  */
@@ -177,12 +187,12 @@ export function resolveBooking(hotel: HotelBookingSource | null | undefined): Ho
   if (!hotel) return null;
 
   const affiliate = safeWebUrl(hotel.affiliate_url);
-  if (affiliate) {
+  if (affiliate && !isBrandOnlyAffiliateLink(affiliate)) {
     const ownHost = bookingHost(affiliate);
     // A network redirect lands where it points; any other link lands on its
     // own host. Only an undecodable redirect falls back to the website.
     const host =
-      ownHost && !isNetworkHost(ownHost)
+      ownHost && !isNetworkHost(ownHost) && !isImpactTrackingLink(affiliate)
         ? ownHost
         : bookingHost(affiliateDestination(affiliate)) ?? bookingHost(hotel.website);
     return {

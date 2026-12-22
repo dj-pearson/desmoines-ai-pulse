@@ -23,6 +23,7 @@ import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts"
 import { escapeHtml } from "../_shared/escapeHtml.ts";
 import { renderEmail, SITE_URL } from "../_shared/emailLayout.ts";
 import { sendEmail } from "../_shared/email.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 type EventType =
   | "new_device_login"
@@ -130,7 +131,7 @@ serve(async (req) => {
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // Identify the user from their access token — never trust a client-supplied

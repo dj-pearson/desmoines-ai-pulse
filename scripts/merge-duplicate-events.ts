@@ -60,6 +60,7 @@ import {
   decide,
   nearGroups,
 } from './lib/mergeDuplicateEvents.ts';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 
 const APPLY = process.argv.includes('--apply');
@@ -104,8 +105,7 @@ async function rest(path: string, init?: RequestInit): Promise<Response> {
   return fetch(`${URL_BASE}/rest/v1/${path}`, {
     ...init,
     headers: {
-      apikey: KEY!,
-      Authorization: `Bearer ${KEY}`,
+      ...supabaseKeyHeaders(KEY!),
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),
     },

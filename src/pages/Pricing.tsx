@@ -26,6 +26,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useConversionFunnel } from "@/hooks/useConversionFunnel";
 import { handleError } from "@/lib/errorHandler";
 import { getCanonicalUrl } from "@/lib/brandConfig";
+import { paywallFeature } from "@/lib/signupSource";
 import { benefitsFor, displayPrice, yearlySavings, type PlanName } from "@/lib/planBenefits";
 import {
   IN_PLACE_PLAN_CHANGE_ENABLED,
@@ -118,6 +119,8 @@ export default function Pricing() {
   const { trackFunnelEvent } = useConversionFunnel();
 
   const requestedPlan = searchParams.get("plan");
+  // The paywall that sent them here; it has to survive the sign-in round trip.
+  const fromFeature = paywallFeature(searchParams.get("from"));
   const [billing, setBilling] = useState<BillingPeriod>(
     searchParams.get("billing") === "yearly" ? "yearly" : "monthly",
   );
@@ -202,7 +205,9 @@ export default function Pricing() {
   }, [requestedPlan, plansLoading, signedIn, subscriptionLoading]);
 
   const signInRedirect = (id: PlanName) =>
-    "/auth?redirect=" + encodeURIComponent("/pricing?plan=" + id + "&billing=" + billing);
+    "/auth?redirect=" + encodeURIComponent(
+      "/pricing?plan=" + id + "&billing=" + billing + (fromFeature ? "&from=" + fromFeature : ""),
+    );
 
   const showCheckoutFailure = (
     planId: PlanName,

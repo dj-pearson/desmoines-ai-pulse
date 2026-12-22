@@ -27,6 +27,7 @@ import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { runAgent } from "../_shared/agentRun.ts";
 import { AGENTS } from "../_shared/agents/registry.ts";
 import type { AgentRunEnv } from "../_shared/agents/types.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...headers, "Content-Type": "application/json" } });
@@ -71,7 +72,7 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
   const env: AgentRunEnv = { supabase, req, body };
 

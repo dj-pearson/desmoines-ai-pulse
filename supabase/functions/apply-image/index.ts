@@ -3,6 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 import { fetchAndStoreImage } from "../_shared/imageStorage.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
+import { serviceKey as resolveServiceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -34,7 +35,7 @@ Deno.serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const serviceKey = resolveServiceKey();
     const supabase = createClient(supabaseUrl, serviceKey);
 
     const body = (await req.json().catch(() => ({}))) as Partial<ApplyImageRequest>;

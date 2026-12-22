@@ -148,7 +148,7 @@ Deno.test("bulk-update-restaurants reads locks and drops locked fields in every 
   // Every push of an enriched update goes through the strip. The other push is
   // the stamp-only write for an unmatched row, which carries no Google field.
   const pushes = [...full.matchAll(/updates\.push\(([^\s)]*)/g)].map((m) => m[1].trim());
-  assert.deepEqual(pushes, ["{", "kept.update"]);
+  assert.deepEqual(pushes, ["{", "kept.update", "kept.update"]);
 });
 
 // ---------------------------------------------------------------------------

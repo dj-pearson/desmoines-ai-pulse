@@ -7,7 +7,9 @@
  *   - score < 50 OR safety flag                        -> AUTO-REJECT with a
  *     templated reason, notify submitter.
  *   - 50-84                                            -> stays pending with the
- *     score + reasons for the admin queue.
+ *     score + reasons for the admin queue, unless the submitter is the
+ *     admin-approved organizer of the venue it names (LEAP-003): then a valid
+ *     date and a determined-safe verdict publish it.
  * Every auto-decision is recorded on the row (auto_decided, quality_score,
  * triage_reasons) and metrics flow through the WEB-AUTO-001 jobRunner.
  *
@@ -18,7 +20,7 @@ import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { checkRateLimitPersistent } from '../_shared/rateLimit.ts';
 import { runJob } from '../_shared/jobRunner.ts';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
-import { timingSafeEqual } from '../_shared/callerKind.ts';
+import { isInternalRequest } from '../_shared/callerKind.ts';
 import { getAnthropicApiKey, extractClaudeText, buildLightweightClaudeRequest } from '../_shared/aiConfig.ts';
 // decideTriage is the tested copy in logic.ts. This file used to declare its
 // own as well, and `deno run --no-check` ran the local one, so logic.test.ts
@@ -27,10 +29,13 @@ import {
   buildSafetyRequest,
   buildTriagePatch,
   decideTriage,
+  ORGANIZER_PUBLISH_REASON,
+  publishChecked,
   scoreCompleteness,
   type SafetyVerdict,
   type Submission,
 } from './logic.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...headers, 'Content-Type': 'application/json' } });
@@ -60,7 +65,7 @@ async function safetyCheck(s: Submission): Promise<SafetyVerdict> {
       [{ role: 'user', content: userContent }],
       {
         supabaseUrl: Deno.env.get('SUPABASE_URL') ?? '',
-        supabaseKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+        supabaseKey: resolveServiceKey(),
         customMaxTokens: 300,
       },
     );
@@ -103,7 +108,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, corsHeaders);
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(url, serviceKey);
 
   let submissionId: string;
@@ -116,12 +121,8 @@ Deno.serve(async (req) => {
 
   // AuthZ: service/API key, OR the submission owner, OR an admin.
   const bearer = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
-  const apiKey = req.headers.get('X-API-Key') || req.headers.get('x-api-key');
-  const edgeApiKey = Deno.env.get('EDGE_FUNCTION_API_KEY');
   // Timing-safe, and an unset secret never matches.
-  const isInternal =
-    (!!edgeApiKey && !!apiKey && timingSafeEqual(apiKey, edgeApiKey)) ||
-    (!!serviceKey && !!bearer && timingSafeEqual(bearer, serviceKey));
+  const isInternal = isInternalRequest(req);
 
   const { data: submission, error: subErr } = await supabase
     .from('user_submitted_events')
@@ -161,26 +162,24 @@ Deno.serve(async (req) => {
     // (AI error/refusal/parse-fail) is NOT a flag but also blocks auto-approve.
     const safetyFlag = safety.determined && !safety.safe;
 
-    const proposed = decideTriage(score, dateValid, safety);
-
-    let publishError: string | null = null;
-    if (proposed === 'approved') {
-      // WEB-ADS-008: ONE publisher, shared with the human approve button. The
-      // mapping of submission to events row lives in publish_submission
-      // (20260920000001) and both paths call it.
-      const { error } = await supabase.rpc('publish_submission', {
-        p_submission_id: submission.id,
-      });
-      if (error) {
-        // Not thrown (business plan WP4 item 8): the score and reasons are
-        // still saved and the row waits for a human. See buildTriagePatch.
-        publishError = error.message;
-        console.error('[triage] publish_submission failed; leaving pending:', error.message);
-      }
+    // The mapping of submission to events row lives in publish_submission
+    // (20260920000001); publish_organizer_submission calls it too.
+    const { decision: published, publishError, direct } = await publishChecked(
+      (fn, args) => supabase.rpc(fn, args),
+      submission,
+      decideTriage(score, dateValid, safety),
+      dateValid,
+      safety,
+    );
+    if (direct) allReasons.push(ORGANIZER_PUBLISH_REASON);
+    if (publishError) {
+      // Not thrown (business plan WP4 item 8): the score and reasons are
+      // still saved and the row waits for a human. See buildTriagePatch.
+      console.error('[triage] publish_submission failed; leaving pending:', publishError);
     }
 
     const { decision, patch } = buildTriagePatch({
-      decision: proposed,
+      decision: published,
       score,
       reasons: allReasons,
       safetyFlag,
@@ -196,7 +195,7 @@ Deno.serve(async (req) => {
     if (patchError) throw new Error(`saving triage result: ${patchError.message}`);
 
     ctx.processed(1);
-    ctx.meta({ decision, score, safetyFlag, submissionId: submission.id, publishError });
+    ctx.meta({ decision, score, safetyFlag, submissionId: submission.id, publishError, direct });
 
     // Notify the submitter on an auto-decision (best-effort). Only the type and
     // the id: notify-event-submission reads the recipient, title and notes from

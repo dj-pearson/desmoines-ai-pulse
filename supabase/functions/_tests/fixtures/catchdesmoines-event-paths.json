@@ -1,0 +1,17 @@
+{
+  "_comment": "Real event paths from https://www.catchdesmoines.com/sitemap.xml, fetched 2026-12-22, one or more per punctuation mark found in its 540 event URLs. Read by catchdesmoines-listing.test.ts and crawlers/test_clean_html.py, so the TypeScript and Python rules cannot disagree (WEB-BE-106).",
+  "events": [
+    { "path": "/event/yoga-with-cats/60320/", "id": "60320" },
+    { "path": "/event/speaker-series%3a-kevin-ortega-rojas/60470/", "id": "60470" },
+    { "path": "/event/our-(very-queer)-wellness-fair/60469/", "id": "60469" },
+    { "path": "/event/nature-club-amphibian-meet-%26-greet/60466/", "id": "60466" },
+    { "path": "/event/k%c2%b2-marketplace-magic/60464/", "id": "60464" },
+    { "path": "/event/paint-%26-sip-at-jasper-winery!/60453/", "id": "60453" },
+    { "path": "/event/new-year%e2%80%99s-eve-blacklight-glow-dj-dance-party-at-mickey%e2%80%99s/60450/", "id": "60450" },
+    { "path": "/event/trivia-night-%40-the-merc/60413/", "id": "60413" },
+    { "path": "/event/soccer-shots-free-fun-day-%7c-mini-(ages-2-3)/60339/", "id": "60339" },
+    { "path": "/event/%245-55-movie-ticket-wednesdays!/55264/", "id": "55264" },
+    { "path": "/event/2021-80-35-music-festival-**postponed-until-2022**/25152/", "id": "25152" }
+  ],
+  "notEvents": ["/events/", "/events/?page=2", "/event/", "/event/no-id/", "/event/a/b/12/"]
+}

@@ -164,7 +164,7 @@ export interface SeriesSource extends RelatedEventsSource {
  *
  * With recurrence_parent_id set, the series is the parent and its instances:
  * `or(recurrence_parent_id.eq.P,id.eq.P)`. The column is in
- * scripts/db-snapshot.json and in EVENT_DETAIL_COLUMNS. When that finds
+ * scripts/db-snapshot.json and in EVENT_DETAIL_BASE_COLUMNS. When that finds
  * nothing, or the row has no parent, it falls back to the exact title, which
  * is how most scraped runs are linked today. A past event's page uses the
  * first row as "Next date".

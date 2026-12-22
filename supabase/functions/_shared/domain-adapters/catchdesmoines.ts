@@ -42,6 +42,7 @@ import {
   selectDetailUrls,
   toAdapterEvent,
 } from "./catchdesmoinesParse.ts";
+import { catchDetailUrl } from "../sourceLinks.ts";
 import { listingReport, walkListing } from "./catchdesmoinesListing.ts";
 
 const PAGE_SIZE = 12;
@@ -66,7 +67,7 @@ export const catchdesmoinesAdapter: DomainAdapter = {
     const lower = url.toLowerCase();
     if (!lower.includes("catchdesmoines.com")) return false;
     // Detail pages fall through to the generic path
-    if (/\/event\/[a-z0-9-]+\/\d+/i.test(url)) return false;
+    if (catchDetailUrl(url)) return false;
     // Only match list/events pages
     return /\/events?\b/i.test(url);
   },

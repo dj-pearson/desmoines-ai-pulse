@@ -26,6 +26,12 @@ verify_jwt = false
 [functions.get-sponsored-pick]
 verify_jwt = false
 
+# LEAP-001: the weekly digest's sponsor link is a GET from a mail client, which
+# sends no bearer. The browser's POSTs only ever carried the public anon key, so
+# the gateway check stopped nobody; the function's own limits are the bound.
+[functions.track-ad-event]
+verify_jwt = false
+
 [functions.restaurant-opening-scraper]
 verify_jwt = false
 
@@ -220,8 +226,8 @@ verify_jwt = false
 [functions.agent-db-health]
 verify_jwt = false
 
-# Backup verification agent (AOS-MAINT-003). Cron-invoked; checks backup recency
-# + row-count restore-sanity (read-only). Auth via requireAdminOrApiKey.
+# Backup verification agent (AOS-MAINT-003). Reads when the restore drill last
+# passed and platform backup recency. Auth via requireAdminOrApiKey.
 [functions.agent-backup-verify]
 verify_jwt = false
 
@@ -399,6 +405,106 @@ verify_jwt = false
 # chain links them, so a payload signed by any key with Apple's public root
 # appended passes. Fix the chain check before opening it to anonymous callers.
 
+# Called by pg_cron or by another function with a service key (WEB-SEC-112).
+# An sb_secret_ key is not a JWT: Supabase says to turn verify_jwt off for these
+# and authorize in code, which each one does (requireAdminOrApiKey or
+# isInternalRequest). verify_jwt was no gate here: the public anon key passes it.
+[functions.ai-article-pipeline]
+verify_jwt = false
+
+[functions.assemble-weekly-digest]
+verify_jwt = false
+
+[functions.auto-enrich-restaurants]
+verify_jwt = false
+
+[functions.backfill-all-coordinates]
+verify_jwt = false
+
+[functions.backfill-images]
+verify_jwt = false
+
+[functions.batch-enhance-events]
+verify_jwt = false
+
+[functions.bulk-update-restaurants]
+verify_jwt = false
+
+[functions.business-claims-health]
+verify_jwt = false
+
+[functions.business-pro-weekly-report]
+verify_jwt = false
+
+[functions.campaign-creative-review]
+verify_jwt = false
+
+[functions.data-quality-heal]
+verify_jwt = false
+
+[functions.dispatch-scheduled-newsletters]
+verify_jwt = false
+
+[functions.generate-weekend-guide]
+verify_jwt = false
+
+[functions.gsc-sync-data]
+verify_jwt = false
+
+[functions.job-health-watchdog]
+verify_jwt = false
+
+[functions.moderate-content]
+verify_jwt = false
+
+[functions.restaurant-verification-health]
+verify_jwt = false
+
+[functions.scrape-restaurant-menus]
+verify_jwt = false
+
+[functions.send-campaign-emails]
+verify_jwt = false
+
+[functions.send-event-reminders]
+verify_jwt = false
+
+[functions.send-weekly-digest]
+verify_jwt = false
+
+[functions.social-media-manager]
+verify_jwt = false
+
+[functions.subscription-lifecycle]
+verify_jwt = false
+
+[functions.subscription-reconcile]
+verify_jwt = false
+
+[functions.validate-source-urls]
+verify_jwt = false
+
+[functions.web-vitals-weekly]
+verify_jwt = false
+
+[functions.suggest-article-topics]
+verify_jwt = false
+
+[functions.generate-article]
+verify_jwt = false
+
+[functions.generate-pseo-page]
+verify_jwt = false
+
+[functions.seo-audit]
+verify_jwt = false
+
+[functions.send-seo-notification]
+verify_jwt = false
+
+[functions.notify-event-submission]
+verify_jwt = false
+
 # ---------------------------------------------------------------------------
 # Supabase Auth rules (WEB-AUTH-009). Before this block the password policy,
 # the redirect allow-list and the confirmation setting lived only in the
@@ -484,3 +590,7 @@ content_path = "./supabase/templates/email_change.html"
 [auth.email.template.magic_link]
 subject = "Your Des Moines Insider sign-in link"
 content_path = "./supabase/templates/magic_link.html"
+
+# Weekly pg_cron target; requireAdminOrApiKey checks the caller in code.
+[functions.restaurant-discovery]
+verify_jwt = false

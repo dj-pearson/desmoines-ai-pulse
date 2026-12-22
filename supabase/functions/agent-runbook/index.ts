@@ -22,6 +22,7 @@ import { writeAgentAudit } from "../_shared/auditLog.ts";
 import { notifyOps } from "../_shared/notifyOps.ts";
 import { createApproval } from "../_shared/agentApprovals.ts";
 import { runbookFor, stepById, type RunbookStep } from "../_shared/runbooks.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 // deno-lint-ignore no-explicit-any
 type Client = any;
@@ -41,7 +42,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const body = await req.json().catch(() => ({}));

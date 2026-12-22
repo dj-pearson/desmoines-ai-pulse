@@ -271,6 +271,22 @@ const past = await rewrite(SHELL, {
 ck('an event four months past is noindex', past.includes('name="robots" content="noindex, follow"'));
 ck('and says it has ended', past.includes('This event has ended'));
 
+// WEB-SEO-081: the sitemap submits a running event's first day as its one URL,
+// so that page must stay indexable for as long as the event is on.
+const exhibitShell = (end_date) => rewrite(SHELL, {
+  pageUrl: 'https://desmoinesinsider.com/events/touch-a-truck-2026-05-22',
+  sbBase: SB,
+  type: 'event',
+  entity: { id: 't1', title: 'Touch a Truck', startDate: '2026-05-22T15:00:00Z', row: { ...eventRow, event_start_utc: '2026-05-22T15:00:00Z', end_date } },
+  now: NOW,
+});
+const DAY = 86_400_000;
+const nowMs = new Date(NOW).getTime();
+ck('an event that started months ago and is still on is not noindex',
+  !(await exhibitShell(new Date(nowMs + 5 * DAY).toISOString())).includes('content="noindex, follow"'));
+ck('nor one that ended last week', !(await exhibitShell(new Date(nowMs - 7 * DAY).toISOString())).includes('content="noindex, follow"'));
+ck('one that ended 31 days ago is', (await exhibitShell(new Date(nowMs - 31 * DAY).toISOString())).includes('content="noindex, follow"'));
+
 const hostile = await rewrite(SHELL, {
   pageUrl: PAGE,
   sbBase: SB,

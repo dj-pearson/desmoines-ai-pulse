@@ -19,7 +19,7 @@ let rows: Record<string, unknown>[] = [];
 
 function tableQuery() {
   const chain: Record<string, unknown> = {};
-  for (const m of ["select", "neq", "is", "not", "eq", "gte", "lt", "ilike", "or", "order", "limit"]) {
+  for (const m of ["select", "neq", "is", "not", "eq", "gte", "lt", "ilike", "or", "filter", "order", "limit"]) {
     chain[m] = (...args: unknown[]) => {
       calls.push({ method: m, args });
       return chain;
@@ -105,7 +105,7 @@ describe("legacy dateless slug window", () => {
     await fetchEventBySlug("iowa-state-fair-2026-08-13");
     expect(calls).toContainEqual({ method: "gte", args: ["date", "2026-08-12"] });
     expect(calls).toContainEqual({ method: "lt", args: ["date", "2026-08-15"] });
-    // The only or= group left is findUnlisted's merged/archived second look.
+    // The only or= group left is the merged/archived second look.
     expect(calls.some((c) => c.method === "or" && String(c.args[0]).includes("end_date"))).toBe(false);
   });
 });

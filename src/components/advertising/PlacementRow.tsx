@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { formatUSD } from "@/lib/campaignDisplay";
@@ -12,6 +13,8 @@ export interface PlacementRowProps {
   /** The server's price for this placement over the chosen dates, once known. */
   lineTotal?: number | null;
   days?: number | null;
+  /** Shown under the description, e.g. the newsletter's audience and issue picker. */
+  children?: ReactNode;
 }
 
 /**
@@ -22,7 +25,7 @@ export interface PlacementRowProps {
  * "From" because the rate card discounts longer runs; the exact figure for
  * the chosen dates comes from the server and shows as `lineTotal`.
  */
-export function PlacementRow({ spec, dailyRate, checked, onCheckedChange, lineTotal, days }: PlacementRowProps) {
+export function PlacementRow({ spec, dailyRate, checked, onCheckedChange, lineTotal, days, children }: PlacementRowProps) {
   const id = `placement-${spec.type}`;
   const labelId = `placement-label-${spec.type}`;
   const whereId = `placement-where-${spec.type}`;
@@ -55,13 +58,18 @@ export function PlacementRow({ spec, dailyRate, checked, onCheckedChange, lineTo
               {spec.name}
             </label>
             <span className="text-sm tabular-nums text-muted-foreground">
-              {dailyRate !== null ? `From ${formatUSD(dailyRate)}/day` : "Rate unavailable"}
+              {dailyRate === null
+                ? "Rate unavailable"
+                : spec.soldPer === "issue"
+                  ? `${formatUSD(dailyRate)} per issue`
+                  : `From ${formatUSD(dailyRate)}/day`}
             </span>
           </div>
           <p id={whereId} className="mt-1 text-sm text-muted-foreground">
             {spec.description}
           </p>
-          {checked && lineTotal !== null && lineTotal !== undefined && days ? (
+          {children}
+          {checked && !spec.soldPer && lineTotal !== null && lineTotal !== undefined && days ? (
             <p className="mt-1 text-sm tabular-nums">
               {formatUSD(lineTotal)} for {days} {days === 1 ? "day" : "days"}
             </p>

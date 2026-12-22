@@ -14,6 +14,7 @@ import {
   useSubscription,
   type UserSubscription,
 } from "@/hooks/useSubscription";
+import { sendGa4Conversion } from "@/lib/ga4Events";
 import { benefitsFor, type PlanName } from "@/lib/planBenefits";
 import { AI_PLANNER_AVAILABLE } from "@/lib/tripPlannerStatus";
 import { sessionStore } from "@/lib/safeStorage";
@@ -149,6 +150,11 @@ export default function SubscriptionSuccess() {
       plan: tier,
       ...(sessionId ? { sessionId } : {}),
     });
+    // A new checkout only; an in-place plan change has no session. No value is
+    // sent: a trial is charged nothing today, and the amount is the server's.
+    if (sessionId) {
+      sendGa4Conversion("purchase", { transaction_id: sessionId, items: [{ item_id: tier }] });
+    }
   }, [confirmed, user, sessionId, expectedPlan, tier, trackFunnelEvent]);
 
   const checkAgain = useCallback(async () => {

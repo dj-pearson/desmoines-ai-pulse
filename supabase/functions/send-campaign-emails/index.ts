@@ -10,6 +10,7 @@ import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { sendCampaignEmail } from "../_shared/campaignNotificationEmail.ts";
 import { getSiteUrl } from "../_shared/siteUrl.ts";
 import { type PendingNotice, run } from "./handler.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -25,7 +26,7 @@ Deno.serve(async (req) => {
   const authFailure = await requireAdminOrApiKey(req, corsHeaders);
   if (authFailure) return authFailure;
 
-  const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
+  const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", serviceKey());
   const siteUrl = getSiteUrl();
 
   try {

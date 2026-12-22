@@ -9,6 +9,18 @@
 export const NEWSLETTER_PROMISE =
   "One email a week: what's on in the next 7 days, a few top-rated places to eat, and our newest guide.";
 
+/**
+ * The signup under the events hubs (WEB-ADS-044). It names the day, so it is
+ * tied to the assemble-weekly-digest cron: Tuesdays 14:00 UTC, 8 or 9 AM
+ * Central. The Thursday digest goes to account holders, not to this list. The
+ * email holds at most six events, featured first and then soonest, so this
+ * says "a few" and does not call it a weekend list or "this list".
+ * newsletterSources.test.tsx compares the day with the cron migration.
+ */
+export const HUB_NEWSLETTER_HEADING = "Get Des Moines in your inbox every Tuesday";
+export const HUB_NEWSLETTER_BODY =
+  "One morning email with a few events from the next 7 days, some top-rated places to eat, and our newest guide. You'll confirm your address before we add you.";
+
 /** Shown when the request failed and the function gave no reason of its own. */
 export const NEWSLETTER_RETRY_MESSAGE =
   "We couldn't sign you up just now. Please try again in a moment.";

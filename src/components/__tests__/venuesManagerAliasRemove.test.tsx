@@ -53,6 +53,11 @@ vi.mock("@/hooks/useKnownVenues", () => ({
   useVenueMatcher: () => ({ findVenue: vi.fn(), getAutoFillData: vi.fn() }),
 }));
 
+// Its own query and test; this file renders without a QueryClient.
+vi.mock("@/hooks/useEventsWithoutCoordinates", () => ({
+  useEventsWithoutCoordinates: () => ({ data: [], isLoading: false, error: null }),
+}));
+
 import VenuesManager from "../admin/VenuesManager";
 
 function openEditDialog() {

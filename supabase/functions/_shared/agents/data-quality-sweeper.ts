@@ -18,6 +18,7 @@
  * Consolidated into `agent-runner` (was `agent-data-quality/index.ts`).
  */
 import { createAgentTask } from "../agentTasks.ts";
+import { serviceKey, supabaseKeyHeaders } from "../supabaseKeys.ts";
 import type { AgentRun } from "./types.ts";
 
 const AGENT_KEY = "data-quality-sweeper";
@@ -85,7 +86,7 @@ async function invokeFn(name: string, body: unknown): Promise<string | null> {
     const res = await fetch(url, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+        ...supabaseKeyHeaders(serviceKey()),
         "Content-Type": "application/json",
         "x-trigger-source": "data-quality-sweeper",
       },

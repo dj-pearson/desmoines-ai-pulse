@@ -22,6 +22,12 @@ Deno.test("approved mail names the listing and points at the workspace", () => {
   assert.match(m.html, /href="https:\/\/desmoinesinsider\.com\/business"/);
 });
 
+Deno.test("an approved venue is told its events publish directly, and nothing it can't do", () => {
+  const m = buildClaimDecisionEmail({ decision: "approved", listingName: "Hoyt Sherman Place", listingType: "venue", siteUrl: SITE });
+  assert.match(m.text, /https:\/\/desmoinesinsider\.com\/submit-event now publish/);
+  assert.doesNotMatch(m.text, /photo|how many people/);
+});
+
 Deno.test("rejected mail gives a way through, not just a no", () => {
   const m = buildClaimDecisionEmail({ decision: "rejected", listingName: "Zombie Burger", listingType: "restaurant", siteUrl: SITE });
   assert.match(m.subject, /could not verify/);

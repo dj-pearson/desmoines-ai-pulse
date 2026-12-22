@@ -22,6 +22,7 @@ import { getAnthropicApiKey, extractClaudeText, defaultModel, shapeClaudeRequest
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { recordAnthropicUsage } from "../_shared/providerUsage.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 /** Long enough for a slow first token, short enough that a hung model reports. */
 const TIMEOUT_MS = 30_000;
@@ -96,7 +97,7 @@ Deno.serve(async (req) => {
     // reachable with an API key, so "somebody is looping the Test button" is a
     // thing the budget watchdog should be able to see.
     await recordAnthropicUsage(
-      createClient(Deno.env.get("SUPABASE_URL") ?? "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""),
+      createClient(Deno.env.get("SUPABASE_URL") ?? "", serviceKey()),
       { source: "test-ai-model", model, usage: payload?.usage ?? {} },
     );
 
