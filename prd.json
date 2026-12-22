@@ -18113,7 +18113,7 @@
       ],
       "priority": 1,
       "passes": false,
-      "notes": "Filed 2026-12-22. The owner ran the revoke for the three lifecycle functions that day (anon now false); event_archive shows no early deletions in the last 30 days it has rows for. 20261224180010 covers the other 19. Open: the last criterion, and update_content_rating_aggregate, which exists in production and in no migration.",
+      "notes": "Filed 2026-12-22. The owner ran the revoke for the three lifecycle functions that day (anon now false); event_archive shows no early deletions in the last 30 days it has rows for. 20261224180010 covers the other 19; the owner ran the same SQL in production on 2026-12-22 (merge and moderation now false for anon). No sign of misuse: content_merges for the last 60 days are all weekly system runs on Mondays, and no admin moderation decision lacks an admin. The migration still has to be applied so the record matches; it is rerunnable. Open: the last criterion, and update_content_rating_aggregate, which exists in production and in no migration.",
       "lane": "security"
     }
   ]
