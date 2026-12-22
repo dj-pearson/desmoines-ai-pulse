@@ -175,6 +175,8 @@ def main():
           is_denied_source_url("https://www.cookieyes.com/", load_deny_list("/nonexistent/list.json")))
     check("a detail page is one", is_event_detail_url(
         "https://www.catchdesmoines.com/event/trivia-night-at-the-royal-mile-every-thursday!/55174/"))
+    check("an apostrophe in the slug is still a detail page", is_event_detail_url(
+        "https://www.catchdesmoines.com/event/st-patrick's-day/123/"))
     check("the listing and other sites are not",
           not any(is_event_detail_url(u) for u in ("https://www.catchdesmoines.com/events/",
                                                    "https://venue.example.org/event/x/1/", None, "")))

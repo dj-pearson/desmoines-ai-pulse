@@ -31,7 +31,7 @@ let handler: ((req: Request) => Promise<Response>) | null = null;
 
 async function review(
   creative: Record<string, unknown>,
-  fail: { publish?: boolean; save?: boolean; unsafe?: boolean } = {},
+  fail: { publish?: boolean; save?: boolean; unsafe?: boolean; now?: Record<string, unknown> } = {},
 ): Promise<Run> {
   const run: Run = { approved: false, saved: {}, published: new Map(), discarded: [], looked: [], audits: [] };
   const before = new Map(Object.keys(env).map((k) => [k, Deno.env.get(k)]));
@@ -75,8 +75,15 @@ async function review(
     }
     if (path === "/rest/v1/campaign_creatives" && req.method === "PATCH") {
       if (fail.save) return Response.json({ message: "save failed" }, { status: 500 });
+      // The row as it stands when the verdict is saved, matched by the filters.
+      const row: Record<string, unknown> = { ...creative, ...fail.now };
+      for (const [column, filter] of url.searchParams) {
+        if (column === "select") continue;
+        const value = row[column] ?? null;
+        if (filter !== (value === null ? "is.null" : `eq.${value}`)) return Response.json([]);
+      }
       run.saved = await req.json();
-      return new Response(null, { status: 204 });
+      return Response.json([{ id: row.id }]);
     }
     if (path === "/rest/v1/campaign_creatives") return Response.json(creative);
     if (path === "/rest/v1/campaigns") return Response.json({ status: "pending_creative" });
@@ -169,4 +176,21 @@ test("a re-review looks at the new upload, and one already public is left alone"
   assert.equal(sameImage.approved, true);
   assert.equal(sameImage.published.size, 0);
   assert.ok(!("image_url" in sameImage.saved));
+});
+
+test("a verdict on a creative that changed during the review is not saved", async () => {
+  const creative = upload("featured_spot", 300, 250);
+  for (const now of [{ link_url: "https://elsewhere.example/" }, { is_approved: true, image_url: PUBLIC_URL, auto_reviewed: true }]) {
+    const run = await review(creative, { now });
+    assert.equal(run.approved, false);
+    assert.deepEqual(run.saved, {});
+    assert.deepEqual(run.discarded, [], "the review copy stays for the next review");
+    assert.deepEqual(run.audits, []);
+  }
+});
+
+test("the mobile banner size the form sells is not rejected", async () => {
+  for (const placement of ["top_banner", "below_fold"]) {
+    assert.equal((await review(upload(placement, 320, 50))).approved, true, placement);
+  }
 });

@@ -35,8 +35,9 @@ import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 // Minimum pixel dimensions per placement.
 const MIN_DIMS: Record<string, { w: number; h: number }> = {
-  top_banner: { w: 728, h: 90 },
-  below_fold: { w: 728, h: 90 },
+  // The smallest size src/lib/placementSpecs.ts sells for the slot.
+  top_banner: { w: 320, h: 50 },
+  below_fold: { w: 320, h: 50 },
   featured_spot: { w: 300, h: 250 },
   sponsored_listing: { w: 300, h: 250 },
   sidebar: { w: 160, h: 600 },
@@ -176,6 +177,14 @@ async function reviewableImageUrl(supabase: Supa, creative: Record<string, unkno
   return data.signedUrl;
 }
 
+// What the verdict is about, and the verdict it replaces. If any of it moved
+// while the checks ran (they can take a minute), the advertiser edited the ad or
+// another review got there first, and this verdict is about something else.
+const JUDGED = [
+  'title', 'description', 'link_url', 'cta_text', 'review_path', 'image_url',
+  'placement_type', 'is_approved', 'auto_reviewed',
+];
+
 async function reviewOne(supabase: Supa, creative: Record<string, unknown>) {
   // Two lists, not one. `reasons` is what the advertiser can fix and becomes
   // rejection_reason; `unavailable` is a check that could not run, which blocks
@@ -272,7 +281,7 @@ async function reviewOne(supabase: Supa, creative: Record<string, unknown>) {
     }
   }
 
-  const { error: saveError } = await supabase
+  let save = supabase
     .from('campaign_creatives')
     .update({
       is_approved: outcome.approved,
@@ -287,9 +296,18 @@ async function reviewOne(supabase: Supa, creative: Record<string, unknown>) {
       reviewed_at: new Date().toISOString(),
     })
     .eq('id', creative.id);
-  if (saveError) {
+  for (const column of JUDGED) {
+    const value = creative[column] ?? null;
+    save = value === null ? save.is(column, null) : save.eq(column, value);
+  }
+  const { data: saved, error: saveError } = await save.select('id');
+  if (saveError || !saved?.length) {
     // Nothing was decided, so the review copy stays and no approval is logged.
-    console.error('[campaign-creative-review] verdict not saved:', creative.id, saveError.message);
+    console.error(
+      '[campaign-creative-review] verdict not saved:',
+      creative.id,
+      saveError?.message ?? 'the creative changed during the review',
+    );
     return false;
   }
   if (publishedUrl && uploadPath) await discardReviewCopy(supabase, uploadPath);

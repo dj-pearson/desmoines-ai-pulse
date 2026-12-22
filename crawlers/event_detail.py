@@ -413,7 +413,10 @@ def visit_website_url(html: str, page_url: str) -> Optional[str]:
 # both are tested against _tests/fixtures/catchdesmoines-event-paths.json.
 EVENT_PATH_PATTERN = r"/event/[^/?#\"'<>\s]+/\d+"
 
-_DETAIL_URL_RE = re.compile(r"https?://(?:www\.)?catchdesmoines\.com" + EVENT_PATH_PATTERN, re.IGNORECASE)
+# A whole URL may hold an apostrophe, as CATCH_EVENT_PATH allows. Only the scan of
+# raw HTML must stop at one, because it may close the href.
+_DETAIL_URL_RE = re.compile(
+    r"https?://(?:www\.)?catchdesmoines\.com" + EVENT_PATH_PATTERN.replace("'", ""), re.IGNORECASE)
 
 
 def is_event_detail_url(url) -> bool:

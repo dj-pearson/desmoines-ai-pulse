@@ -1097,6 +1097,29 @@ function rewriterFor(rules: EntityShellRewrite[]): HTMLRewriter {
   return rewriter;
 }
 
+/**
+ * Pages doesn't apply public/_headers to a response built here, but the shell
+ * from ASSETS carries them. Without these any site could frame the page.
+ */
+export const SECURITY_HEADERS = [
+  "Content-Security-Policy",
+  "X-Frame-Options",
+  "X-Content-Type-Options",
+  "Referrer-Policy",
+  "Permissions-Policy",
+  "Strict-Transport-Security",
+  "Cross-Origin-Opener-Policy",
+];
+
+export function securityHeaders(shell: Response): Record<string, string> {
+  return Object.fromEntries(
+    SECURITY_HEADERS.flatMap((name) => {
+      const value = shell.headers.get(name);
+      return value ? [[name, value]] : [];
+    }),
+  );
+}
+
 function entityShell(
   shell: Response,
   opts: { pageUrl: string; sbBase: string; type: string; entity: Resolved },
@@ -1104,6 +1127,7 @@ function entityShell(
   const rewriter = rewriterFor(entityShellRewrites(opts));
 
   const headers: Record<string, string> = {
+    ...securityHeaders(shell),
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "public, max-age=600",
   };
@@ -1723,6 +1747,7 @@ function missingShell(shell: Response, pageUrl: string, status: number, cacheCon
   return new Response(rewritten.body, {
     status,
     headers: {
+      ...securityHeaders(shell),
       "Content-Type": "text/html; charset=utf-8",
       "X-Robots-Tag": "noindex",
       "Cache-Control": cacheControl,

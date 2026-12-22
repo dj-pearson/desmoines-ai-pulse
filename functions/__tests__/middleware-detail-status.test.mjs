@@ -28,7 +28,7 @@ import { dirname, join } from 'node:path';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = readFileSync(join(HERE, '../_middleware.ts'), 'utf8');
 
-const { detailShellStatus, isHomepageShell, resolveEntity, resolveEntityCached, detailResponsePlan } = await import('../_middleware.ts');
+const { detailShellStatus, isHomepageShell, resolveEntity, resolveEntityCached, detailResponsePlan, SECURITY_HEADERS, securityHeaders } = await import('../_middleware.ts');
 
 let failures = 0;
 function test(name, fn) {
@@ -44,6 +44,17 @@ function test(name, fn) {
 console.log('\nmiddleware detail status (WEB-SEO-020 / WEB-SEO-030)\n');
 
 const NOW = new Date('2026-09-02T12:00:00Z');
+
+test('a page built here keeps the security headers its shell came with', () => {
+  const sent = readFileSync(join(HERE, '../../public/_headers'), 'utf8');
+  for (const name of SECURITY_HEADERS) assert.match(sent, new RegExp(`^  ${name}: `, 'm'), `${name} is not in public/_headers`);
+  const shell = new Response('', { headers: { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'", ETag: 'x' } });
+  assert.deepEqual(securityHeaders(shell), { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'" });
+  for (const fn of ['entityShell', 'missingShell']) {
+    const body = SRC.slice(SRC.indexOf(`\nfunction ${fn}(`));
+    assert.match(body.slice(0, body.indexOf('\n}\n')), /\.\.\.securityHeaders\(shell\)/, `${fn} drops them`);
+  }
+});
 
 test('a resolved slug keeps its 200 and stays indexable', () => {
   const v = detailShellStatus('event', 'some-show-2026-10-04', true, NOW);
