@@ -475,10 +475,9 @@ CREATE POLICY "original_policy" ON events ...;
 `auth` (accounts), `storage` (object records) and migration history. Encrypted
 with [age](https://age-encryption.org) before it leaves the runner.
 
-**Not in it:** the files in the storage buckets (still only
-`scripts/export-supabase-storage.ps1`, by hand), Vault and edge function
-secrets, `pg_cron` jobs, Realtime publication membership, and Auth or API
-settings from the dashboard. The backup log lists any platform table it skipped.
+**Not in it:** the files in the storage buckets (a separate copy, below), Vault
+and edge function secrets, `pg_cron` jobs, Realtime publication membership, and
+Auth or API settings from the dashboard. The backup log lists any platform table it skipped.
 
 `npm run db:backup` is not a substitute: its default path is schema only.
 
@@ -515,8 +514,43 @@ own `auth` and `storage` tables, so the dump can't be loaded over it whole.
 Restore to scratch first, then load `public` and the `auth` and `storage` rows
 with Supabase's [migration guide](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore).
 
-`./restore-pg` holds real accounts once restored. Stop the server and delete the
-folder when you finish.
+**Storage bucket files.** The `storage` job of `database-backup.yml` copies every
+bucket daily, private ones included, and fetches only files it doesn't have.
+Names in the backup bucket are hashes; the real ones are in an encrypted
+manifest. The weekly drill checks that every file is present and opens three per
+bucket. A file deleted from Supabase leaves the backup within 75 days, through
+the lifecycle rule on `storage/`. Each file is fetched again every 35 days so
+that rule never removes a live one, so expect the full size as egress about once
+a month.
+
+*Before the first copy, measure it.* In Supabase Dashboard > SQL Editor:
+
+```sql
+SELECT bucket_id, count(*) AS files,
+       pg_size_pretty(sum((metadata->>'size')::bigint)) AS size
+  FROM storage.objects GROUP BY 1 ORDER BY 1;
+```
+
+Or run Database Backup by hand with `storage` left on `measure`, which prints the
+same totals. The site's own pages link to 714 files, about 210 MB (estimated
+2026-12-22 from a sample of 198). That is a floor: it can't see private buckets
+or unused files. Then run it with `storage` set to `copy`. Scheduled runs refuse
+to make the first copy themselves.
+
+To get the files back, with the same bucket values and key as above:
+
+```bash
+export RESTORE_DIR=./restore-files              # must be empty or absent
+export STORAGE_BACKUP=2026-12-21T08-23-00Z      # optional; without it, the newest
+node scripts/storage-backup.mjs restore         # writes <bucket>/<key>
+```
+
+After a deletion, name a copy from before it: later ones no longer list the
+files. Putting them back into Supabase is not rehearsed; `supabase storage cp -r`
+uploads a folder to a bucket.
+
+`./restore-pg` and `./restore-files` hold real users' data once
+restored. Stop the server and delete both folders when you finish.
 
 #### Option D: Supabase's Own Backup
 

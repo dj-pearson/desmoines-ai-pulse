@@ -71,6 +71,24 @@ jobs:
           fi
           node scripts/db-backup.mjs drill
 
+      # Opens a few files from each bucket. Runs after a failed restore too, so
+      # one run reports on both halves of the backup.
+      - name: Open a sample of the storage files
+        if: ${{ !cancelled() }}
+        env:
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_S3_REGION: ${{ secrets.BACKUP_S3_REGION }}
+          BACKUP_AGE_IDENTITY: ${{ secrets.BACKUP_AGE_IDENTITY }}
+        run: |
+          if [ ! -f scripts/storage-backup.mjs ]; then
+            echo "::error::scripts/storage-backup.mjs is not on main yet. It arrives with the next release; until then start this workflow by hand from develop."
+            exit 1
+          fi
+          node scripts/storage-backup.mjs drill
+
       - name: Last successful drill
         if: always()
         env:
@@ -90,4 +108,4 @@ jobs:
     with:
       outcome: ${{ needs.drill.result }}
       title: Database restore drill is failing (WEB-OPS-031)
-      summary: 'The newest off-platform backup is not proven to restore. The Restore and compare step names the reason; if it lists secrets, see docs/PRODUCTION_RUNBOOK.md 4.2.'
+      summary: 'The newest off-platform backup is not proven to restore. The Restore and compare step, or the storage sample step, names the reason; if it lists secrets, see docs/PRODUCTION_RUNBOOK.md 4.2.'

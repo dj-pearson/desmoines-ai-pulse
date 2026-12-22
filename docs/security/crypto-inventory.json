@@ -277,6 +277,7 @@
         "scripts/indexnow-ping.ts",
         "scripts/security-config-snapshot.ts",
         "scripts/db-backup.mjs",
+        "scripts/storage-backup.mjs",
         "supabase/functions/_shared/signupSource.ts"
       ],
       "purpose": "Cache keys, dedup and change detection; not a security control",
@@ -318,10 +319,26 @@
         "ChaCha20-Poly1305"
       ],
       "files": [],
-      "purpose": "Database backups, encrypted by the age CLI in scripts/db-backup.mjs before upload",
+      "purpose": "Database and storage file backups, encrypted by the age CLI in scripts/db-backup.mjs and scripts/storage-backup.mjs before upload",
       "controller": "us",
       "quantum": "Vulnerable (X25519): a dump copied from the bucket today could be opened later. Bucket access and retention limit that",
       "trigger": "The runner's packaged age supports a post-quantum recipient"
+    },
+    {
+      "id": "STORAGE-ETAG",
+      "primitives": [
+        "MD5"
+      ],
+      "files": [
+        "scripts/storage-backup.mjs"
+      ],
+      "purpose": "Compare a storage file with the MD5 etag Supabase recorded for it, to catch a damaged download; age authenticates the backup itself",
+      "controller": "vendor: Supabase",
+      "quantum": "Not a security use",
+      "trigger": "None",
+      "allowBanned": {
+        "MD5": "The etag is an MD5 because S3 defines it that way; nothing trusts it against an attacker"
+      }
     },
     {
       "id": "CSP-HASHES",

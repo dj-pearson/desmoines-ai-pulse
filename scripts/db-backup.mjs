@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const S3 = ['BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_ACCESS_KEY_ID', 'BACKUP_S3_SECRET_ACCESS_KEY'];
+export const S3 = ['BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_ACCESS_KEY_ID', 'BACKUP_S3_SECRET_ACCESS_KEY'];
 export const REQUIRED_ENV = {
   backup: ['SUPABASE_DB_URL', ...S3, 'BACKUP_AGE_RECIPIENT'],
   drill: [...S3, 'BACKUP_AGE_IDENTITY', 'RESTORE_DB_URL'],
@@ -45,10 +45,10 @@ const NEVER_SKIP = ['auth.users', 'auth.identities', 'storage.buckets', 'storage
 const SKIPPED_SCHEMAS =
   '^(pg_.*|information_schema|_analytics|_realtime|_supavisor|etl|extensions|pgbouncer|realtime|supabase_functions|' +
   'cron|dbdev|graphql|graphql_public|net|pgmq.*|pgsodium.*|pgtle|repack|tiger.*|topology|vault)$';
-const MAX_BACKUP_AGE_HOURS = 48;
+export const MAX_BACKUP_AGE_HOURS = 48;
 
 export class BackupError extends Error {}
-const fail = (message) => {
+export const fail = (message) => {
   throw new BackupError(message);
 };
 
@@ -136,9 +136,9 @@ export const backupTime = (prefix) =>
 const ident = (s) => `"${s.replaceAll('"', '""')}"`;
 const literal = (s) => `'${s.replaceAll("'", "''")}'`;
 const list = (names) => `ARRAY[${names.map(literal).join(',')}]::text[]`;
-const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+export const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
-function run(cmd, args, env = {}, { show = true } = {}) {
+export function run(cmd, args, env = {}, { show = true } = {}) {
   const base = { PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' };
   const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: { ...base, ...env } });
   if (r.error) fail(`${cmd} could not run: ${r.error.code}`);
@@ -148,10 +148,11 @@ function run(cmd, args, env = {}, { show = true } = {}) {
 const pg = (name) => (process.env.PG_BIN_DIR ? join(process.env.PG_BIN_DIR, name) : name);
 const psql = (env, sql) =>
   run(pg('psql'), ['-XqAt', '-v', 'ON_ERROR_STOP=1', '-c', sql], env).stdout.trim();
-const psqlJson = (env, sql) => JSON.parse(psql(env, sql) || 'null');
+export const psqlJson = (env, sql) => JSON.parse(psql(env, sql) || 'null');
 
-const s3 = (...args) =>
-  run('aws', ['s3api', ...args, '--endpoint-url', process.env.BACKUP_S3_ENDPOINT, '--bucket', process.env.BACKUP_S3_BUCKET, '--output', 'json'], {
+/** The AWS CLI with only the backup bucket's credentials. */
+export const aws = (...args) =>
+  run('aws', [...args, '--endpoint-url', process.env.BACKUP_S3_ENDPOINT], {
     AWS_ACCESS_KEY_ID: process.env.BACKUP_S3_ACCESS_KEY_ID,
     AWS_SECRET_ACCESS_KEY: process.env.BACKUP_S3_SECRET_ACCESS_KEY,
     AWS_REGION: process.env.BACKUP_S3_REGION || 'auto',
@@ -160,12 +161,21 @@ const s3 = (...args) =>
     AWS_RESPONSE_CHECKSUM_VALIDATION: 'when_required',
     ...(process.env.AWS_CA_BUNDLE ? { AWS_CA_BUNDLE: process.env.AWS_CA_BUNDLE } : {}),
   }).stdout;
+export const s3 = (...args) => aws('s3api', ...args, '--bucket', process.env.BACKUP_S3_BUCKET, '--output', 'json');
 
 /** put-object is a single request, capped at 5 GB by S3; S3 itself rejects a larger one. */
-function upload(file, key) {
+export function upload(file, key) {
   s3('put-object', '--key', key, '--body', file);
   const stored = JSON.parse(s3('head-object', '--key', key)).ContentLength;
   if (stored !== statSync(file).size) fail(`${key} is ${stored} bytes in storage, expected ${statSync(file).size}`);
+}
+
+/** `label` is what the log may call the file. */
+export function decrypt(tmp, from, to, label) {
+  const identity = join(tmp, 'identity');
+  writeFileSync(identity, `${process.env.BACKUP_AGE_IDENTITY.trim()}\n`, { mode: 0o600 });
+  const r = run('age', ['--decrypt', '--identity', identity, '--output', to, from], {}, { show: false });
+  if (r.status !== 0) fail(`${label} doesn't decrypt with BACKUP_AGE_IDENTITY.`);
 }
 
 async function sha256(file) {
@@ -190,7 +200,7 @@ function countRows(env) {
   return counts;
 }
 
-function report(lines) {
+export function report(lines) {
   console.log(lines.join('\n'));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.map((l) => `- ${l}`).join('\n')}\n`);
 }
@@ -257,7 +267,7 @@ async function backup(tmp) {
     `Backup stored encrypted at ${prefix} (${mb(manifest.dump.bytes)}, ${manifest.tableCount} tables)`,
     `Schemas: ${schemas.join(', ')}`,
     `Platform tables this role can't read, so not in the dump: ${manifest.skippedTables.join(', ') || 'none'}`,
-    'Storage bucket files are not part of this backup',
+    'Storage bucket files are copied by the storage job, not by this one',
   ]);
 }
 
@@ -302,13 +312,10 @@ async function drill(tmp) {
     if (age > MAX_BACKUP_AGE_HOURS) fail(`The newest backup is ${prefix}, ${Math.round(age)} hours old (limit ${MAX_BACKUP_AGE_HOURS}).`);
   }
 
-  const identity = join(tmp, 'identity');
-  writeFileSync(identity, `${process.env.BACKUP_AGE_IDENTITY.trim()}\n`, { mode: 0o600 });
   const fetchFile = (name) => {
     const out = join(tmp, name);
     s3('get-object', '--key', `${prefix}/${name}.age`, `${out}.age`);
-    const r = run('age', ['--decrypt', '--identity', identity, '--output', out, `${out}.age`], {}, { show: false });
-    if (r.status !== 0) fail(`${prefix}/${name}.age doesn't decrypt with BACKUP_AGE_IDENTITY.`);
+    decrypt(tmp, `${out}.age`, out, `${prefix}/${name}.age`);
     return out;
   };
   const manifest = JSON.parse(readFileSync(fetchFile('manifest.json'), 'utf8'));
@@ -345,11 +352,14 @@ async function main(mode) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv[2]).catch((err) => {
+/** Runs a mode and turns any failure into one safe line and exit code 1. */
+export function cli(meta, start) {
+  if (!process.argv[1] || meta.url !== pathToFileURL(process.argv[1]).href) return;
+  start(process.argv[2]).catch((err) => {
     // An unexpected error may carry a value (JSON.parse quotes its input), so only its type is shown.
-    const message = err instanceof BackupError ? err.message : `unexpected ${err?.name ?? 'error'} at ${err?.stack?.match(/db-backup\.mjs:\d+/)?.[0] ?? '?'}`;
+    const message = err instanceof BackupError ? err.message : `unexpected ${err?.name ?? 'error'} at ${err?.stack?.match(/[\w-]+\.mjs:\d+/)?.[0] ?? '?'}`;
     console.error(process.env.GITHUB_ACTIONS ? `::error::${message.replaceAll('\n', '%0A')}` : message);
     process.exit(1);
   });
 }
+cli(import.meta, main);
