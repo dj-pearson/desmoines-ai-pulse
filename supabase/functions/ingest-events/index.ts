@@ -31,6 +31,7 @@ import { dedupWindow, loadExistingEvents } from "../_shared/existingEvents.ts";
 import { findKnownVenue, venueCoordinates } from "../_shared/knownVenues.ts";
 import { planIngest, type IncomingItem, type Provenance } from "./plan.ts";
 import { runJob } from "../_shared/jobRunner.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -87,7 +88,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const supabaseKey = serviceKey();
   if (!supabaseUrl || !supabaseKey) {
     return json({ error: "the function is missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY" }, 500);
   }

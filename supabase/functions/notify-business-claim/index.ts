@@ -29,6 +29,7 @@ import {
   type ClaimDecision,
   decisionMatchesClaim,
 } from "../_shared/businessClaims.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -72,7 +73,7 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    serviceKey(),
   );
 
   const { data: claim, error: claimError } = await supabase

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "description": "Hosts that are never an event's own website (WEB-BE-081). Read by crawlers/event_detail.py and _shared/sourceLinks.ts; the cases below run against both. An entry in domains matches that host and its subdomains; an entry in hostSubstrings matches anywhere in the host.",
+  "hostSubstrings": ["simpleview"],
+  "domains": {
+    "aggregator": ["catchdesmoines.com", "web.archive.org"],
+    "social": [
+      "facebook.com", "twitter.com", "x.com", "instagram.com", "youtube.com", "vimeo.com", "google.com"
+    ],
+    "infrastructure": ["googleapis.com", "gstatic.com", "cloudflare.com"],
+    "tracking": [
+      "googletagmanager.com", "google-analytics.com", "doubleclick.net", "hotjar.com", "clarity.ms", "segment.com"
+    ],
+    "consent": [
+      "cookieyes.com", "cdn-cookieyes.com", "onetrust.com", "cookielaw.org", "cookiepro.com", "cookiebot.com",
+      "usercentrics.com", "usercentrics.eu", "trustarc.com", "truste.com", "osano.com", "termly.io", "iubenda.com",
+      "didomi.io", "consentmanager.net", "cookie-script.com", "cookiehub.com", "complianz.io"
+    ]
+  },
+  "cases": [
+    { "url": "https://www.cookieyes.com/product/cookie-consent/?ref=cypbcyb", "denied": true },
+    { "url": "https://www.onetrust.com/products/cookie-consent/", "denied": true },
+    { "url": "https://www.googletagmanager.com/ns.html", "denied": true },
+    { "url": "https://www.catchdesmoines.com/events/", "denied": true },
+    { "url": "https://web.archive.org/web/2026/https://venue.example.org/", "denied": true },
+    { "url": "https://assets.simpleviewinc.com/a.jpg", "denied": true },
+    { "url": "https://www.dropbox.com/flyer", "denied": false },
+    { "url": "https://venue.example.org/?next=facebook.com", "denied": false },
+    { "url": "https://www.cookiesfromhome.example.com/", "denied": false }
+  ]
+}

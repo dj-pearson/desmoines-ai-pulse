@@ -5,6 +5,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { scrapeUrl, getScraperConfig } from "../_shared/scraper.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { ticketmasterPatch, toAffiliateLink } from "./links.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const VIBRANT_URL = "https://www.vibrantmusichall.com/shows";
 
@@ -549,7 +550,7 @@ serve(async (req) => {
     // Step 2: Connect to Supabase
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // Step 3: Fetch events from the database for matching

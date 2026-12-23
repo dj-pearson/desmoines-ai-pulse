@@ -39,6 +39,7 @@ import {
   type Counted,
   type Metric,
 } from "../_shared/digestFormat.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 // deno-lint-ignore no-explicit-any
 type Client = any;
@@ -179,7 +180,7 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    serviceKey(),
   );
 
   const result = await runJob("executive-digest", async (ctx) => {

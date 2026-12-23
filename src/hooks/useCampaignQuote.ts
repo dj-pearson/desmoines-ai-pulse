@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import type { PlacementType } from "@/lib/placementSpecs";
+import type { CampaignPlacementType, PlacementType } from "@/lib/placementSpecs";
 
 /**
  * The total for a set of placements over `days`, from the server (business
@@ -19,7 +19,7 @@ import type { PlacementType } from "@/lib/placementSpecs";
  */
 
 export interface QuoteLine {
-  placement_type: PlacementType;
+  placement_type: CampaignPlacementType;
   total_price: number;
 }
 
@@ -29,9 +29,11 @@ export interface CampaignQuote {
   days: number;
 }
 
-async function quotePlacement(placement: PlacementType, days: number): Promise<QuoteLine> {
+async function quotePlacement(placement: CampaignPlacementType, days: number): Promise<QuoteLine> {
+  // types.ts predates newsletter_sponsor (20261221180010).
+  const placementType = placement as PlacementType;
   const { data, error } = await supabase.rpc("calculate_campaign_pricing", {
-    p_placement_type: placement,
+    p_placement_type: placementType,
     p_days_count: days,
   });
   if (error) throw error;
@@ -43,7 +45,7 @@ async function quotePlacement(placement: PlacementType, days: number): Promise<Q
   return { placement_type: placement, total_price: total };
 }
 
-export async function fetchCampaignQuote(placements: PlacementType[], days: number): Promise<CampaignQuote> {
+export async function fetchCampaignQuote(placements: CampaignPlacementType[], days: number): Promise<CampaignQuote> {
   const lines = await Promise.all(placements.map((p) => quotePlacement(p, days)));
   // Sum in cents so the total is the sum of the lines to the cent, the way
   // create-campaign-checkout adds them (to within its one-cent tolerance).
@@ -51,7 +53,7 @@ export async function fetchCampaignQuote(placements: PlacementType[], days: numb
   return { lines, total: cents / 100, days };
 }
 
-export function useCampaignQuote(placements: PlacementType[], days: number | null) {
+export function useCampaignQuote(placements: CampaignPlacementType[], days: number | null) {
   const key = [...placements].sort();
   return useQuery({
     queryKey: ["campaign-quote", key, days],

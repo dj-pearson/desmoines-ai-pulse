@@ -18,6 +18,8 @@ import { getDirectionsUrl } from "@/lib/directions";
 import { markdownToPlainText } from "@/lib/aiText";
 import { handleError } from "@/lib/errorHandler";
 import { isFreePrice } from "@/lib/eventPrice";
+import { eventOutboundLink, TICKET_AFFILIATE_DISCLOSURE } from "@/lib/eventSchema";
+import { logOutboundClick } from "@/lib/outboundClicks";
 import {
   createEventSlugWithCentralTime,
   formatEventDate,
@@ -163,6 +165,9 @@ export function EventQuickView({ event, open, onOpenChange }: EventQuickViewProp
         })
       : null;
   const detailsHref = `/events/${createEventSlugWithCentralTime(event.title, event)}`;
+  // The detail page's link rule: http(s) only, none when the link checker
+  // flagged it, and the affiliate link when there is one.
+  const outbound = eventOutboundLink(event);
   const description = markdownToPlainText(event.enhanced_description || event.original_description);
   const srSummary = [
     when,
@@ -285,15 +290,27 @@ export function EventQuickView({ event, open, onOpenChange }: EventQuickViewProp
               {/* WEB-FEAT-026: Google, Outlook or Apple calendar. */}
               <AddToCalendarButton event={event} variant="outline" fullWidth />
 
-              {event.source_url && (
+              {outbound && (
                 <Button
                   variant="outline"
                   className="min-h-11 w-full sm:col-span-2"
-                  onClick={() => openExternalUrl(event.source_url!)}
+                  onClick={() => {
+                    logOutboundClick({
+                      kind: outbound.sellsTickets ? "ticket" : "event_listing",
+                      contentType: "event",
+                      contentId: event.id,
+                      href: outbound.href,
+                      tagged: outbound.sponsored,
+                    });
+                    void openExternalUrl(outbound.href);
+                  }}
                 >
                   <SpriteIcon name="external-link" className="mr-2 h-4 w-4" />
                   Event website
                 </Button>
+              )}
+              {outbound?.sponsored && (
+                <p className="text-xs text-muted-foreground sm:col-span-2">{TICKET_AFFILIATE_DISCLOSURE}</p>
               )}
             </div>
           </div>

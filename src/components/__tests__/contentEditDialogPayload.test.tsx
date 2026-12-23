@@ -151,6 +151,29 @@ describe("ContentEditDialog save payload", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  // WEB-FEAT-105: the provider follows the link's host.
+  it.each([
+    ["https://resy.com/cities/des-moines-ia/venues/fongs", "resy"],
+    ["https://fongspizza.example/book", null],
+  ])("saving the reservation link %s", async (url, provider) => {
+    const { default: ContentEditDialog } = await import("@/components/ContentEditDialog");
+    const onSave = vi.fn();
+    const item = { ...listRow, reservation_url: null, reservation_provider: null };
+    render(<ContentEditDialog open onOpenChange={() => {}} contentType="restaurant" item={item} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText("Reservation URL"), { target: { value: url } });
+    const save = screen.getByRole("button", { name: /Save Changes/ });
+    fireEvent.click(save);
+    if (provider) {
+      await waitFor(() => expect(onSave).toHaveBeenCalled());
+      expect(calls.update).toEqual([{ reservation_url: url, reservation_provider: provider }]);
+    } else {
+      // Not a known host and not their website: nothing is written.
+      await waitFor(() => expect(save).not.toBeDisabled());
+      expect(calls.update).toEqual([]);
+      expect(onSave).not.toHaveBeenCalled();
+    }
+  });
+
   it("still inserts a new attraction with the whole form", async () => {
     const { default: ContentEditDialog } = await import("@/components/ContentEditDialog");
     const onSave = vi.fn();

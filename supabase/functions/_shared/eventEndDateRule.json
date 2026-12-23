@@ -1,8 +1,11 @@
 {
   "$comment": "When an ingested endDate is the end of a SERIES rather than of the event (WEB-BE-079). Catch Des Moines gives a weekly trivia night the date its run ends, so rows 'ended' in 2028 and stayed listed as running. The listing says which is which: 'Recurring daily until Dec 24' is one event running for weeks (Photos with Santa, a pop-up bar, a light display), 'Recurring weekly on Tuesday until Dec 29' is a series whose occurrences are separate events. Rule, in order: a span of at most maxSpanDays is kept; a Festival-category event or a title naming an exhibit, festival, fair or season is kept at any span; a title or description that says weekly, monthly or a weekday plural (seriesWords, seriesTitleWeekdays) loses the end; anything else is kept up to maxRunningSpanDays. Data, not code, so the Python crawler, any Deno ingest path and the one-off SQL apply the same rule; today only crawlers/event_detail.py writes end_date. `cases` are the shared test vectors, run by crawlers/test_event_detail.py.",
-  "version": 2,
+  "version": 3,
   "maxSpanDays": 14,
   "maxRunningSpanDays": 120,
+  "$runComment": "Tier 5 of eventDedup.ts, its mirror in the Python crawler and the sitemap writers ask a stricter question of a stored row: is it ONE event running over those days, so that a later day is a copy? The maxSpanDays allowance does not answer that, because a weekly trivia night two weeks from its end has a short span too, and its last nights were skipped as copies (WEB-BE-082). There the series words decide at any span, except that a 'weekly' series on at least minRunWeekdays weekdays ('Recurring weekly every day', 'Sunday, Tuesday through Saturday') is a real run. An end within maxOneNightDays is a show that finishes after midnight, not a run. `runCases` are the shared vectors.",
+  "maxOneNightDays": 0.5,
+  "minRunWeekdays": 6,
   "multiDayCategories": [
     "Festival"
   ],
@@ -151,6 +154,88 @@
       "description": "Recurring weekly on Wednesday.",
       "spanDays": 90,
       "keep": false
+    }
+  ],
+  "runCases": [
+    {
+      "name": "the second-to-last week of a trivia series is not a run",
+      "title": "Trivia @ Lucky Horse",
+      "category": "Entertainment",
+      "description": "Recurring weekly on Tuesday until December 29, 2026. Trivia night at Lucky Horse Beer & Burgers.",
+      "spanDays": 7.2,
+      "run": false
+    },
+    {
+      "name": "a weekly night worded without 'recurring' is not a run",
+      "title": "Good Times Comedy Open Mic",
+      "category": "Comedy",
+      "description": "Weekly Monday comedy open mic at Good Times.",
+      "spanDays": 7.2,
+      "run": false
+    },
+    {
+      "name": "a weekend-only series is not a run",
+      "title": "Christmas Pop-Up Brunch",
+      "category": "Food",
+      "description": "Recurring weekly on Sunday and Saturday until January 3, 2027.",
+      "spanDays": 13,
+      "run": false
+    },
+    {
+      "name": "a show on five weekdays is separate performances",
+      "title": "Come From Away",
+      "category": "Arts",
+      "description": "Recurring weekly on Sunday, Wednesday, Thursday, Friday, Saturday until October 4, 2026",
+      "spanDays": 10,
+      "run": false
+    },
+    {
+      "name": "'weekly every day' is one run",
+      "title": "Angel Tree",
+      "category": "Community",
+      "description": "Recurring weekly every day until January 3, 2027.",
+      "spanDays": 12,
+      "run": true
+    },
+    {
+      "name": "six weekdays given as a range is one run",
+      "title": "Todd Hido at the Art Center",
+      "category": "Arts",
+      "description": "Recurring weekly (Sunday, Tuesday-Saturday) until January 10, 2027.",
+      "spanDays": 12,
+      "run": true
+    },
+    {
+      "name": "weekdays named after the clause do not make a run",
+      "title": "Pub Quiz",
+      "category": "Entertainment",
+      "description": "Recurring weekly on Tuesday until December 29, 2026. Open Monday through Sunday.",
+      "spanDays": 7,
+      "run": false
+    },
+    {
+      "name": "a daily pop-up near its end is one run",
+      "title": "Holiday Pop Up at Rock River Grill",
+      "category": "Food",
+      "description": "Recurring daily until December 19, 2026.",
+      "spanDays": 6,
+      "run": true
+    },
+    {
+      "name": "a run with no series wording is one run",
+      "title": "Photos with Santa",
+      "category": "Family",
+      "description": "",
+      "spanDays": 20,
+      "run": true
+    },
+    {
+      "name": "a show that ends after midnight is one night",
+      "title": "Late Night Comedy",
+      "category": "Comedy",
+      "description": "",
+      "spanDays": 0.2,
+      "run": false
     }
   ]
 }

@@ -255,9 +255,10 @@
         "supabase/migrations/20260918000002_newsletter_double_optin.sql",
         "supabase/migrations/20261108000037_newsletter_confirm_lifts_unsubscribe_suppression.sql",
         "supabase/migrations/20260902000013_deal_redemptions_and_insert_policy.sql",
-        "supabase/migrations/20261121000030_restaurant_closure_reports.sql"
+        "supabase/migrations/20261121000030_restaurant_closure_reports.sql",
+        "supabase/migrations/20261220000030_share_events.sql"
       ],
-      "purpose": "Hash user ids and emails for consent records, analytics, crash reports and Play ownership; deal and closure reports add a salt",
+      "purpose": "Hash user ids and emails for consent records, analytics, crash reports and Play ownership; deal and closure reports add a salt; share_events hashes salt|client IP for its per-source hourly cap",
       "controller": "us",
       "quantum": "Adequate; unsalted hashes of emails are reversible by dictionary today, which is a classical privacy limit, not a quantum one",
       "trigger": "None for PQC"
@@ -274,7 +275,10 @@
         "ios/DesMoinesInsider/Views/Components/CachedAsyncImage.swift",
         "android/app/src/main/java/com/desmoines/aipulse/util/QueryCache.kt",
         "scripts/indexnow-ping.ts",
-        "scripts/security-config-snapshot.ts"
+        "scripts/security-config-snapshot.ts",
+        "scripts/db-backup.mjs",
+        "scripts/storage-backup.mjs",
+        "supabase/functions/_shared/signupSource.ts"
       ],
       "purpose": "Cache keys, dedup and change detection; not a security control",
       "controller": "us",
@@ -307,6 +311,34 @@
       "controller": "vendor: Apple",
       "quantum": "Adequate",
       "trigger": "None"
+    },
+    {
+      "id": "BACKUP-AGE",
+      "primitives": [
+        "X25519 (age recipient)",
+        "ChaCha20-Poly1305"
+      ],
+      "files": [],
+      "purpose": "Database and storage file backups, encrypted by the age CLI in scripts/db-backup.mjs and scripts/storage-backup.mjs before upload",
+      "controller": "us",
+      "quantum": "Vulnerable (X25519): a dump copied from the bucket today could be opened later. Bucket access and retention limit that",
+      "trigger": "The runner's packaged age supports a post-quantum recipient"
+    },
+    {
+      "id": "STORAGE-ETAG",
+      "primitives": [
+        "MD5"
+      ],
+      "files": [
+        "scripts/storage-backup.mjs"
+      ],
+      "purpose": "Compare a storage file with the MD5 etag Supabase recorded for it, to catch a damaged download; age authenticates the backup itself",
+      "controller": "vendor: Supabase",
+      "quantum": "Not a security use",
+      "trigger": "None",
+      "allowBanned": {
+        "MD5": "The etag is an MD5 because S3 defines it that way; nothing trusts it against an attacker"
+      }
     },
     {
       "id": "CSP-HASHES",

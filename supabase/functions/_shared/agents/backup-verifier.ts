@@ -1,22 +1,26 @@
 /**
- * agent backup-verifier (AOS-MAINT-003) — backup verification.
+ * agent backup-verifier (AOS-MAINT-003): is there a backup that restores?
  *
  * Daily:
- *  1. Backup recency — if a Supabase Management API token is configured
- *     (SUPABASE_ACCESS_TOKEN + project ref, derived from SUPABASE_URL), fetch
- *     the physical backup list and compute the age of the most recent backup.
- *  2. Restore-sanity spot check — read-only row counts of core content tables
- *     (a proxy that live, restorable data is present).
+ *  1. Restore drill: when the off-platform backup last restored into a scratch
+ *     database (_shared/restoreDrill.ts). The only thing here that says a
+ *     backup is restorable, so `ok` needs it.
+ *  2. Platform backup recency: age of the newest Supabase backup, when
+ *     SUPABASE_ACCESS_TOKEN is set.
+ *  3. Live row counts of core tables. An empty table in production is worth a
+ *     page, but it says NOTHING about a backup. Until WEB-OPS-031 this was
+ *     reported as a "restore-sanity" check.
  *
- * Records the result to `backup_checks` and the ledger. A missing or STALE
- * backup (older than STALE_HOURS) opens a **tier-3 incident** and notifies ops
- * immediately. An unverifiable backup age (no Management API token) is recorded
- * but does not page — the row spot-check still runs.
+ * Records to `backup_checks` and the ledger. A stale drill, a stale or missing
+ * platform backup, or an empty or unreadable core table opens a tier-3 incident
+ * and notifies ops. What can't be read is recorded as "Unavailable - <reason>",
+ * is not ok, and does not page: a drill that fails opens its own GitHub issue.
  *
- * Consolidated into `agent-runner` (was `agent-backup-verify/index.ts`).
+ * agent-backup-verify/index.ts is a thin HTTP wrapper around this module.
  */
 import { createAgentTask } from "../agentTasks.ts";
 import { notifyOps } from "../notifyOps.ts";
+import { DRILL_STALE_DAYS, readRestoreDrill } from "../restoreDrill.ts";
 import type { AgentRun } from "./types.ts";
 
 const AGENT_KEY = "backup-verifier";
@@ -33,6 +37,7 @@ function projectRef(): string | null {
 
 interface BackupRecency {
   available: boolean; // could we query the Management API?
+  reason?: string; // why not
   latestBackupAt: string | null;
   ageHours: number | null;
 }
@@ -40,12 +45,13 @@ interface BackupRecency {
 async function fetchBackupRecency(): Promise<BackupRecency> {
   const token = Deno.env.get("SUPABASE_ACCESS_TOKEN");
   const ref = projectRef();
-  if (!token || !ref) return { available: false, latestBackupAt: null, ageHours: null };
+  const unread = (reason: string) => ({ available: false, reason, latestBackupAt: null, ageHours: null });
+  if (!token || !ref) return unread("SUPABASE_ACCESS_TOKEN is not set");
   try {
     const res = await fetch(`https://api.supabase.com/v1/projects/${ref}/database/backups`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!res.ok) return { available: false, latestBackupAt: null, ageHours: null };
+    if (!res.ok) return unread(`Management API answered ${res.status}`);
     const body = await res.json().catch(() => ({}));
     // Response shape: { backups: [{ inserted_at | created_at, status, ... }], ... }
     const backups: { inserted_at?: string; created_at?: string; status?: string }[] = Array.isArray(body?.backups)
@@ -66,23 +72,16 @@ async function fetchBackupRecency(): Promise<BackupRecency> {
       ageHours: Math.round(((Date.now() - latest) / (60 * 60 * 1000)) * 10) / 10,
     };
   } catch {
-    return { available: false, latestBackupAt: null, ageHours: null };
+    return unread("Management API could not be reached");
   }
 }
 
 export const run: AgentRun = async (ctx, { supabase }) => {
-  // 1) Backup recency (Management API when configured).
+  const drill = await readRestoreDrill();
   const recency = await fetchBackupRecency();
 
-  // 2) Restore-sanity spot check: core tables have live rows.
-  //
-  // A COUNT THAT COULD NOT BE READ IS NOT A COUNT OF ZERO, and here the
-  // difference is a page. `count ?? 0` turned a transient read failure into
-  // "this core table is empty", which sets emptyCoreTable, fails the verdict,
-  // and writes ok=false into backup_checks - a restore-sanity alarm raised by a
-  // query that never ran, and a false FAILED row in the history the ops digest
-  // reads back. Unreadable is recorded as unreadable and does not decide the
-  // verdict on its own.
+  // Live data, not a backup check. A count that could not be read is not a
+  // count of zero: it is reported as its own problem (WEB-BE-032).
   const rowCounts: Record<string, number | null> = {};
   let emptyCoreTable = false;
   const unreadableTables: string[] = [];
@@ -98,14 +97,20 @@ export const run: AgentRun = async (ctx, { supabase }) => {
     if ((count ?? 0) === 0) emptyCoreTable = true;
   }
 
-  // Verdict: stale/missing backup (only when we could actually read recency),
-  // or a core table unexpectedly empty (restore-sanity failure).
-  const stale = recency.available && (recency.ageHours == null || recency.ageHours > STALE_HOURS);
-  const method = recency.available ? "management_api" : "row_spotcheck";
-  // Unreadable tables fail the check too - a spot check that could not run has
-  // not verified anything - but they are reported as their own reason rather
-  // than as an empty table, so the alert says what actually happened.
-  const ok = !stale && !emptyCoreTable && unreadableTables.length === 0;
+  const staleRecency = recency.available && (recency.ageHours == null || recency.ageHours > STALE_HOURS);
+  const problems = [
+    unreadableTables.length > 0 && `live tables could not be counted: ${unreadableTables.join(", ")}`,
+    emptyCoreTable && `a live core table has 0 rows (${JSON.stringify(rowCounts)})`,
+    drill.stale && `last successful restore drill was ${drill.ageDays} days ago (limit ${DRILL_STALE_DAYS})`,
+    staleRecency &&
+      (recency.ageHours == null
+        ? "no platform backup found via the Management API"
+        : `latest platform backup is ${recency.ageHours}h old (> ${STALE_HOURS}h)`),
+  ].filter((p): p is string => !!p);
+  const method = !drill.unavailable ? "restore_drill" : recency.available ? "management_api" : "unavailable";
+  // ok means a backup is proven to restore. A drill nobody could read proves
+  // nothing, whatever the live tables hold.
+  const ok = problems.length === 0 && !drill.unavailable;
 
   await supabase.from("backup_checks").insert({
     method,
@@ -113,22 +118,20 @@ export const run: AgentRun = async (ctx, { supabase }) => {
     latest_backup_at: recency.latestBackupAt,
     backup_age_hours: recency.ageHours,
     row_counts: rowCounts,
-    details: { staleThresholdHours: STALE_HOURS, recencyAvailable: recency.available, emptyCoreTable, unreadableTables },
+    details: {
+      problems,
+      restoreDrill: drill,
+      restoreUnavailable: drill.unavailable,
+      recencyUnavailable: recency.reason ?? null,
+      staleThresholdHours: STALE_HOURS,
+      emptyCoreTable,
+      unreadableTables,
+    },
   });
 
-  // Missing/stale backup → tier-3 incident + immediate notify.
   let incident = false;
-  // unreadableTables is in the condition as well as the verdict: without it
-  // `ok` went false and NO incident was filed, so a check that could not
-  // read its tables reported failure to nobody.
-  if (stale || emptyCoreTable || unreadableTables.length > 0) {
-    const reason = unreadableTables.length > 0
-      ? `restore-sanity UNVERIFIED - could not count ${unreadableTables.join(", ")}`
-      : emptyCoreTable
-      ? `restore-sanity failed — a core table returned 0 rows (${JSON.stringify(rowCounts)})`
-      : recency.ageHours == null
-        ? `no backup found via Management API`
-        : `latest backup is ${recency.ageHours}h old (> ${STALE_HOURS}h)`;
+  if (problems.length > 0) {
+    const reason = problems.join("; ");
     const task = await createAgentTask(supabase, {
       agentKey: AGENT_KEY,
       category: "maintain",
@@ -136,7 +139,7 @@ export const run: AgentRun = async (ctx, { supabase }) => {
       confidence: 0,
       forceTier: 3,
       dedupeKey: "backup-verification-failed",
-      payload: { method, reason, recency, rowCounts, staleThresholdHours: STALE_HOURS },
+      payload: { method, reason, drill, recency, rowCounts, staleThresholdHours: STALE_HOURS },
     });
     if (task.ok) {
       incident = true;
@@ -149,8 +152,9 @@ export const run: AgentRun = async (ctx, { supabase }) => {
       dedupeKey: "backup-verification-failed",
       capWindowMs: 12 * 60 * 60 * 1000,
     });
-  } else {
-    // Recovery: resolve any open backup incident once verification passes.
+  } else if (ok) {
+    // Recovery: resolve any open backup incident once verification passes. Not
+    // on an unavailable drill, which hasn't shown that anything recovered.
     const { data: open, error: openError } = await supabase
       .from("agent_tasks")
       .select("id")
@@ -177,10 +181,12 @@ export const run: AgentRun = async (ctx, { supabase }) => {
 
   ctx.processed(CORE_TABLES.length);
   ctx.summary(
-    `backup verify (${method}): ${ok ? "OK" : "FAILED"}` +
-      (recency.ageHours != null ? `, latest ${recency.ageHours}h old` : "") +
-      `; rows ${JSON.stringify(rowCounts)}`,
+    `backup verify: ${ok ? "OK" : problems.length > 0 ? "FAILED" : "UNVERIFIED"}; restore drill ` +
+      (drill.unavailable ? `Unavailable - ${drill.unavailable}` : `last passed ${drill.lastSuccessAt}`) +
+      `; platform backup ` +
+      (recency.available ? `${recency.ageHours ?? "?"}h old` : `Unavailable - ${recency.reason}`) +
+      (problems.length > 0 ? `; ${problems.join("; ")}` : ""),
   );
-  ctx.meta({ ok, method, recency, rowCounts, incident });
-  return { ok, method, ageHours: recency.ageHours, incident };
+  ctx.meta({ ok, method, drill, recency, rowCounts, incident });
+  return { ok, method, restoreDrill: drill, ageHours: recency.ageHours, incident };
 };

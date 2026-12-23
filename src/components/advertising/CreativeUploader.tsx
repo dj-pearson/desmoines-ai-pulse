@@ -5,12 +5,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
-import { PLACEMENT_SPECS, ALLOWED_MIME_TYPES } from "@/lib/placementSpecs";
-import type { PlacementType } from "@/lib/placementSpecs";
+import { placementSpec, ALLOWED_MIME_TYPES } from "@/lib/placementSpecs";
+import type { CampaignPlacementType } from "@/lib/placementSpecs";
 
-export type { PlacementType };
-
-interface CreativeFile {
+export interface CreativeFile {
   file: File;
   preview: string;
   width: number;
@@ -20,19 +18,14 @@ interface CreativeFile {
 }
 
 interface CreativeUploaderProps {
-  placementType: PlacementType;
-  campaignId: string;
-  onUploadComplete?: (fileUrl: string, metadata: any) => void;
-  onUploadError?: (error: string) => void;
-  onFilesReady?: (files: CreativeFile[]) => void;
+  placementType: CampaignPlacementType;
+  /** The valid files once the advertiser continues, and [] when they take them back out. */
+  onFilesReady: (files: CreativeFile[]) => void;
   maxFiles?: number;
 }
 
 export function CreativeUploader({
   placementType,
-  campaignId,
-  onUploadComplete,
-  onUploadError,
   onFilesReady,
   maxFiles = 3,
 }: CreativeUploaderProps) {
@@ -41,15 +34,18 @@ export function CreativeUploader({
   const [uploadProgress, setUploadProgress] = useState<{ [key: string]: number }>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const specs = PLACEMENT_SPECS[placementType];
+  // UploadCreatives only offers placements that have a spec.
+  const specs = placementSpec(placementType)!;
+  const mimeTypes = specs.mimeTypes ?? ALLOWED_MIME_TYPES;
+  const formatList = specs.mimeTypes ? specs.formats.join(', ') : 'JPEG, PNG, WebP, GIF';
 
   const validateFile = useCallback(
     async (file: File): Promise<{ isValid: boolean; error?: string; width?: number; height?: number }> => {
       // Check file type
-      if (!ALLOWED_MIME_TYPES.includes(file.type)) {
+      if (!mimeTypes.includes(file.type)) {
         return {
           isValid: false,
-          error: 'Invalid file type. Only JPEG, PNG, WebP, and GIF are allowed.',
+          error: `Invalid file type. Use one of: ${formatList}.`,
         };
       }
 
@@ -94,7 +90,7 @@ export function CreativeUploader({
         img.src = URL.createObjectURL(file);
       });
     },
-    [specs]
+    [specs, mimeTypes, formatList]
   );
 
   const processFiles = useCallback(
@@ -157,6 +153,7 @@ export function CreativeUploader({
   };
 
   const removeFile = (index: number) => {
+    onFilesReady([]);
     setFiles((prev) => {
       const newFiles = [...prev];
       URL.revokeObjectURL(newFiles[index].preview);
@@ -192,7 +189,7 @@ export function CreativeUploader({
                 <p className="font-medium text-foreground mb-1">Requirements:</p>
                 <ul className="list-disc list-inside space-y-1">
                   <li>Max file size: {(specs.maxSize / 1024).toFixed(0)}KB</li>
-                  <li>Formats: JPEG, PNG, WebP, GIF</li>
+                  <li>Formats: {formatList}</li>
                   <li>Aspect ratio: {specs.aspectRatio}</li>
                   <li>Keep text/logos 10% from edges</li>
                 </ul>
@@ -218,7 +215,7 @@ export function CreativeUploader({
           ref={fileInputRef}
           type="file"
           multiple
-          accept={ALLOWED_MIME_TYPES.join(',')}
+          accept={mimeTypes.join(',')}
           onChange={handleFileInput}
           className="hidden"
           disabled={files.length >= maxFiles}
@@ -346,18 +343,14 @@ export function CreativeUploader({
               onClick={() => {
                 files.forEach((f) => URL.revokeObjectURL(f.preview));
                 setFiles([]);
+                onFilesReady([]);
               }}
             >
               Clear All
             </Button>
             <Button
               disabled={files.filter((f) => f.isValid).length === 0}
-              onClick={() => {
-                const validFiles = files.filter((f) => f.isValid);
-                if (onFilesReady) {
-                  onFilesReady(validFiles);
-                }
-              }}
+              onClick={() => onFilesReady(files.filter((f) => f.isValid))}
             >
               Continue to Upload Details
             </Button>

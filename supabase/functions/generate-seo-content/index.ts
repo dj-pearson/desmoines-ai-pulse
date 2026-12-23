@@ -15,6 +15,7 @@ import { getAIConfig, buildLightweightClaudeRequest, getClaudeHeaders, getAnthro
 import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 serve(async (req) => {
   const corsResponse = handleCors(req);
@@ -59,7 +60,7 @@ serve(async (req) => {
     console.log('Parsed request body successfully:', { contentType, batchSize });
     
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+    const supabaseKey = serviceKey();
     
     const supabaseClient = createClient(supabaseUrl, supabaseKey);
 

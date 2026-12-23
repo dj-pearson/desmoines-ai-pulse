@@ -15,9 +15,11 @@ import {
   shouldSendReminder,
   timingPhrase,
 } from "./content.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
+import { calledOffIds } from "../_shared/calledOffEvents.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const SUPABASE_SERVICE_ROLE_KEY = serviceKey();
 
 // Public site base for user-facing links. Never derive these from SUPABASE_URL
 // (that points at the API host, not the marketing site the user should land on).
@@ -91,17 +93,22 @@ serve(async (req) => {
     // here as well as in the RPC (WEB-FEAT-058). They are left pending, not
     // claimed, so the RPC's "event hasn't started" filter retires them.
     const fetched = (reminders ?? []) as Reminder[];
-    const sendable = fetched.filter(shouldSendReminder);
-    const skippedUntimed = fetched.length - sendable.length;
+    const timed = fetched.filter(shouldSendReminder);
+    const skippedUntimed = fetched.length - timed.length;
+    // Left pending for the same reason: if the event is back on before the
+    // window closes, the next hourly run sends it (WEB-BE-082).
+    const calledOff = await calledOffIds(supabase, timed.map((r) => ({ id: r.event_id, title: r.event_title })));
+    const sendable = timed.filter((r) => !calledOff.has(r.event_id));
+    const skippedCalledOff = timed.length - sendable.length;
 
     if (sendable.length === 0) {
       return new Response(
-        JSON.stringify({ message: "No reminders to send", count: 0, skipped_untimed: skippedUntimed }),
+        JSON.stringify({ message: "No reminders to send", count: 0, skipped_untimed: skippedUntimed, skipped_called_off: skippedCalledOff }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       );
     }
 
-    console.log(`Found ${sendable.length} reminders to send (${skippedUntimed} untimed skipped)`);
+    console.log(`Found ${sendable.length} reminders to send (${skippedUntimed} untimed, ${skippedCalledOff} cancelled or postponed skipped)`);
 
     // Send emails for each reminder
     const results = await Promise.allSettled(
@@ -117,6 +124,7 @@ serve(async (req) => {
         message: "Reminder batch processed",
         total: sendable.length,
         skipped_untimed: skippedUntimed,
+        skipped_called_off: skippedCalledOff,
         successes,
         failures,
         results: results.map((r, i) => ({

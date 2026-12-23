@@ -1,0 +1,64 @@
+{
+  "events": [
+    {
+      "id": 39841,
+      "status": "publish",
+      "url": "https://www.lhf.org/event/seed-swap/",
+      "title": "Seed Swap",
+      "description": "<h3 style=\"text-align: center;\"><em>National Seed Swap Day at Living History Farms</em></h3>\n<h4 style=\"text-align: center;\">Saturday, January 30  •  9 a.m. to 1 p.m.</h4>\n<h4 style=\"text-align: center;\">Included with general admission ($10 per person)  • ",
+      "excerpt": "",
+      "image": {
+        "url": "https://www.lhf.org/wp-content/uploads/2026/11/54974940089_643e2e37a8_k.jpg",
+        "width": 2000,
+        "sizes": {
+          "medium": {
+            "width": "300",
+            "url": "https://www.lhf.org/wp-content/uploads/2026/11/54974940089_643e2e37a8_k-300x225.jpg"
+          },
+          "large": {
+            "width": "1024",
+            "url": "https://www.lhf.org/wp-content/uploads/2026/11/54974940089_643e2e37a8_k-1024x768.jpg"
+          }
+        }
+      },
+      "all_day": false,
+      "start_date": "2027-01-30 09:00:00",
+      "end_date": "2027-01-30 13:00:00",
+      "timezone": "America/Chicago",
+      "cost": "",
+      "categories": [],
+      "venue": []
+    },
+    {
+      "id": 34966,
+      "status": "publish",
+      "url": "https://www.lhf.org/event/living-history-farms-spelling-bee/",
+      "title": "Living History Farms Spelling Bee",
+      "description": "<h3 style=\"text-align: center;\"><em>Proud partner in the Scripps National Spelling Bee</em></h3>\n<h4 style=\"text-align: center;\">Regional Bee • Saturday, February 27 • 2 p.m. • Living History Farms</h4>\n<p style=\"text-align: center;\">Emcee: Michael Morain,",
+      "excerpt": "",
+      "image": {
+        "url": "https://www.lhf.org/wp-content/uploads/2025/07/bee-logo-scaled.jpg",
+        "width": 2000,
+        "sizes": {
+          "medium": {
+            "width": "300",
+            "url": "https://www.lhf.org/wp-content/uploads/2025/07/bee-logo-300x169.jpg"
+          },
+          "large": {
+            "width": "1024",
+            "url": "https://www.lhf.org/wp-content/uploads/2025/07/bee-logo-1024x576.jpg"
+          }
+        }
+      },
+      "all_day": false,
+      "start_date": "2027-02-27 14:00:00",
+      "end_date": "2027-02-27 16:30:00",
+      "timezone": "America/Chicago",
+      "cost": "",
+      "categories": [],
+      "venue": []
+    }
+  ],
+  "total": 3,
+  "total_pages": 1
+}

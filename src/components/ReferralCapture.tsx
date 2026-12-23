@@ -3,6 +3,7 @@ import { useLocation } from "react-router-dom";
 import { useAuthState } from "@/contexts/AuthContext";
 import { useCampaignAttributionCapture } from "@/hooks/useCampaignAttributionCapture";
 import { useReferralCapture } from "@/hooks/useReferralCapture";
+import { useSignupSourceCapture } from "@/hooks/useSignupSourceCapture";
 import { normalizeReferralCode } from "@/lib/referralCode";
 import { dismissInviteBanner, isInviteBannerDismissed, shouldOfferInvite } from "@/lib/referralStorage";
 
@@ -27,6 +28,7 @@ const InviteWelcomeBanner = lazy(() =>
 export function ReferralCapture() {
   useReferralCapture();
   useCampaignAttributionCapture();
+  useSignupSourceCapture();
 
   const { search, pathname } = useLocation();
   const { user, isLoading } = useAuthState();

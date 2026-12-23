@@ -23,6 +23,7 @@
  * column the request fails and the script says so rather than printing zero.
  */
 import { readFileSync, existsSync } from 'node:fs';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 function loadDotEnv() {
   if (!existsSync('.env')) return;
@@ -48,8 +49,7 @@ async function fetchPage(offset) {
   const res = await fetch(`${url}/rest/v1/restaurants?select=${COLUMNS}&${FILTER}&order=created_at.asc`, {
     method: 'GET',
     headers: {
-      apikey: key,
-      Authorization: `Bearer ${key}`,
+      ...supabaseKeyHeaders(key),
       Prefer: 'count=exact',
       Range: `${offset}-${offset + PAGE - 1}`,
     },

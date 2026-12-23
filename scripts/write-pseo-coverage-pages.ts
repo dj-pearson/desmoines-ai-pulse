@@ -52,6 +52,7 @@ import { categoryDimension, contentTypeDimension, locationDimension } from '../s
 import { AREA_PAGE_CATEGORY, CITYWIDE, matchingPlaces, type CoverageRestaurantRow } from '../src/pseo/coverageRule';
 import { evaluateCoverage, DATA_TEMPLATE_GENERATOR, type PublishedPseoRow, type CoverageRow } from './lib/pseoCoverage';
 import { NEIGHBORHOOD_BOUNDARIES } from '../src/lib/neighborhoodBoundaries';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -96,7 +97,7 @@ function env(): Record<string, string | undefined> {
 }
 
 async function fetchAll<T>(base: string, key: string, table: string, select: string): Promise<T[]> {
-  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  const headers = supabaseKeyHeaders(key);
   const rows: T[] = [];
   for (let offset = 0; ; offset += 1000) {
     const res = await fetch(`${base.replace(/\/+$/, '')}/rest/v1/${table}?select=${select}&order=id&limit=1000&offset=${offset}`, { headers });

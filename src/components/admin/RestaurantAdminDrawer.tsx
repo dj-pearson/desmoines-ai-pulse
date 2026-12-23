@@ -7,9 +7,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ConfirmBookingLink } from "@/components/admin/ConfirmBookingLink";
 import { RestaurantChangeList } from "@/components/admin/RestaurantChangeHistory";
 import { handleError } from "@/lib/errorHandler";
 import { toast } from "@/lib/toast";
+import { checkReservationLink } from "@/lib/reservations";
 import {
   RESTAURANT_STATUSES,
   adminHoursJson,
@@ -76,6 +78,8 @@ export function RestaurantAdminDrawer({ restaurantId, onOpenChange, onChanged, o
   const [status, setStatus] = useState("");
   const [placeId, setPlaceId] = useState("");
   const [reservationUrl, setReservationUrl] = useState("");
+  const [confirmBooking, setConfirmBooking] = useState(false);
+  const [askConfirm, setAskConfirm] = useState(false);
   const [hoursText, setHoursText] = useState("");
   const [hideReason, setHideReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -86,6 +90,8 @@ export function RestaurantAdminDrawer({ restaurantId, onOpenChange, onChanged, o
     setStatus(row.status ?? "open");
     setPlaceId(row.google_place_id ?? "");
     setReservationUrl(row.reservation_url ?? "");
+    setConfirmBooking(false);
+    setAskConfirm(false);
     setHoursText(hoursEditorText(row));
     setHideReason("");
     setFormError(null);
@@ -120,12 +126,16 @@ export function RestaurantAdminDrawer({ restaurantId, onOpenChange, onChanged, o
     if (status && status !== (row.status ?? "")) patch.status = status;
     const pid = placeId.trim() || null;
     if (pid !== (row.google_place_id ?? null)) patch.google_place_id = pid;
-    const res = reservationUrl.trim() || null;
-    if (res && !/^https?:\/\//i.test(res)) {
-      setFormError("The reservation link must start with http:// or https://");
-      return;
+    if (reservationUrl.trim() !== (row.reservation_url ?? "")) {
+      const link = checkReservationLink(reservationUrl, { website: row.website, confirmedDirect: confirmBooking });
+      if ("error" in link) {
+        setAskConfirm(link.needsConfirm);
+        setFormError(link.error);
+        return;
+      }
+      patch.reservation_url = link.url;
+      patch.reservation_provider = link.provider;
     }
-    if (res !== (row.reservation_url ?? null)) patch.reservation_url = res;
     if (hoursText.trim() !== hoursEditorText(row).trim()) {
       const hours = adminHoursJson(hoursText);
       if ("error" in hours) {
@@ -281,8 +291,13 @@ export function RestaurantAdminDrawer({ restaurantId, onOpenChange, onChanged, o
                   type="url"
                   inputMode="url"
                   value={reservationUrl}
-                  onChange={(e) => setReservationUrl(e.target.value)}
+                  onChange={(e) => {
+                    setReservationUrl(e.target.value);
+                    setConfirmBooking(false);
+                    setAskConfirm(false);
+                  }}
                 />
+                {askConfirm && <ConfirmBookingLink checked={confirmBooking} onChange={setConfirmBooking} />}
               </div>
               <div className="space-y-1">
                 <Label htmlFor={`${formId}-hours`}>Hours, one line per day</Label>

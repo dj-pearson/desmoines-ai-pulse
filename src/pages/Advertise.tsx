@@ -13,17 +13,25 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ListingPicker, fetchListingById } from "@/components/advertising/ListingPicker";
 import type { LinkedListing, SponsorableListingType } from "@/components/advertising/ListingPicker";
 import { PlatformMetrics } from "@/components/advertising/PlatformMetrics";
+import { NewsletterIssuePicker } from "@/components/advertising/NewsletterIssuePicker";
 import { PlacementRow } from "@/components/advertising/PlacementRow";
 import { AdvertiseSummaryBar } from "@/components/advertising/AdvertiseSummaryBar";
 import type { SummaryQuoteState } from "@/components/advertising/AdvertiseSummaryBar";
+import { NEWSLETTER_OFFER_KEY, useNewsletterOffer } from "@/hooks/useNewsletterOffer";
 import { useCampaigns, useRateCard, lowestDailyRate, linkSponsoredListing } from "@/hooks/useCampaigns";
 import { useCampaignQuote } from "@/hooks/useCampaignQuote";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { handleError } from "@/lib/errorHandler";
-import { PLACEMENT_SPECS } from "@/lib/placementSpecs";
-import type { PlacementType } from "@/lib/placementSpecs";
+import {
+  NEWSLETTER_SPONSOR,
+  NEWSLETTER_SPONSOR_SPEC,
+  PLACEMENT_SPECS,
+  placementSpec,
+  withPlacement,
+} from "@/lib/placementSpecs";
+import type { CampaignPlacementType } from "@/lib/placementSpecs";
 import { campaignDays, formatCampaignDate, formatUSD } from "@/lib/campaignDisplay";
 import { readCheckoutFailure } from "@/lib/campaignCheckout";
 import { logAdvertiserFunnelEvent } from "@/lib/advertiserFunnel";
@@ -70,7 +78,8 @@ type CheckoutProblem =
   | { kind: "save" }
   | { kind: "link" }
   | { kind: "verify_email" }
-  | { kind: "price_changed"; campaignId: string; currentTotal: number };
+  | { kind: "price_changed"; campaignId: string; currentTotal: number }
+  | { kind: "issue_date"; nextOpenDates: string[] };
 
 interface SavedCampaign {
   id: string;
@@ -87,6 +96,7 @@ export default function Advertise() {
   // The list isn't shown here; only the mutations are used (WP1 item 10).
   const { createCampaign, createCheckoutSession, cancelCampaign } = useCampaigns({ enabled: false });
   const { data: rateCard = [] } = useRateCard();
+  const newsletter = useNewsletterOffer().data ?? null;
 
   // Restored once, synchronously, so a returning buyer never sees an empty
   // form flash before their choices come back.
@@ -94,7 +104,13 @@ export default function Advertise() {
   const [campaignName, setCampaignName] = useState(initialDraft?.name ?? "");
   const [startDay, setStartDay] = useState<string | null>(initialDraft?.startDate ?? null);
   const [endDay, setEndDay] = useState<string | null>(initialDraft?.endDate ?? null);
-  const [placements, setPlacements] = useState<PlacementType[]>(initialDraft?.placements ?? []);
+  const [chosenPlacements, setPlacements] = useState<CampaignPlacementType[]>(initialDraft?.placements ?? []);
+  // A draft can outlive the newsletter slot being on sale. Unsold, it isn't
+  // chosen, so it can't be priced or bought.
+  const placements = useMemo(
+    () => (newsletter ? chosenPlacements : chosenPlacements.filter((p) => p !== NEWSLETTER_SPONSOR)),
+    [newsletter, chosenPlacements],
+  );
   // What's saved is the reference; the name shown is always re-read.
   const [listingRef, setListingRef] = useState<AdvertiseDraftListing | null>(initialDraft?.listing ?? null);
   const [linkedListing, setLinkedListing] = useState<LinkedListing | null>(null);
@@ -108,6 +124,7 @@ export default function Advertise() {
   const [resendState, setResendState] = useState<"idle" | "sending" | "sent" | "failed">("idle");
 
   const hasSponsoredListing = placements.includes("sponsored_listing");
+  const sponsorsNewsletter = placements.includes(NEWSLETTER_SPONSOR);
   const fromRate = lowestDailyRate(rateCard);
 
   // ---- Funnel: top of the advertiser funnel, once per visit ------------------------
@@ -132,7 +149,7 @@ export default function Advertise() {
 
     if (link) {
       setListingRef(target);
-      setPlacements((current) => (current.includes("sponsored_listing") ? current : [...current, "sponsored_listing"]));
+      setPlacements((current) => withPlacement(current, "sponsored_listing", true));
     }
 
     fetchListingById(target.type, target.id).then((listing) => {
@@ -158,10 +175,10 @@ export default function Advertise() {
       name: campaignName,
       startDate: startDay,
       endDate: endDay,
-      placements,
+      placements: chosenPlacements,
       listing: listingRef,
     });
-  }, [campaignName, startDay, endDay, placements, listingRef]);
+  }, [campaignName, startDay, endDay, chosenPlacements, listingRef]);
 
   // ---- Dates -----------------------------------------------------------------------
   // Central calendar days. The old check compared against `new Date()` with
@@ -187,6 +204,10 @@ export default function Advertise() {
   }, [eventEndDay, endDay, linkedListing]);
 
   const dateProblem = useMemo(() => {
+    if (sponsorsNewsletter && startDay) {
+      const buyable = startDay === endDay && newsletter?.issues.some((i) => i.open && i.date === startDay);
+      return buyable ? null : "That issue isn't open. Pick another Tuesday.";
+    }
     if (eventEndDay && eventEndDay < earliestStartDay) {
       return "This event ends before the earliest start date, so it can't be sponsored.";
     }
@@ -197,7 +218,7 @@ export default function Advertise() {
       return "The end date is before the start date.";
     }
     return null;
-  }, [startDay, endDay, earliestStartDay, eventEndDay]);
+  }, [startDay, endDay, earliestStartDay, eventEndDay, sponsorsNewsletter, newsletter]);
 
   const days = dateProblem ? null : campaignDays(startDay, endDay);
 
@@ -219,28 +240,38 @@ export default function Advertise() {
     setEndOpen(false);
   };
 
+  const handleIssueSelect = (day: string) => {
+    setProblem(null);
+    setStartDay(day);
+    setEndDay(day);
+  };
+
   // ---- Price -----------------------------------------------------------------------
   const quote = useCampaignQuote(placements, days);
 
   const quoteState: SummaryQuoteState = useMemo(() => {
     if (placements.length === 0) return { status: "no_placements" };
-    if (!days) return { status: "no_dates", fromRate };
+    if (!days) return { status: "no_dates", fromRate: sponsorsNewsletter ? null : fromRate };
     if (quote.isError) return { status: "error" };
     if (!quote.data) return { status: "loading" };
     return { status: "ready", total: quote.data.total, days: quote.data.days };
-  }, [placements.length, days, fromRate, quote.isError, quote.data]);
+  }, [placements.length, days, fromRate, sponsorsNewsletter, quote.isError, quote.data]);
 
   const lineTotals = useMemo(() => {
-    const map = new Map<PlacementType, number>();
+    const map = new Map<CampaignPlacementType, number>();
     for (const line of quote.data?.lines ?? []) map.set(line.placement_type, line.total_price);
     return map;
   }, [quote.data]);
 
-  const togglePlacement = (type: PlacementType, checked: boolean) => {
+  const togglePlacement = (type: CampaignPlacementType, checked: boolean) => {
     setProblem(null);
-    setPlacements((current) =>
-      checked ? (current.includes(type) ? current : [...current, type]) : current.filter((p) => p !== type),
-    );
+    const next = withPlacement(placements, type, checked);
+    // One Tuesday and a range of days don't convert into each other.
+    if (next.includes(NEWSLETTER_SPONSOR) !== sponsorsNewsletter) {
+      setStartDay(null);
+      setEndDay(null);
+    }
+    setPlacements(next);
   };
 
   const handlePickListing = (listing: LinkedListing | null) => {
@@ -281,6 +312,9 @@ export default function Advertise() {
         } else if (failure.kind === "price_changed" && !retried) {
           await queryClient.invalidateQueries({ queryKey: ["campaign-quote"] });
           setProblem({ kind: "price_changed", campaignId, currentTotal: failure.currentTotal });
+        } else if (failure.kind === "issue_date") {
+          await queryClient.invalidateQueries({ queryKey: NEWSLETTER_OFFER_KEY });
+          setProblem({ kind: "issue_date", nextOpenDates: failure.nextOpenDates });
         } else {
           clearAdvertiseDraft();
           toast({
@@ -471,83 +505,91 @@ export default function Advertise() {
                 <h2 id="dates-heading" className="text-xl font-semibold">
                   Dates
                 </h2>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label id="start-date-label">Start date</Label>
-                    <Popover open={startOpen} onOpenChange={setStartOpen}>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="outline"
-                          aria-label={`Start date, ${startLabel}`}
-                          className={cn("w-full justify-start text-left font-normal", !startDay && "text-muted-foreground")}
-                        >
-                          <CalendarIcon className="mr-2 h-4 w-4" aria-hidden="true" />
-                          {startDay ? formatCampaignDate(startDay, "MMM d, yyyy") : "Pick a date"}
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0" align="start">
-                        <Calendar
-                          mode="single"
-                          selected={startDay ? parseDateOnly(startDay) : undefined}
-                          defaultMonth={startDay ? parseDateOnly(startDay) : earliestStart}
-                          onSelect={handleStartSelect}
-                          disabled={(date) =>
-                            date < earliestStart || (!!eventEndDay && dayOf(date) > eventEndDay)
-                          }
-                          initialFocus
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label id="end-date-label">End date</Label>
-                    <Popover open={endOpen} onOpenChange={setEndOpen}>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="outline"
-                          aria-label={`End date, ${endLabel}`}
-                          className={cn("w-full justify-start text-left font-normal", !endDay && "text-muted-foreground")}
-                        >
-                          <CalendarIcon className="mr-2 h-4 w-4" aria-hidden="true" />
-                          {endDay ? formatCampaignDate(endDay, "MMM d, yyyy") : "Pick a date"}
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0" align="start">
-                        <Calendar
-                          mode="single"
-                          selected={endDay ? parseDateOnly(endDay) : undefined}
-                          defaultMonth={
-                            endDay ? parseDateOnly(endDay) : startDay ? parseDateOnly(startDay) : earliestStart
-                          }
-                          onSelect={handleEndSelect}
-                          disabled={(date) => {
-                            const day = dayOf(date);
-                            if (day < (startDay ?? earliestStartDay)) return true;
-                            return !!eventEndDay && day > eventEndDay;
-                          }}
-                          initialFocus
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-                </div>
-
-                <p className="text-sm text-muted-foreground">
-                  Earliest start is {formatCampaignDate(earliestStartDay, "MMM d")}. {MIN_LEAD_TIME_DAYS} days
-                  leaves time to upload your creative and have it reviewed.
-                </p>
-                {endCapNotice && <p className="text-sm">{endCapNotice}</p>}
-                {dateProblem && (
-                  <p role="alert" className="text-sm font-medium text-destructive">
-                    {dateProblem}
+                {sponsorsNewsletter ? (
+                  <p>
+                    The digest goes out on Tuesdays. Pick your issue under {NEWSLETTER_SPONSOR_SPEC.name}.
                   </p>
-                )}
-                {days && startDay && !placements.every((p) => PLACEMENT_SPECS[p].noCreativeRequired) && (
-                  <p className="text-sm">
-                    {days} {days === 1 ? "day" : "days"}. Upload your creative by{" "}
-                    {formatCampaignDate(addCentralDays(startDay, -1), "MMM d")} so review can finish before it starts.
-                  </p>
+                ) : (
+                  <>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label id="start-date-label">Start date</Label>
+                        <Popover open={startOpen} onOpenChange={setStartOpen}>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="outline"
+                              aria-label={`Start date, ${startLabel}`}
+                              className={cn("w-full justify-start text-left font-normal", !startDay && "text-muted-foreground")}
+                            >
+                              <CalendarIcon className="mr-2 h-4 w-4" aria-hidden="true" />
+                              {startDay ? formatCampaignDate(startDay, "MMM d, yyyy") : "Pick a date"}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0" align="start">
+                            <Calendar
+                              mode="single"
+                              selected={startDay ? parseDateOnly(startDay) : undefined}
+                              defaultMonth={startDay ? parseDateOnly(startDay) : earliestStart}
+                              onSelect={handleStartSelect}
+                              disabled={(date) =>
+                                date < earliestStart || (!!eventEndDay && dayOf(date) > eventEndDay)
+                              }
+                              initialFocus
+                            />
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label id="end-date-label">End date</Label>
+                        <Popover open={endOpen} onOpenChange={setEndOpen}>
+                          <PopoverTrigger asChild>
+                            <Button
+                              variant="outline"
+                              aria-label={`End date, ${endLabel}`}
+                              className={cn("w-full justify-start text-left font-normal", !endDay && "text-muted-foreground")}
+                            >
+                              <CalendarIcon className="mr-2 h-4 w-4" aria-hidden="true" />
+                              {endDay ? formatCampaignDate(endDay, "MMM d, yyyy") : "Pick a date"}
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0" align="start">
+                            <Calendar
+                              mode="single"
+                              selected={endDay ? parseDateOnly(endDay) : undefined}
+                              defaultMonth={
+                                endDay ? parseDateOnly(endDay) : startDay ? parseDateOnly(startDay) : earliestStart
+                              }
+                              onSelect={handleEndSelect}
+                              disabled={(date) => {
+                                const day = dayOf(date);
+                                if (day < (startDay ?? earliestStartDay)) return true;
+                                return !!eventEndDay && day > eventEndDay;
+                              }}
+                              initialFocus
+                            />
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+                    </div>
+
+                    <p className="text-sm text-muted-foreground">
+                      Earliest start is {formatCampaignDate(earliestStartDay, "MMM d")}. {MIN_LEAD_TIME_DAYS} days
+                      leaves time to upload your creative and have it reviewed.
+                    </p>
+                    {endCapNotice && <p className="text-sm">{endCapNotice}</p>}
+                    {dateProblem && (
+                      <p role="alert" className="text-sm font-medium text-destructive">
+                        {dateProblem}
+                      </p>
+                    )}
+                    {days && startDay && !placements.every((p) => placementSpec(p)?.noCreativeRequired) && (
+                      <p className="text-sm">
+                        {days} {days === 1 ? "day" : "days"}. Upload your creative by{" "}
+                        {formatCampaignDate(addCentralDays(startDay, -1), "MMM d")} so review can finish before it starts.
+                      </p>
+                    )}
+                  </>
                 )}
               </section>
 
@@ -575,6 +617,28 @@ export default function Advertise() {
                       />
                     );
                   })}
+                  {newsletter && (
+                    <PlacementRow
+                      spec={NEWSLETTER_SPONSOR_SPEC}
+                      dailyRate={newsletter.issuePrice}
+                      checked={sponsorsNewsletter}
+                      onCheckedChange={(checked) => togglePlacement(NEWSLETTER_SPONSOR, checked)}
+                    >
+                      <p className="mt-1 text-sm">
+                        {newsletter.subscribers === null
+                          ? "The subscriber count is unavailable right now."
+                          : `${newsletter.subscribers.toLocaleString("en-US")} confirmed ${newsletter.subscribers === 1 ? "subscriber" : "subscribers"} today.`}
+                      </p>
+                      {sponsorsNewsletter && (
+                        <NewsletterIssuePicker
+                          issues={newsletter.issues}
+                          value={startDay}
+                          onChange={handleIssueSelect}
+                          problem={problem?.kind === "issue_date" ? null : dateProblem}
+                        />
+                      )}
+                    </PlacementRow>
+                  )}
                 </ul>
                 {listingNotice && !hasSponsoredListing && (
                   <p className="text-sm" role="status">
@@ -625,6 +689,7 @@ export default function Advertise() {
                   resendState={resendState}
                   onResend={handleResend}
                   onPay={handlePayChangedPrice}
+                  onPickIssue={handleIssueSelect}
                   busy={submitting}
                 />
               )}
@@ -712,10 +777,19 @@ interface CheckoutProblemNoticeProps {
   resendState: "idle" | "sending" | "sent" | "failed";
   onResend: () => void;
   onPay: (campaignId: string) => void;
+  onPickIssue: (date: string) => void;
   busy: boolean;
 }
 
-function CheckoutProblemNotice({ problem, email, resendState, onResend, onPay, busy }: CheckoutProblemNoticeProps) {
+function CheckoutProblemNotice({
+  problem,
+  email,
+  resendState,
+  onResend,
+  onPay,
+  onPickIssue,
+  busy,
+}: CheckoutProblemNoticeProps) {
   return (
     <div role="alert" className="rounded-xl border border-destructive/40 p-4 text-sm">
       {problem.kind === "save" && (
@@ -743,6 +817,23 @@ function CheckoutProblemNotice({ problem, email, resendState, onResend, onPay, b
           </Button>
           {resendState === "sent" && <p>Sent. Check your inbox.</p>}
           {resendState === "failed" && <p>That didn&apos;t send. Try again in a minute.</p>}
+        </div>
+      )}
+      {problem.kind === "issue_date" && (
+        <div className="space-y-2">
+          <p>That issue can&apos;t be bought any more. Nothing was charged.</p>
+          {problem.nextOpenDates.length > 0 && (
+            <>
+              <p id="open-issues">Still open:</p>
+              <div role="group" aria-labelledby="open-issues" className="flex flex-wrap gap-2">
+                {problem.nextOpenDates.map((day) => (
+                  <Button key={day} variant="outline" className="min-h-11" onClick={() => onPickIssue(day)}>
+                    {formatCampaignDate(day, "MMMM d")}
+                  </Button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
       {problem.kind === "price_changed" && (

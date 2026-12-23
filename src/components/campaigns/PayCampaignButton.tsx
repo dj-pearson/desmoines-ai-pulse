@@ -5,7 +5,7 @@ import { useCampaigns } from "@/hooks/useCampaigns";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { handleError, ErrorSeverity } from "@/lib/errorHandler";
-import { formatUSD } from "@/lib/campaignDisplay";
+import { formatCampaignDate, formatUSD } from "@/lib/campaignDisplay";
 import { readCheckoutFailure, type CheckoutFailure } from "@/lib/campaignCheckout";
 import { logAdvertiserFunnelEvent } from "@/lib/advertiserFunnel";
 import { BUSINESS_CONTACT_EMAIL, BUSINESS_CONTACT_HREF } from "@/lib/businessCopy";
@@ -133,6 +133,17 @@ export function PayCampaignButton({ campaignId, totalCost, onStale, className }:
 
         {failure?.kind === "not_payable" && (
           <p>This campaign can't be paid for in its current state. The page has been refreshed to show where it stands.</p>
+        )}
+
+        {failure?.kind === "issue_date" && (
+          <p>
+            {failure.message} Nothing was charged.
+            {failure.nextOpenDates.length > 0 &&
+              ` Next open: ${failure.nextOpenDates.map((d) => formatCampaignDate(d, "MMM d")).join(", ")}.`}{" "}
+            <Link to="/advertise" className="underline underline-offset-4">
+              Pick another issue
+            </Link>
+          </p>
         )}
 
         {failure?.kind === "error" && <p className="text-destructive">{failure.message}</p>}

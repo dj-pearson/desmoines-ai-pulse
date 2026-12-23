@@ -4,6 +4,7 @@ import { validateURLForSSRF } from "../_shared/validation.ts"
 import { checkRateLimit } from "../_shared/rateLimit.ts"
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts"
 import { safeFetch } from "../_shared/fetchGuard.ts"
+import { publicKey } from "../_shared/supabaseKeys.ts"
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -79,7 +80,7 @@ serve(async (req) => {
 
       // Verify the JWT by creating a Supabase client
       const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-      const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
+      const supabaseAnonKey = publicKey();
       const supabase = createClient(supabaseUrl, supabaseAnonKey, {
         global: { headers: { Authorization: authHeader } }
       });

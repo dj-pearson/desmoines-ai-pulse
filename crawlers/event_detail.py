@@ -15,7 +15,9 @@ import logging
 import os
 import re
 from datetime import datetime, time, timezone
+from html.parser import HTMLParser
 from typing import Optional
+from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 CENTRAL_TZ = ZoneInfo("America/Chicago")
@@ -207,6 +209,39 @@ def keeps_end_date(
     return span_days <= rule.get("maxRunningSpanDays", rule["maxSpanDays"])
 
 
+_WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+_DAY = "|".join(_WEEKDAYS)
+
+
+def _recurs_nearly_every_day(description: str, rule: dict) -> bool:
+    """recursNearlyEveryDay in eventEndDateRule.ts."""
+    for clause in re.findall(r"\bweekly\b([^.]*)", (description or "").lower()):
+        text = re.split(r"\buntil\b", clause)[0]
+        if re.search(r"\bevery day\b", text):
+            return True
+        days = set()
+        for first, last in re.findall(rf"\b({_DAY})\b(?:\s*(?:through|thru|to|-)\s*({_DAY})\b)?", text):
+            start = _WEEKDAYS.index(first)
+            steps = (_WEEKDAYS.index(last) - start) % 7 if last else 0
+            days.update((start + i) % 7 for i in range(steps + 1))
+        if len(days) >= rule.get("minRunWeekdays", 6):
+            return True
+    return False
+
+
+def runs_as_one_event(
+    span_days: float, title: str, category: str, description: str = "", rule: dict = None
+) -> bool:
+    """runsAsOneEvent in eventEndDateRule.ts: one event running over the span,
+    so a later day is a copy of it, rather than a series near its end."""
+    rule = rule or END_DATE_RULE
+    if span_days <= rule.get("maxOneNightDays", 0.5):
+        return False
+    if span_days <= rule["maxSpanDays"] and _recurs_nearly_every_day(description, rule):
+        return True
+    return keeps_end_date(max(span_days, rule["maxSpanDays"] + 1), title, category, description, rule)
+
+
 def event_end_date(raw, start_utc: datetime, title: str, category: str, description: str = "") -> Optional[str]:
     """parse_end_date, then the series-end rule. What the crawler stores."""
     end = parse_end_date(raw, start_utc)
@@ -216,9 +251,40 @@ def event_end_date(raw, start_utc: datetime, title: str, category: str, descript
     return end if keeps_end_date(span_days, title, category, description) else None
 
 
+_SCHEMA_STATUS = {
+    "eventscheduled": "scheduled", "eventrescheduled": "scheduled", "eventmovedonline": "scheduled",
+    "eventcancelled": "cancelled", "eventpostponed": "postponed",
+}
+_SEPARATOR = r"(?:[:|]|/+|[-\u2013\u2014*]+)"
+_TITLE_NOTICES = (
+    re.compile(r"^\s*[\[(]\s*(?P<s>cancell?ed|postponed)\s*[\])][\s:-]*(?P<t>\S.*)$", re.IGNORECASE),
+    re.compile(rf"^\W*(?P<s>CANCELL?ED|POSTPONED)\s*{_SEPARATOR}\s*(?P<t>\w.*)$"),
+    re.compile(r"^(?P<t>.*\S)\s*[\[(]\s*(?P<s>cancell?ed|postponed)\s*[\])]\W*$", re.IGNORECASE),
+    re.compile(rf"^(?P<t>.*\w\W*?)\s*{_SEPARATOR}\s*(?P<s>CANCELL?ED|POSTPONED)\W*$"),
+)
+
+
+def schema_event_status(raw) -> Optional[str]:
+    """scheduled, cancelled or postponed from schema.org eventStatus, or None.
+    A port of _shared/eventStatus.ts; eventStatusCases.json holds both to it."""
+    value = raw[0] if isinstance(raw, list) and raw else raw
+    if not isinstance(value, str):
+        return None
+    return _SCHEMA_STATUS.get(value.strip().split("/")[-1].lower())
+
+
+def split_title_status(title) -> tuple:
+    """(status or None, the title without its CANCELLED or POSTPONED notice)."""
+    for pattern in _TITLE_NOTICES:
+        m = pattern.match(title or "")
+        if m:
+            return "postponed" if m["s"].lower() == "postponed" else "cancelled", m["t"].strip()
+    return None, title or ""
+
+
 def detail_fields(html: str) -> dict:
-    """What the detail page adds to a row: image_url, the raw endDate, the
-    venue name the page states, and the page's own geo pair."""
+    """What the detail page adds to a row: image_url, the raw dates, the
+    status and venue name the page states, and the page's own geo pair."""
     ev = parse_ld_json_event(html) or {}
     place = _first_place(ev.get("location"))
     out = {}
@@ -227,9 +293,132 @@ def detail_fields(html: str) -> dict:
         out["image_url"] = image
     if isinstance(ev.get("endDate"), str):
         out["end_date_raw"] = ev["endDate"]
+    if isinstance(ev.get("startDate"), str):
+        out["start_date_raw"] = ev["startDate"]
+    status = schema_event_status(ev.get("eventStatus"))
+    if status:
+        out["event_status"] = status
     if place and isinstance(place.get("name"), str) and place["name"].strip():
         out["place_name"] = place["name"].strip()
     coords = place_coordinates(place)
     if coords:
         out["source_coordinates"] = coords
     return out
+
+
+_DENY_LIST_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "..", "supabase", "functions", "_shared", "sourceLinkDenyList.json",
+)
+
+# Used when the file is missing: crawlers/Dockerfile copies crawlers/ only.
+_FALLBACK_DENY_LIST = {
+    "hostSubstrings": ["simpleview"],
+    "domains": {"fallback": [
+        "catchdesmoines.com", "web.archive.org", "facebook.com", "twitter.com", "x.com",
+        "instagram.com", "youtube.com", "vimeo.com", "google.com", "cookieyes.com",
+    ]},
+    "cases": [],
+}
+
+
+def load_deny_list(path: str = _DENY_LIST_PATH) -> dict:
+    """Hosts that are never an event's own site (WEB-BE-081), shared with the
+    edge functions through _shared/sourceLinks.ts."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError) as e:
+        logging.getLogger(__name__).warning(
+            f"Could not read the source-link deny list at {path}: {e}; using the short fallback"
+        )
+        return _FALLBACK_DENY_LIST
+
+
+SOURCE_LINK_DENY_LIST = load_deny_list()
+
+
+def is_denied_source_url(url: str, deny: dict = None) -> bool:
+    """True for a denied host and for anything that is not an http(s) URL."""
+    deny = deny or SOURCE_LINK_DENY_LIST
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return True
+    if parts.scheme not in ("http", "https") or not host:
+        return True
+    if any(s in host for s in deny["hostSubstrings"]):
+        return True
+    return any(
+        host == d or host.endswith(f".{d}") for group in deny["domains"].values() for d in group
+    )
+
+
+class _AnchorParser(HTMLParser):
+    """Every <a href> with its own text. Script contents are never text here."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.anchors = []
+        self._href = None
+        self._text = []
+
+    def _close(self):
+        if self._href is not None:
+            self.anchors.append((self._href, " ".join(" ".join(self._text).split())))
+        self._href = None
+        self._text = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self._close()
+            self._href = dict(attrs).get("href")
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self._close()
+
+    def handle_data(self, data):
+        if self._href is not None and self.cdata_elem is None:
+            self._text.append(data)
+
+
+_VISIT_WEBSITE_RE = re.compile(r"visit website(\s*\([^)]*\))?", re.IGNORECASE)
+
+
+def visit_website_url(html: str, page_url: str) -> Optional[str]:
+    """The link behind the page's "Visit Website" button, or None.
+
+    Only an anchor whose own text says so counts. The patterns this replaces
+    could run past one anchor's closing tag to a later "Visit Website", and
+    took any "linkUrl" in the page's JSON.
+    """
+    parser = _AnchorParser()
+    parser.feed(html or "")
+    parser.close()
+    for href, text in parser.anchors:
+        if not _VISIT_WEBSITE_RE.fullmatch(text):
+            continue
+        url = urljoin(page_url, href.strip())
+        if not is_denied_source_url(url):
+            return url
+    return None
+
+
+# /event/<slug>/<id>. The slug is anything up to the next slash: the site keeps
+# the title's punctuation ("trivia-night-%40-the-merc", "live!"), and on
+# 2026-12-22 160 of its 540 sitemap event URLs had some (WEB-BE-106). The
+# TypeScript copy is CATCH_EVENT_PATH in supabase/functions/_shared/sourceLinks.ts;
+# both are tested against _tests/fixtures/catchdesmoines-event-paths.json.
+EVENT_PATH_PATTERN = r"/event/[^/?#\"'<>\s]+/\d+"
+
+# A whole URL may hold an apostrophe, as CATCH_EVENT_PATH allows. Only the scan of
+# raw HTML must stop at one, because it may close the href.
+_DETAIL_URL_RE = re.compile(
+    r"https?://(?:www\.)?catchdesmoines\.com" + EVENT_PATH_PATTERN.replace("'", ""), re.IGNORECASE)
+
+
+def is_event_detail_url(url) -> bool:
+    """True for /event/<slug>/<id>/ on Catch Des Moines; False for the listing."""
+    return isinstance(url, str) and bool(_DETAIL_URL_RE.match(url))

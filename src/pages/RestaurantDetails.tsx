@@ -16,6 +16,7 @@ import { ogImageUrl } from "@/lib/ogImage";
 import { AIWriteup } from "@/components/AIWriteup";
 import { RestaurantStatus } from "@/components/RestaurantStatus";
 import ShareDialog from "@/components/ShareDialog";
+import { ShareCountNote } from "@/components/ShareCountNote";
 import { FAQSection } from "@/components/FAQSection";
 import { BackToTop } from "@/components/BackToTop";
 import { BreadcrumbListSchema } from "@/components/schema/BreadcrumbListSchema";
@@ -63,6 +64,7 @@ import { tonightHeading, useTonightNearRestaurant } from "@/hooks/useTonightNear
 import { handleError } from "@/lib/errorHandler";
 import { LazyLocationMap } from "@/components/LazyLocationMap";
 import { getDirectionsUrl } from "@/lib/directions";
+import { logOutboundClick } from "@/lib/outboundClicks";
 import { resolveReservation, safeWebUrl, telHref } from "@/lib/reservations";
 import { StickyMobileCTA } from "@/components/StickyMobileCTA";
 import { SponsoredBadge } from "@/components/SponsoredBadge";
@@ -601,6 +603,18 @@ export default function RestaurantDetails() {
   const reservation = resolveReservation(restaurant);
   const showReserve =
     !isShut && (reservation.kind === "booking" || reservation.kind === "call_to_reserve");
+  // Only a booking page counts; a tel: link is a call, not an outbound booking.
+  const trackReservation =
+    reservation.kind === "booking" && reservation.href
+      ? () =>
+          logOutboundClick({
+            kind: "table_booking",
+            contentType: "restaurant",
+            contentId: restaurant.id,
+            href: reservation.href,
+            tagged: false,
+          })
+      : undefined;
   const directionsHref = getDirectionsUrl({
     latitude: restaurant.latitude,
     longitude: restaurant.longitude,
@@ -621,6 +635,7 @@ export default function RestaurantDetails() {
           href: reservation.href,
           icon: reservation.kind === "booking" ? "website" : "phone",
           isExternal: reservation.external,
+          onClick: trackReservation,
         }
       : safeWebsite
         ? { label: "Website", href: safeWebsite, icon: "website", isExternal: true }
@@ -732,12 +747,15 @@ export default function RestaurantDetails() {
               <ShareDialog
                 title={restaurant.name}
                 itemName={restaurant.name}
+                campaign="restaurant"
+                itemId={restaurant.id}
                 description={
                   aboutText ||
                   `${restaurant.name}${restaurant.cuisine ? `, ${restaurant.cuisine}` : ""} in ${cityName}`
                 }
                 url={typeof window !== 'undefined' ? window.location.href : ''}
                 onShare={trackShare}
+                shareTarget={{ type: "restaurant", id: restaurant.id }}
                 trigger={
                   <Button variant="outline" size="sm" className="min-h-11 rounded-xl">
                     <SpriteIcon name="share-2" className="h-4 w-4 mr-1.5" />
@@ -745,6 +763,7 @@ export default function RestaurantDetails() {
                   </Button>
                 }
               />
+              <ShareCountNote target={{ type: "restaurant", id: restaurant.id }} />
               <FavoriteButton
                 contentType="restaurant"
                 contentId={restaurant.id}
@@ -961,6 +980,7 @@ export default function RestaurantDetails() {
                 >
                   <a
                     href={reservation.href}
+                    onClick={trackReservation}
                     {...(reservation.external
                       ? { target: "_blank", rel: "noopener noreferrer" }
                       : {})}

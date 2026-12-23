@@ -27,6 +27,7 @@ import {
   type Role,
   type RoleRow,
 } from '../_shared/roles.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 const VALID_ROLES: readonly Role[] = ROLE_PRECEDENCE;
 
@@ -57,7 +58,7 @@ serve(async (req) => {
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const serviceKey = resolveServiceKey();
   if (!supabaseUrl || !serviceKey) {
     return json({ error: 'Server not configured' }, 500, corsHeaders);
   }

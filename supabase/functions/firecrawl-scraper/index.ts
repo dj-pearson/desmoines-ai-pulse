@@ -27,7 +27,9 @@ import {
   prepareContentForExtraction,
   SPORTS_CONTENT_BUDGET,
 } from "../_shared/htmlContentWindow.ts";
-import { resolveEventImage } from "../_shared/venueImage.ts";
+import { isBetterSourceUrl, isCatchListingUrl, linkCatchItems } from "../_shared/sourceLinks.ts";
+import { imageChoice, resolveEventImage } from "../_shared/venueImage.ts";
+import { fillMissingPrice } from "../_shared/eventPriceFill.ts";
 import { runJob } from "../_shared/jobRunner.ts";
 import {
   ExistingRowIndex,
@@ -37,10 +39,12 @@ import {
   rowName,
 } from "./existingRows.ts";
 import { normalizeCategory } from "../_shared/eventCategories.ts";
+import { statusToWrite, writeEventStatuses, type EventStatus } from "../_shared/eventStatus.ts";
 import { checkEventTitle } from "../_shared/scheduleTitleGuard.ts";
 import {
   centralCalendarDate,
   createDedupIndex,
+  findIgnoringStatusNotice,
   generateEventFingerprint,
   type DedupIndex,
 } from "../_shared/eventDedup.ts";
@@ -54,6 +58,7 @@ import {
   recordSkip,
   type PageFingerprint,
 } from "../_shared/pageFingerprint.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 // BEGIN pure: restaurantFacts
 // Self-contained on purpose (no imports, no module state):
@@ -152,7 +157,7 @@ const corsHeaders = {
 
 // Initialize Supabase client
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const supabaseKey = serviceKey();
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 
@@ -362,7 +367,7 @@ serve(async (req) => {
           jsonLdCount = jsonLdEvents.length;
           if (jsonLdEvents.length > 0) {
             console.log(`🧩 JSON-LD structured data yielded ${jsonLdEvents.length} events from ${currentUrl}`);
-            allExtractedItems.push(...jsonLdEvents);
+            allExtractedItems.push(...linkCatchItems(jsonLdEvents, result.html, currentUrl));
           }
         } catch (jsonLdError) {
           console.error(`⚠️ JSON-LD extraction failed for ${currentUrl}:`, jsonLdError);
@@ -510,7 +515,9 @@ serve(async (req) => {
         }
         
         console.log(`🤖 AI extracted ${pageItems.length} ${category} items from ${currentUrl}`);
-        allExtractedItems.push(...pageItems);
+        allExtractedItems.push(
+          ...(category === 'events' ? linkCatchItems(pageItems, result.html ?? '', currentUrl) : pageItems),
+        );
         if (fingerprint) {
           extractedPages.push({
             url: currentUrl,
@@ -628,6 +635,7 @@ serve(async (req) => {
     const tableName = tableMapping[category as keyof typeof tableMapping] || 'events';
     let insertedCount = 0;
     let updatedCount = 0;
+    const imageChoices = { venue_default: 0, source_image: 0, none: 0 };
     // WEB-BE-043: counted, not just skipped. Duplicates were the one outcome
     // this function never reported, and "extracted 40, inserted 0" reads as a
     // broken source when it may only mean the page has not changed.
@@ -676,6 +684,8 @@ serve(async (req) => {
     let dedupIndex: DedupIndex<ExistingEventRow> | null = null;
     const pendingEventRows: Record<string, unknown>[] = [];
     const pendingIds = new Set<string>();
+    // Cancelled or postponed, by row id; written after the inserts (WEB-BE-082).
+    const calledOff = new Map<string, EventStatus>();
     if (category === 'events' && itemsToWrite.length > 0) {
       const window = dedupWindow(
         itemsToWrite
@@ -826,7 +836,9 @@ serve(async (req) => {
                   // whatever the model wrote.
                   category: normalizeCategory(item.category),
                   price: item.price?.substring(0, 50) || "See website",
-                  source_url: item.source_url || url,
+                  // Never a Catch Des Moines listing (WEB-BE-081): linkCatchItems
+                  // leaves "" when the page did not say which event it is.
+                  source_url: item.source_url || (isCatchListingUrl(url) ? '' : url),
                   is_enhanced: false,
                   updated_at: new Date().toISOString(),
                   // Add coordinates if we have them from known venue
@@ -913,20 +925,24 @@ serve(async (req) => {
             // wrong insert has to be found and cleaned up by hand.
             let dupCheckError: { message?: string } | null = null;
             if (category === 'events' && dedupIndex) {
-              const verdict = dedupIndex.find({
+              const verdict = findIgnoringStatusNotice(dedupIndex, {
                 title: transformedData.title,
                 date: new Date(transformedData.date),
                 venue: transformedData.venue,
                 source_url: transformedData.source_url,
-                fingerprint: generateEventFingerprint({
-                  title: transformedData.title,
-                  date: new Date(transformedData.date),
-                  venue: transformedData.venue,
-                  source_url: transformedData.source_url,
-                }),
               });
               if (verdict.isDuplicate && verdict.existingEvent) {
                 existingItems = [verdict.existingEvent];
+                const status = statusToWrite(
+                  { title: item.title, event_status: item.event_status, source_url: transformedData.source_url },
+                  verdict.existingEvent,
+                );
+                // One day called off inside a longer run says nothing about the run.
+                // A notice elsewhere in this batch outranks a plain "scheduled".
+                const outranked = status === 'scheduled' && calledOff.has(verdict.existingEvent.id);
+                if (status && !outranked && verdict.reason !== 'covered_by_running_event') {
+                  calledOff.set(verdict.existingEvent.id, status);
+                }
                 console.log(`🔁 Duplicate (${verdict.reason}): ${transformedData.title}`);
               }
             } else if (existingRows) {
@@ -995,20 +1011,16 @@ serve(async (req) => {
                   }
                 }
 
-                // Upgrade source_url only when the new one is strictly better:
-                // 1. Old URL is a catchdesmoines list page (/events/) and new is a detail page
-                // 2. Old URL contains catchdesmoines.com and new is external
+                // A show is often listed before its tickets are, so the first
+                // scrape stores "See website" and every later one landed here
+                // and dropped the price it carried (WEB-BE-084).
+                const filledPrice = fillMissingPrice(existingItem, transformedData);
+                if (filledPrice) updates.price = filledPrice;
+
+                // Upgrade source_url only when the new one is strictly better.
                 const oldUrl = existingItem.source_url || '';
                 const newUrl = transformedData.source_url || '';
-                if (newUrl && oldUrl !== newUrl) {
-                  const oldIsCatchDesMoines = oldUrl.includes('catchdesmoines.com');
-                  const oldIsListPage = oldUrl.includes('/events/') || oldUrl.includes('/events?');
-                  const newIsDetailPage = newUrl.includes('/event/') && !newUrl.includes('/events/');
-                  const newIsExternal = newUrl && !newUrl.includes('catchdesmoines.com');
-                  if ((oldIsListPage && newIsDetailPage) || (oldIsCatchDesMoines && newIsExternal)) {
-                    updates.source_url = newUrl;
-                  }
-                }
+                if (isBetterSourceUrl(oldUrl, newUrl)) updates.source_url = newUrl;
 
                 if (Object.keys(updates).length > 0) {
                   updates.updated_at = new Date().toISOString();
@@ -1079,12 +1091,16 @@ serve(async (req) => {
                 );
               }
 
+              imageChoices[imageChoice(resolvedImage, transformedData.image_url)]++;
+
               // Events are queued and written in chunks after the loop, and
               // entered in the index now so a second copy later in this same
               // run collapses onto this one.
               if (category === 'events' && dedupIndex) {
                 pendingEventRows.push(transformedData);
                 pendingIds.add(transformedData.id);
+                const status = statusToWrite(item);
+                if (status) calledOff.set(transformedData.id, status);
                 dedupIndex.add({
                   id: transformedData.id,
                   title: transformedData.title,
@@ -1154,6 +1170,14 @@ serve(async (req) => {
         );
       }
 
+      if (calledOff.size > 0) {
+        // Not in `errors`: until migration 20261223150010 is applied this is a
+        // 42703 on every run, and the events themselves are stored.
+        const { written, error } = await writeEventStatuses(supabase, calledOff);
+        console.log(`Event status: ${written} of ${calledOff.size} cancelled or postponed event(s) updated`);
+        if (error) console.error(`Could not store event_status: ${error}`);
+      }
+
       // Only a clean write earns a fingerprint. Recorded inside the job so a
       // paused run (which never gets here) records nothing either.
       if (errors.length === 0) {
@@ -1171,6 +1195,9 @@ serve(async (req) => {
         // How far a paginated adapter read (WEB-BE-051): pages, why the walk
         // stopped, and the latest event day reached against the 90-day horizon.
         ...(adapterResult?.listing ? { listing: adapterResult.listing } : {}),
+        ...(adapterResult?.priceReport ? { priceReport: adapterResult.priceReport } : {}),
+        // Where each new row's image came from (WEB-BE-084).
+        images: imageChoices,
         // An unchanged page is left OUT of `sources`. It inserted nothing
         // because nothing changed, and counting it would start the
         // zero_inserted_streak alert (ingestionHealth.ts) on a healthy source.

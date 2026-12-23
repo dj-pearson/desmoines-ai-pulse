@@ -12,6 +12,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handleCors, getCorsHeaders } from "../_shared/cors.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { embedText, toVectorLiteral } from "../_shared/embed.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 // deno-lint-ignore no-explicit-any
 type Client = any;
@@ -40,7 +41,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const body = await req.json().catch(() => ({}));

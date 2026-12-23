@@ -15,6 +15,7 @@ import { writeAgentAudit } from "../_shared/auditLog.ts";
 import { retrieveKb } from "../_shared/kbRetrieve.ts";
 import { getAIConfig, getAnthropicApiKey, defaultModel, shapeClaudeRequest } from "../_shared/aiConfig.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "support-console";
 
@@ -59,7 +60,7 @@ Deno.serve(async (req) => {
   if (authError) return authError;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabaseKey = serviceKey();
   const supabase: Client = createClient(supabaseUrl, supabaseKey);
   const body = await req.json().catch(() => ({}));
   const action = String(body.action ?? "list");

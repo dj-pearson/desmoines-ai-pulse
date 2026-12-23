@@ -25,7 +25,7 @@ import { useMemo } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { applyEventVisibility } from "@/lib/eventQuery";
-import { EVENT_LIST_COLUMNS } from "@/lib/listColumns";
+import { EVENT_LIST_LINK_COLUMNS } from "@/lib/listColumns";
 import { shouldRetry } from "@/lib/queryConfig";
 import { homeWeekWindows, type HomeWeekBand } from "@/lib/dashboardItems";
 import { centralDateOf, type CentralWindow } from "@/lib/timezone";
@@ -92,7 +92,7 @@ async function readBand(window: CentralWindow, limit: number): Promise<BandRows>
     applyEventVisibility(
       supabase
         .from("events")
-        .select(EVENT_LIST_COLUMNS)
+        .select(EVENT_LIST_LINK_COLUMNS)
         .gte("date", window.start)
         .lte("date", window.end),
     )
@@ -101,7 +101,7 @@ async function readBand(window: CentralWindow, limit: number): Promise<BandRows>
     applyEventVisibility(
       supabase
         .from("events")
-        .select(EVENT_LIST_COLUMNS)
+        .select(EVENT_LIST_LINK_COLUMNS)
         .lt("date", window.start)
         .gte("end_date", window.start),
     )

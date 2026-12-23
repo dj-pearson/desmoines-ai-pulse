@@ -15,6 +15,8 @@ import rule from "./eventEndDateRule.json" with { type: "json" };
 export interface EndDateRule {
   maxSpanDays: number;
   maxRunningSpanDays: number;
+  maxOneNightDays: number;
+  minRunWeekdays: number;
   multiDayCategories: string[];
   multiDayTitleWords: string[];
   seriesWords: string[];
@@ -44,4 +46,43 @@ export function keepsEndDate(
     return false;
   }
   return spanDays <= r.maxRunningSpanDays;
+}
+
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const DAY = WEEKDAYS.join("|");
+
+/** "Recurring weekly every day until ...", or weekly on at least minRunWeekdays
+ *  weekdays, ranges expanded. Reads only the clause that says how it recurs. */
+function recursNearlyEveryDay(description: string, r: EndDateRule): boolean {
+  for (const clause of description.toLowerCase().matchAll(/\bweekly\b([^.]*)/g)) {
+    const text = clause[1].split(/\buntil\b/)[0];
+    if (/\bevery day\b/.test(text)) return true;
+    const days = new Set<number>();
+    for (const m of text.matchAll(new RegExp(`\\b(${DAY})\\b(?:\\s*(?:through|thru|to|-)\\s*(${DAY})\\b)?`, "g"))) {
+      const from = WEEKDAYS.indexOf(m[1]);
+      const steps = m[2] ? (WEEKDAYS.indexOf(m[2]) - from + 7) % 7 : 0;
+      for (let i = 0; i <= steps; i++) days.add((from + i) % 7);
+    }
+    if (days.size >= r.minRunWeekdays) return true;
+  }
+  return false;
+}
+
+/**
+ * Does a stored row with this end run as ONE event, so that a later day inside
+ * the span is a copy of it? Stricter than keepsEndDate, which keeps any end
+ * within maxSpanDays: see $runComment in the JSON. Mirrored by
+ * runs_as_one_event in crawlers/event_detail.py; `runCases` hold both to it.
+ */
+export function runsAsOneEvent(
+  spanDays: number,
+  title: string,
+  category: string | null | undefined,
+  description = "",
+  r: EndDateRule = END_DATE_RULE,
+): boolean {
+  if (!(spanDays > r.maxOneNightDays)) return false;
+  if (spanDays <= r.maxSpanDays && recursNearlyEveryDay(description ?? "", r)) return true;
+  // Asked as if past the short-span allowance, so the series words decide.
+  return keepsEndDate(Math.max(spanDays, r.maxSpanDays + 1), title, category, description, r);
 }

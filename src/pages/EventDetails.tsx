@@ -4,6 +4,10 @@ import { OptimizedImage } from "@/components/OptimizedImage";
 import { Helmet } from "react-helmet-async";
 import { useEventBySlug } from "@/hooks/useEventBySlug";
 import ShareDialog from "@/components/ShareDialog";
+import { ShareCountNote } from "@/components/ShareCountNote";
+import { AskWhosInButton } from "@/components/AskWhosInButton";
+import { SharePrompt } from "@/components/SharePrompt";
+import { sharePromptKey } from "@/lib/sharePrompt";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -49,10 +53,13 @@ import {
   eventTiming,
   type EventTimingTone,
 } from "@/lib/eventTiming";
-import { eventOutboundLink } from "@/lib/eventSchema";
+import { eventOutboundLink, TICKET_AFFILIATE_DISCLOSURE, TICKET_AFFILIATE_NOTE } from "@/lib/eventSchema";
+import { logOutboundClick } from "@/lib/outboundClicks";
 import { seriesForEvent, seriesForSlug, seriesPath } from "@/lib/eventSeries";
 import { eventPriceLabel, isFreePrice } from "@/lib/eventPrice";
 import { findEventArea, isInBBox } from "@/lib/eventAreas";
+import { STATUS_BADGE } from "@/lib/categoryStyles";
+import { eventStatusLabel, eventStatusNotice, eventStatusOf } from "@/lib/eventStatus";
 import { handleError } from "@/lib/errorHandler";
 import { markdownToPlainText } from "@/lib/aiText";
 import { EVENING_START_HOUR, type TonightEvent } from "@/lib/tonightTime";
@@ -338,8 +345,22 @@ export default function EventDetails() {
   // ticketing host; otherwise the button names where it goes, "Event listing
   // on catchdesmoines.com" (events-pass2 WP4 item 5). The sticky bar uses the
   // same value.
+  const status = eventStatusOf(event);
+  const calledOff = eventStatusLabel(status);
+  const statusNotice = eventStatusNotice(status);
   const outbound = eventOutboundLink(event);
   const ticketUrl = outbound?.href ?? null;
+  const trackOutbound = () => {
+    if (!outbound) return;
+    trackClick();
+    logOutboundClick({
+      kind: outbound.sellsTickets ? "ticket" : "event_listing",
+      contentType: "event",
+      contentId: event.id,
+      href: outbound.href,
+      tagged: outbound.sponsored,
+    });
+  };
   const free = isFreePrice(event.price);
   const category = event.category?.trim() || null;
   const eventUrl = `${BRAND.baseUrl}/events/${eventSlug}`;
@@ -455,10 +476,13 @@ export default function EventDetails() {
                   <div className="p-6 md:p-8">
                     {/* Badges Row */}
                     <div className="flex flex-wrap items-center gap-2 mb-4">
+                      {calledOff && (
+                        <Badge className={`${STATUS_BADGE.calledOff} border-0`}>{calledOff}</Badge>
+                      )}
                       {timing?.label && timing.tone === "past" && (
                         <Badge variant="secondary">Past event</Badge>
                       )}
-                      {timing?.label && timing.tone && timing.tone !== "past" && (
+                      {timing?.label && timing.tone && timing.tone !== "past" && !calledOff && (
                         <Badge className={`${TONE_CLASS[timing.tone]} border-0`}>{timing.label}</Badge>
                       )}
                       {category && <Badge variant="outline">{category}</Badge>}
@@ -476,6 +500,12 @@ export default function EventDetails() {
                     <h1 className="text-2xl md:text-3xl lg:text-4xl font-extrabold text-foreground mb-4 leading-tight">
                       {event.title}
                     </h1>
+
+                    {statusNotice && (
+                      <p className="mb-4 max-w-prose font-semibold text-foreground">
+                        {statusNotice} Check with the venue before you go.
+                      </p>
+                    )}
 
                     {/* The answer-first sentence: what, when, where, price, from
                         the row alone (src/lib/eventMeta.ts). The Speakable node
@@ -563,7 +593,7 @@ export default function EventDetails() {
                             href={outbound.href}
                             target="_blank"
                             rel={outbound.rel}
-                            onClick={trackClick}
+                            onClick={trackOutbound}
                           >
                             <SpriteIcon name="external-link" className="h-4 w-4 mr-2" />
                             {outbound.label}
@@ -579,20 +609,45 @@ export default function EventDetails() {
                       <ShareDialog
                         title={event.title}
                         itemName={event.title}
+                        itemId={event.id}
                         description={
                           markdownToPlainText(event.enhanced_description || event.original_description) ||
                           `Check out ${event.title} in Des Moines`
                         }
                         url={eventUrl}
                         onShare={trackShare}
+                        shareTarget={{ type: "event", id: event.id }}
                       />
+                      <ShareCountNote target={{ type: "event", id: event.id }} />
+                      {isUpcoming && (
+                        // WEB-SHARE-006: signed-in only; renders nothing signed out.
+                        <AskWhosInButton
+                          targetType="event"
+                          targetId={event.id}
+                          title={event.title}
+                          size="sm"
+                        />
+                      )}
                     </div>
+                    {/* WEB-SHARE-010: after Save or Add to calendar, once. */}
+                    <SharePrompt
+                      itemKey={sharePromptKey("event", event.id)}
+                      className="pb-2"
+                      share={{
+                        title: event.title,
+                        description:
+                          markdownToPlainText(event.enhanced_description || event.original_description) ||
+                          `Check out ${event.title} in Des Moines`,
+                        url: eventUrl,
+                        itemId: event.id,
+                        onShare: trackShare,
+                      }}
+                    />
                     {/* An affiliate ticket link says so next to the button
-                        (FTC; plan WP6). The sticky bar carries the same rel. */}
+                        (FTC; plan WP6). The sticky bar carries its own note. */}
                     {outbound?.sponsored && (
                       <p className="text-xs text-muted-foreground">
-                        Affiliate link: we may earn a commission if you buy tickets, at no extra
-                        cost to you.{" "}
+                        {TICKET_AFFILIATE_DISCLOSURE}{" "}
                         <Link
                           to="/affiliate-disclosure"
                           className="inline-flex min-h-6 items-center underline underline-offset-2 hover:text-foreground"
@@ -914,16 +969,9 @@ export default function EventDetails() {
         </div>
       </div>
 
-      {/* The sticky bar's link takes no onClick, so outbound clicks are
-          counted here as they bubble (consent-gated in useContentTracking). */}
-      <div
-        className="contents"
-        onClickCapture={(e) => {
-          if ((e.target as HTMLElement).closest("a[href^='http']")) trackClick();
-        }}
-      >
       <StickyMobileCTA
         variant="event"
+        note={outbound?.sponsored ? TICKET_AFFILIATE_NOTE : undefined}
         primaryAction={
           outbound
             ? {
@@ -932,6 +980,7 @@ export default function EventDetails() {
                 icon: "external",
                 isExternal: true,
                 rel: outbound.rel,
+                onClick: trackOutbound,
               }
             : isUpcoming
             ? {
@@ -951,7 +1000,6 @@ export default function EventDetails() {
             : undefined
         }
       />
-      </div>
     </>
   );
 }

@@ -95,6 +95,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Event submissions", href: "/admin/event-submissions", icon: Inbox, description: "User-submitted events queue" },
       { label: "Business claims", href: "/admin/business-claims", icon: Building2, description: "Owners claiming their listing" },
       { label: "Closure reviews", href: "/admin/closure-reviews", icon: Building2, description: "Restaurants that may have closed" },
+      { label: "Restaurant candidates", href: "/admin/restaurant-candidates", icon: UtensilsCrossed, description: "Places the weekly search found" },
       { label: "Menus", href: "/admin/menus", icon: UtensilsCrossed },
       { label: "Media", href: "/admin/media", icon: ImageIcon },
     ],

@@ -176,11 +176,49 @@ export async function fetchAdminRestaurants(args: {
   return { rows, total: count ?? rows.length, claims };
 }
 
+/** A restaurant that takes reservations and has no direct booking link (WEB-FEAT-105). */
+export interface BookingLinkRow {
+  id: string;
+  name: string;
+  slug: string | null;
+  location: string | null;
+  phone: string | null;
+  website: string | null;
+  google_maps_uri: string | null;
+}
+
+/**
+ * One page of the booking-link worklist, by name. Google says these take
+ * reservations; closed, merged and hidden listings are left out because
+ * nobody can book them. A saved row drops off the list.
+ */
+export async function fetchBookingLinkWorklist(page: number): Promise<{ rows: BookingLinkRow[]; total: number }> {
+  const columns = "id, name, slug, location, phone, website, google_maps_uri";
+  let q = supabase.from("restaurants").select(columns, { count: "exact" }) as unknown as ListQuery;
+  q = q
+    .eq("reservable", true)
+    .is("reservation_url", null)
+    .neq("is_merged", true)
+    .is("hidden_at", null)
+    // `not.in` alone drops NULL, and NULL here means not closed.
+    .or("status.is.null,status.not.in.(closed,permanently_closed,closed_permanently)")
+    .or("business_status.is.null,business_status.not.in.(CLOSED_PERMANENTLY,CLOSED_TEMPORARILY)")
+    .order("name")
+    .order("id");
+  const from = page * ADMIN_PAGE_SIZE;
+  const { data, error, count } = await q.range(from, from + ADMIN_PAGE_SIZE - 1);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as BookingLinkRow[];
+  return { rows, total: count ?? rows.length };
+}
+
 /** The whole row as the drawer reads it: select("*"), so a column a migration has not added yet is simply absent. */
 export type AdminRestaurantDetail = AdminRestaurantRow & {
   hours_json?: StoredOpeningHours | null;
   opening?: string | null;
+  website?: string | null;
   reservation_url?: string | null;
+  reservation_provider?: string | null;
   place_lookup_checked_at?: string | null;
   status_changed_at?: string | null;
   status_changed_by?: string | null;
@@ -296,6 +334,7 @@ export type AdminRestaurantPatch = Partial<{
   status: string;
   business_status: string | null;
   reservation_url: string | null;
+  reservation_provider: string | null;
   google_place_id: string | null;
   hours_json: StoredOpeningHours | null;
 }>;
@@ -317,11 +356,14 @@ export async function saveRestaurantAdminPatch(
 ): Promise<{ lockError: string | null }> {
   const keys = Object.keys(patch);
   if (keys.length === 0) return { lockError: null };
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("restaurants")
     .update(patch as never)
-    .eq("id", id);
+    .eq("id", id)
+    .select("id");
   if (error) throw new Error(error.message);
+  // RLS answers a refused update with no rows and no error.
+  if (!data || data.length === 0) throw new Error("Nothing was saved: this account may not edit restaurants.");
   try {
     await setRestaurantFieldLocks(id, keys);
     return { lockError: null };

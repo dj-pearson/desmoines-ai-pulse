@@ -121,7 +121,7 @@ Deno.test('hotels have a sitemap on both generators', async () => {
   // /stay/:slug had none at all, so not one hotel page was ever submitted.
   const build = await read('scripts/generate-dynamic-sitemaps.ts');
   assert(/async function generateHotelsSitemap/.test(build));
-  assert(/generateHotelsSitemap\(\),/.test(build), 'and it must actually run');
+  assert(/\['hotels', generateHotelsSitemap\]/.test(build), 'and it must actually run');
   assert(/sitemap-hotels\.xml/.test(build));
   // The slug COLUMN, not a derived one: useHotel resolves /stay/:slug against
   // it, so a derived slug would submit URLs the app 404s.

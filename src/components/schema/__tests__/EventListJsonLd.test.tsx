@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { render, waitFor, cleanup } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { EventListJsonLd } from "@/components/schema/EventListJsonLd";
 import type { Event } from "@/lib/types";
@@ -30,12 +31,14 @@ function makeEvent(overrides: Partial<Event> = {}): Event {
 async function renderScript(events: Event[]): Promise<HTMLScriptElement> {
   render(
     <HelmetProvider>
+      <QueryClientProvider client={new QueryClient()}>
       <EventListJsonLd
         events={events}
         listName="Events today"
         listDescription="What is on in Des Moines today."
         listUrl="https://desmoinesinsider.com/events/today"
       />
+      </QueryClientProvider>
     </HelmetProvider>,
   );
   return waitFor(() => {
@@ -72,7 +75,9 @@ describe("EventListJsonLd escaping", () => {
   it("renders nothing for an empty list", () => {
     render(
       <HelmetProvider>
-        <EventListJsonLd events={[]} listName="x" listDescription="x" listUrl="https://x" />
+        <QueryClientProvider client={new QueryClient()}>
+          <EventListJsonLd events={[]} listName="x" listDescription="x" listUrl="https://x" />
+        </QueryClientProvider>
       </HelmetProvider>,
     );
     expect(document.head.querySelector('script[type="application/ld+json"]')).toBeNull();

@@ -10,7 +10,7 @@
  *   bing        Bing web results, top 10. Retrieval proxy: ChatGPT search and
  *               Copilot ground on Bing.
  *   duckduckgo  DuckDuckGo HTML results, top 10. Same proxy, mostly Bing-sourced.
- *   anthropic   claude-opus-5-5 with the web_search server tool. Records the
+ *   anthropic   claude-opus-5-6 with the web_search server tool. Records the
  *               URLs the answer actually cites. Needs ANTHROPIC_API_KEY (or
  *               CLAUDE_API_KEY) and @anthropic-ai/sdk installed; otherwise it
  *               writes "not run" rows with the reason.
@@ -195,7 +195,7 @@ async function anthropicUrls(client: AnthropicClient, q: string): Promise<string
   const cited: string[] = [];
   for (let turn = 0; turn < 4; turn++) {
     const res = await client.beta.messages.create({
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       max_tokens: 16000,
       output_config: { effort: "medium" },
       betas: ["server-side-fallback-2026-07-01"],

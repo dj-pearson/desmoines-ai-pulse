@@ -42,6 +42,8 @@ export interface Event {
   event_start_local?: string;
   event_timezone?: string;
   end_date?: string | null;
+  /** scheduled, cancelled or postponed; read it through eventStatusOf. */
+  event_status?: string | null;
   // Additional fields from database
   latitude?: number | null;
   longitude?: number | null;

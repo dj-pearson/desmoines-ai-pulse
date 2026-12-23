@@ -20,6 +20,7 @@ import { requireAdminOrApiKey, type AdminCaller } from "../_shared/apiKeyAuth.ts
 import { refundDecision, refundNoticeText } from "../_shared/campaignPayment.ts";
 import { sendCampaignEmail } from "../_shared/campaignNotificationEmail.ts";
 import { getSiteUrl } from "../_shared/siteUrl.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 serve(async (req) => {
   // Handle CORS preflight
@@ -55,7 +56,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     // WEB-SEC-023: was a hand-rolled gate on profiles.role keyed by the row PK.

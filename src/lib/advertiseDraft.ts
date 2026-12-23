@@ -16,15 +16,17 @@
  */
 import { safeStorage, storage } from "@/lib/safeStorage";
 import { isDateOnly } from "@/lib/dateOnly";
-import type { PlacementType } from "@/lib/placementSpecs";
+import { NEWSLETTER_SPONSOR } from "@/lib/placementSpecs";
+import type { CampaignPlacementType } from "@/lib/placementSpecs";
 
 export const ADVERTISE_DRAFT_KEY = "dmi_advertise_draft_v1";
 
-const PLACEMENT_TYPES: readonly PlacementType[] = [
+const PLACEMENT_TYPES: readonly CampaignPlacementType[] = [
   "top_banner",
   "featured_spot",
   "below_fold",
   "sponsored_listing",
+  NEWSLETTER_SPONSOR,
 ];
 
 const LISTING_TYPES = ["event", "restaurant"] as const;
@@ -41,14 +43,14 @@ export interface AdvertiseDraft {
   /** yyyy-MM-dd, or null when not chosen. */
   startDate: string | null;
   endDate: string | null;
-  placements: PlacementType[];
+  placements: CampaignPlacementType[];
   listing: AdvertiseDraftListing | null;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_NAME_LENGTH = 200;
 
-export function isPlacementType(value: unknown): value is PlacementType {
+export function isPlacementType(value: unknown): value is CampaignPlacementType {
   return typeof value === "string" && (PLACEMENT_TYPES as readonly string[]).includes(value);
 }
 

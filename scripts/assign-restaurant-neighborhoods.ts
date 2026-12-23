@@ -31,6 +31,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { NEIGHBORHOOD_BOUNDARIES, neighborhoodFor } from '../src/lib/neighborhoodBoundaries';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -111,7 +112,7 @@ async function main() {
   const base = E.VITE_SUPABASE_URL;
   const key = E.VITE_SUPABASE_ANON_KEY;
   if (!base || !key) throw new Error('VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are required.');
-  const headers = { apikey: key, Authorization: `Bearer ${key}` };
+  const headers = supabaseKeyHeaders(key);
   const rows: Row[] = [];
   for (let offset = 0; ; offset += 1000) {
     const res = await fetch(

@@ -192,6 +192,8 @@ test.describe('Watch a search (search plan WP3)', () => {
     );
 
     await page.goto('/dashboard');
+    // Each door to /pricing says which one it was (WEB-ADS-042).
+    await expect(page.getByRole('link', { name: 'See Insider and VIP' })).toHaveAttribute('href', '/pricing?from=dashboard', { timeout: 30_000 });
     await page.getByRole('tab', { name: 'Saved Searches' }).click({ timeout: 30_000 });
 
     const ios = page.getByRole('listitem').filter({ hasText: 'Jazz from the app' });
@@ -205,6 +207,7 @@ test.describe('Watch a search (search plan WP3)', () => {
 
     // A free account: the bell is off and says why, instead of lit and silent.
     await expect(page.getByText(/^Alerts paused/)).toBeVisible();
+    await expect(page.getByRole('link', { name: 'See plans' })).toHaveAttribute('href', '/pricing?from=create_alerts');
     await expect(ios.getByRole('button', { name: 'Email alerts for Jazz from the app' })).toBeDisabled();
   });
 });

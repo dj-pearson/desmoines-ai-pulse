@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts";
+import { publicKey } from "../_shared/supabaseKeys.ts";
 
 /**
  * Escape a CSV value to prevent formula injection (SEC-023).
@@ -52,7 +53,7 @@ serve(async (req) => {
   try {
     const supabaseClient = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_ANON_KEY") ?? "",
+      publicKey(),
       {
         global: {
           headers: { Authorization: req.headers.get("Authorization")! },

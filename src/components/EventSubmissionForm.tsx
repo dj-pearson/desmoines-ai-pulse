@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -56,6 +56,8 @@ interface EventSubmissionFormProps {
    * the owner update them. Ignored when editEvent is set.
    */
   copyFrom?: UserSubmittedEvent;
+  /** Venues this account is the approved organizer for (LEAP-003). */
+  organizerVenues?: string[];
 }
 
 /** A copied date only carries over while it's still today or later. */
@@ -66,7 +68,7 @@ function copiedDate(value: string | undefined): Date | undefined {
   return date >= new Date(new Date().setHours(0, 0, 0, 0)) ? date : undefined;
 }
 
-export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom }: EventSubmissionFormProps) {
+export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, organizerVenues = [] }: EventSubmissionFormProps) {
   const isEditing = !!editEvent;
   const seed = editEvent ?? copyFrom;
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(
@@ -78,7 +80,7 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom }: 
   const [uploadedImageUrl, setUploadedImageUrl] = useState<string>(seed?.image_url || '');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { register, handleSubmit, formState: { errors, isSubmitted }, setValue, watch, reset, setFocus } = useForm({
+  const { register, handleSubmit, formState: { errors, isSubmitted }, setValue, getValues, watch, reset, setFocus } = useForm({
     defaultValues: seed ? {
       title: seed.title,
       description: seed.description || '',
@@ -98,6 +100,13 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom }: 
   const submitEvent = useSubmitEvent();
   const updateEvent = useUpdateEvent();
   const { upload, isUploading, progress, error: uploadError } = useMediaUpload();
+
+  // The claims load after the form does, so this fills the field when they
+  // arrive, and only while nobody has typed in it.
+  const onlyVenue = !seed && organizerVenues.length === 1 ? organizerVenues[0] : null;
+  useEffect(() => {
+    if (onlyVenue && !getValues("venue")) setValue("venue", onlyVenue);
+  }, [onlyVenue, getValues, setValue]);
 
   const formErrors = useFormErrors(errors as Record<string, { message?: string } | undefined>);
 
@@ -217,6 +226,8 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom }: 
             ? "Update your event details below. Once saved, it will be resubmitted for review."
             : copyFrom
             ? `This starts a new submission from "${copyFrom.title}". Change what you need and submit it; the original stays as it was.`
+            : organizerVenues.length > 0
+            ? `You're the approved organizer for ${organizerVenues.join(", ")}. Events there publish once our automatic checks pass, usually within a few minutes. Events anywhere else go through normal review.`
             : "All events are reviewed within 48 hours. We'll email you when your event is approved or if we need more information."}
         </AlertDescription>
       </Alert>

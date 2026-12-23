@@ -19,7 +19,7 @@ import { toast } from "@/lib/toast";
 import { useVenueMatcher, KnownVenue } from "@/hooks/useKnownVenues";
 import { createLogger } from '@/lib/logger';
 import { buildContentEditPayload, SELECT_NONE } from "@/lib/contentEditPayload";
-import { RESERVATION_PROVIDERS } from "@/lib/reservations";
+import { checkReservationLink, RESERVATION_PROVIDERS } from "@/lib/reservations";
 import { handleError } from "@/lib/errorHandler";
 import { describeFieldLock, RESTAURANT_TABLE_CONTENT_TYPES } from "@/lib/restaurantFieldLocks";
 import { useRestaurantFieldLocks } from "@/hooks/useRestaurantFieldLocks";
@@ -366,6 +366,23 @@ export default function ContentEditDialog({
         extraKeys: contentType === "event" ? EVENT_EXTRA_KEYS : [],
         allowedProtected: contentType === "hotel" ? HOTEL_ALLOWED_PROTECTED : [],
       });
+
+      // WEB-FEAT-105: the provider comes from the link's host. Picking
+      // "direct" here is the admin vouching for a host we do not know.
+      if (contentType === "restaurant" && RESTAURANT_LOADED_KEYS.some((k) => k in saveData)) {
+        if (!item.isNew && !("reservation_url" in item) && !("reservation_url" in loadedExtras)) {
+          throw new Error("the stored reservation link did not load, so it cannot be edited. Reopen this restaurant.");
+        }
+        const link = checkReservationLink(formData.reservation_url, {
+          website: formData.website,
+          confirmedDirect: formData.reservation_provider === "direct",
+        });
+        if ("error" in link) {
+          throw new Error(link.needsConfirm ? `${link.error} To confirm, set Reservation Provider to direct.` : link.error);
+        }
+        saveData.reservation_url = link.url;
+        saveData.reservation_provider = link.provider;
+      }
 
       log.debug('save', 'Original form data', { formData, contentType, isNew: item.isNew });
 

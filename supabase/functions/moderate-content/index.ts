@@ -27,11 +27,12 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
-import { classifyCaller, isMachineCaller } from '../_shared/callerKind.ts';
+import { isInternalRequest } from '../_shared/callerKind.ts';
 import { checkRateLimitPersistent } from '../_shared/rateLimit.ts';
 import { runJob } from '../_shared/jobRunner.ts';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
 import { getAnthropicApiKey, buildLightweightClaudeRequest, extractClaudeText } from '../_shared/aiConfig.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 type SupabaseClient = ReturnType<typeof createClient>;
 type ContentType = 'review' | 'contact';
@@ -95,7 +96,7 @@ async function scoreText(text: string, kind: ContentType): Promise<Scores> {
       body: JSON.stringify(
         await buildLightweightClaudeRequest([{ role: 'user', content: prompt }], {
           supabaseUrl: Deno.env.get('SUPABASE_URL') ?? '',
-          supabaseKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+          supabaseKey: resolveServiceKey(),
           customMaxTokens: 300,
         }),
       ),
@@ -275,7 +276,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, corsHeaders);
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(url, serviceKey);
 
   let body: { contentType?: string; contentId?: string; mode?: string; manual?: boolean };
@@ -339,15 +340,9 @@ Deno.serve(async (req) => {
 
   // AuthZ: internal (service/API key) OR the content owner OR an admin.
   const bearer = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
-  const apiKey = req.headers.get('X-API-Key') || req.headers.get('x-api-key');
   // Timing-safe, and an unset secret never matches (WEB-SEC-038). `===` leaked
   // how many leading characters of a guess were right.
-  const isInternal = isMachineCaller(
-    classifyCaller(
-      { apiKeyHeader: apiKey, bearer },
-      { apiKey: Deno.env.get('EDGE_FUNCTION_API_KEY'), serviceRoleKey: serviceKey },
-    ),
-  );
+  const isInternal = isInternalRequest(req);
 
   if (!isInternal) {
     if (!bearer) return json({ error: 'Authentication required' }, 401, corsHeaders);

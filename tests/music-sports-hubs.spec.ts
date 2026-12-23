@@ -151,7 +151,13 @@ for (const hub of ['/music', '/sports'] as const) {
       await expect(page.locator('a[href^="/events/"]').first()).toBeVisible({ timeout: 30_000 });
       await page.waitForLoadState('networkidle');
 
-      expect(requests, `${hub} made ${requests.length} events requests`).toHaveLength(1);
+      // One request for the list. The second allowed one is the site-wide lookup
+      // of cancelled and postponed events (useEventStatuses, WEB-BE-082), which
+      // goes away once event_status is part of the list select.
+      const statusRequests = requests.filter((url) => /[?&]select=id%2Cevent_status&/.test(url));
+      const listRequests = requests.filter((url) => !statusRequests.includes(url));
+      expect(listRequests, `${hub} made ${listRequests.length} event list requests`).toHaveLength(1);
+      expect(statusRequests.length, `${hub} repeated the status lookup`).toBeLessThanOrEqual(1);
       for (const url of requests) {
         const decoded = decodeURIComponent(url);
         expect(decoded).toContain('is_merged=neq.true');

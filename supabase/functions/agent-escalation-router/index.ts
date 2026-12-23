@@ -28,6 +28,7 @@ import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { runJob, sendJobAlert } from "../_shared/jobRunner.ts";
 import { writeAuditLog } from "../_shared/auditLog.ts";
 import { notifyOps } from "../_shared/notifyOps.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const BATCH = 100; // tasks routed per invocation
 
@@ -62,7 +63,7 @@ Deno.serve(async (req) => {
   if (authError) return authError;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabaseKey = serviceKey();
   const supabase = createClient(supabaseUrl, supabaseKey);
 
   const result = await runJob("agent-escalation-router", async (ctx) => {

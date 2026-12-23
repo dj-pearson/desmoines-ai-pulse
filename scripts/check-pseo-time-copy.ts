@@ -47,6 +47,7 @@ import {
   timeDimension,
   TIME_COPY_CATEGORIES,
 } from '../src/pseo/timeRelative';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const problems: string[] = [];
@@ -159,7 +160,7 @@ async function online(): Promise<string> {
   if (!base || !key) return 'online half SKIPPED: no VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY, so published rows were not read';
   const res = await fetch(
     `${base.replace(/\/+$/, '')}/rest/v1/pseo_pages?select=slug,dimensions,seo,sections,structured_data&is_published=eq.true&order=slug&limit=1000`,
-    { headers: { apikey: key, Authorization: `Bearer ${key}` } },
+    { headers: supabaseKeyHeaders(key) },
   );
   if (!res.ok) throw new Error(`pseo_pages: HTTP ${res.status}`);
   const rows = (await res.json()) as Row[];

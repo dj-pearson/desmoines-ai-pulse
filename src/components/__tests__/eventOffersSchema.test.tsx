@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { render, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { EventListJsonLd } from "@/components/schema/EventListJsonLd";
 import type { Event } from "@/lib/types";
@@ -38,12 +39,14 @@ function makeEvent(id: string, price: string): Event {
 async function renderEventNodes(events: Event[]): Promise<Record<string, unknown>[]> {
   render(
     <HelmetProvider>
+      <QueryClientProvider client={new QueryClient()}>
       <EventListJsonLd
         events={events}
         listName="Events"
         listDescription="Events in Des Moines"
         listUrl="https://desmoinesinsider.com/events"
       />
+      </QueryClientProvider>
     </HelmetProvider>,
   );
   const scripts = await waitFor(() => {

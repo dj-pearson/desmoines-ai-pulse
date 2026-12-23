@@ -22,6 +22,7 @@ import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { countPlaces, coverageScope, coverageVerdict } from "../_shared/pseoCoverage.ts";
 import { checkPseoRequest, type PseoDimValue } from "../_shared/pseoTaxonomy.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -78,7 +79,7 @@ serve(async (req) => {
     const { pageTypeId, dimensions } = checked;
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+    const supabaseKey = serviceKey();
     const claudeApiKey = getAnthropicApiKey();
 
     if (!claudeApiKey) {

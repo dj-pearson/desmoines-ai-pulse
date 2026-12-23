@@ -200,6 +200,18 @@ async function loadListings(claims: ClaimRow[]): Promise<Map<string, ClaimedList
   return out;
 }
 
+/**
+ * True when events this account submits for the venue publish without waiting
+ * in the queue (LEAP-003). A domain-verified claim is not enough: a person has
+ * to have approved it. publish_organizer_submission (20261223130010) is what
+ * enforces this; here it only decides what the pages say.
+ */
+export function publishesDirectly(
+  claim: Pick<MyBusinessClaim, "listing_type" | "status" | "method">,
+): boolean {
+  return claim.listing_type === "venue" && claim.status === "verified" && claim.method === "admin";
+}
+
 export const MY_BUSINESS_CLAIMS_KEY = "my-business-claims";
 
 export function useMyBusinessClaims() {

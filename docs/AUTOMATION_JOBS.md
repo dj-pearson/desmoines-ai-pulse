@@ -18,9 +18,9 @@ All times UTC. Schedules are cron expressions (`min hour dom mon dow`).
 | `auto-enrich-restaurants-daily` | `0 3 * * *` | fn `auto-enrich-restaurants` | Fill missing restaurant data | — |
 | `backfill-coordinates-nightly` | `30 4 * * *` | fn `backfill-all-coordinates` | Geocode rows missing lat/lng | — |
 | `nightly-coordinate-backfill` | `0 2 * * *` | fn `backfill-all-coordinates` | Geocode backfill (2nd pass) | — |
-| **`event-lifecycle-cleanup`** | `15 4 * * *` | fn `cleanup-old-events` | **Two-phase stale-event lifecycle: soft-hide 30d past date, archive + hard-delete 180d past (WEB-AUTO-006)** | ✅ |
+| **`event-lifecycle-cleanup`** | `15 4 * * *` | fn `cleanup-old-events` | **Two-phase stale-event lifecycle: soft-hide 30d after the event ends, archive + hard-delete 180d after (WEB-AUTO-006, WEB-BE-080)** | ✅ |
 | ~~`cleanup-old-events-weekly`~~ | retired | SQL `cleanup_old_events()` | Replaced by `event-lifecycle-cleanup` (legacy single-phase hard delete; full-row archive broke on the wider events schema) | — |
-| `monthly-event-purge` | monthly | fn `cleanup-old-events` | Monthly deep purge (same fn) | ✅ (same fn) |
+| ~~`monthly-event-purge`~~ | retired | SQL `purge_old_events(6)` | Unscheduled by 20261222140010 (WEB-BE-080): deleted by start date with no archive, duplicating `event-lifecycle-cleanup` | — |
 | `validate-source-urls-weekly` | weekly | fn `validate-source-urls` | Detect + auto-repair broken event URLs (re-discover, Wayback, flag) | ✅ |
 | `update-trending-scores` | `15 * * * *` | SQL / fn | Recompute trending scores | — |
 | `generate-weekend-guide` | scheduled | fn `generate-weekend-guide` | Build the weekend guide | — |
@@ -40,6 +40,7 @@ All times UTC. Schedules are cron expressions (`min hour dom mon dow`).
 | **`backfill-images-restaurants`** | `23 */6 * * *` | fn `backfill-images` | **Same imageless-backlog drain for restaurants (source page: `website`) (WEB-AUTO-018)** | — |
 | **`restaurant-hours-refresh`** | `41 9 * * *` | fn `bulk-update-restaurants` (`hoursOnly`, `staleDays` 30, `batchSize` 25) | **Re-read hours and businessStatus for every restaurant with a place id whose last Google check is over 30 days old or missing; a Places 404 queues a closure review (WEB-FEAT-079, WEB-BE-064). Job name `bulk-update-restaurants-hours`** | yes |
 | **`restaurant-place-lookup`** | `13 10 * * *` | fn `bulk-update-restaurants` (`placeLookup`, `batchSize` 25) | **Text Search by name and address for restaurants with no place id; stores the id only on a confident match, queues the rest (WEB-BE-064)** | yes |
+| **`restaurant-discovery`** | `37 12 * * 3` | fn `restaurant-discovery` | **Searches Google Places over a grid of the metro and puts places we don't list in `restaurant_candidates` for review; never writes to `restaurants`. Cap 200 requests a run, at most $6.40 at list price (estimate); each run starts at the grid cell where the last one stopped (WEB-BE-088)** | yes |
 | **`restaurant-verification-health`** | `7 11 * * *` | fn `restaurant-verification-health` | **Counts verified / unverified-over-45-days / never-checked restaurants and closure reviews open over 14 days; alerts when unverified exceeds `system_settings.restaurant_verification_health.max_unverified_share` (default 25%) or the social poster skipped restaurants 3 runs running. Numbers shown on Admin, Closure reviews (WEB-AUTO-019)** | yes |
 | **`restaurant-openings-advance`** | `47 10 * * *` | SQL `advance_restaurant_openings()` | **newly_opened -> open 60 days after newly_opened_at (or opening_date); queues announced/opening_soon rows more than 7 days past their opening_date that Google does not confirm as `opening_unconfirmed` closure reviews. The announced -> newly_opened move itself is a trigger on the Places refresh write (WEB-BE-073)** | - |
 | **`business-claims-health`** | `23 13 * * *` | fn `business-claims-health` | **Counts pending business claims and alerts the admin when any has waited more than 3 days; the count is also on the admin home and in executive-digest. Migration 20261121000090 (WEB-ADS-047)** | yes |
@@ -101,12 +102,17 @@ Ambiguous pairs queue in **Admin → Content → Duplicates** for one-click merg
 
 `cleanup-old-events` runs nightly in two phases:
 
-1. **Soft-hide** — events `> 30 days` past their `date` get `is_hidden = true`
+An event ends at `end_date`, or at its start when it has none or when
+`end_date` is the end of a weekly series (`event_effective_end`, the rule in
+`_shared/eventEndDateRule.json`; WEB-BE-080). Changing that JSON needs a
+migration that updates the function; a Deno test fails until both agree.
+
+1. **Soft-hide** — events that ended `> 30 days` ago get `is_hidden = true`
    (+ `hidden_at`). All public list/detail queries and the sitemaps exclude
    `is_hidden`, so these silently drop out of the site while staying in the DB.
    (Most public surfaces already only show future events, so this mainly affects
    any past event still being surfaced.)
-2. **Archive + hard-delete** — events `> 180 days` past their `date` are first
+2. **Archive + hard-delete** — events that ended `> 180 days` ago are first
    snapshotted into `event_archive` (`id, title, source_url, date, location,
    venue, category, archived_at`), their Storage images removed, then the event
    and its child rows are deleted. The 180-day window gives a long recovery

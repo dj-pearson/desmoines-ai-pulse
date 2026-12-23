@@ -28,6 +28,7 @@ import {
   type RateLimitOptions,
   type RateLimitResult,
 } from "./rateLimitCore.ts";
+import { serviceKey } from "./supabaseKeys.ts";
 
 // The in-memory limiter, the client key and the 429 builder live in
 // rateLimitCore.ts (no remote imports) so they can be tested offline.
@@ -49,7 +50,7 @@ async function checkRateLimitDB(
 ): Promise<RateLimitResult | null> {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const serviceRoleKey = serviceKey();
 
     if (!supabaseUrl || !serviceRoleKey) return null;
 

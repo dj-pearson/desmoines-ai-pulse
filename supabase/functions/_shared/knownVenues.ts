@@ -138,3 +138,68 @@ export function ingestCoordinates(
   if (!source) return {};
   return venueCoordinates({ latitude: source.latitude ?? null, longitude: source.longitude ?? null });
 }
+
+export interface VenueFillResult {
+  /** Upcoming events that had no coordinates when the pass started. */
+  missing: number;
+  filled: number;
+}
+
+/**
+ * Give stored upcoming events their known venue's coordinates (WEB-BE-083).
+ *
+ * Ingest matches a venue once. A row that arrived before its venue was listed,
+ * or through publish_submission(), which matches nothing, was then left to the
+ * geocoder. That is handed "Ames, IA", fails three times and flags the row,
+ * and a flagged row is never tried again. So adding the venue later changed
+ * nothing for the events that showed it was missing.
+ *
+ * This ignores the flag on purpose: the flag says the geocoder gave up, not
+ * that the venue is unknown. It matches on `venue` only, never `location`,
+ * and writes only where latitude is still null.
+ */
+// deno-lint-ignore no-explicit-any
+export async function fillCoordinatesFromKnownVenues(supabase: any, now = new Date()): Promise<VenueFillResult> {
+  const { data, error } = await supabase
+    .from("events")
+    .select("id, venue")
+    .is("latitude", null)
+    .gte("date", now.toISOString())
+    .order("date", { ascending: true })
+    .limit(1000);
+  if (error) throw new Error(`could not read upcoming events without coordinates: ${error.message}`);
+
+  const rows = (data ?? []) as Array<{ id: string; venue: string | null }>;
+  if (rows.length === 0) return { missing: 0, filled: 0 };
+
+  const venues = await loadKnownVenues(supabase);
+  // loadKnownVenues logs a failed read and returns []; here that would report
+  // "nothing matched" for a run that never looked.
+  if (venues.length === 0) throw new Error("known_venues could not be read, or is empty");
+
+  const idsByVenue = new Map<KnownVenue, string[]>();
+  for (const row of rows) {
+    const match = matchKnownVenue(row.venue ?? "", venues as unknown as MatchableVenue[]);
+    if (!match) continue;
+    const venue = match.venue as unknown as KnownVenue;
+    idsByVenue.set(venue, [...(idsByVenue.get(venue) ?? []), row.id]);
+  }
+
+  let filled = 0;
+  for (const [venue, ids] of idsByVenue) {
+    const coordinates = venueCoordinates(venue);
+    if (!("latitude" in coordinates)) continue;
+    // 100 ids keeps the in.() filter well inside a URL.
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data: updated, error: updateError } = await supabase
+        .from("events")
+        .update(coordinates)
+        .in("id", ids.slice(i, i + 100))
+        .is("latitude", null)
+        .select("id");
+      if (updateError) throw new Error(`could not set ${venue.name}'s coordinates: ${updateError.message}`);
+      filled += (updated ?? []).length;
+    }
+  }
+  return { missing: rows.length, filled };
+}

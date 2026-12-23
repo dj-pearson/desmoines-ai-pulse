@@ -19,6 +19,8 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      detail: ${{ steps.stale.outputs.detail }}
     steps:
       # A scheduled run starts from the default branch, which is develop.
       # Released code is on main, and this checks production data with the released rules.
@@ -36,7 +38,36 @@ jobs:
         run: npm ci
 
       - name: Flag stale upcoming restaurants
+        id: stale
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: npx tsx scripts/check-stale-openings.ts
+        # The script exits 0 when its keys are missing. That read nothing, so it
+        # is a failure here: green has to mean the rows were checked.
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/stale-openings.log"
+          status=0
+          npx tsx scripts/check-stale-openings.ts | tee "$log" || status=$?
+          if ! grep -q 'upcoming restaurant row(s)' "$log"; then
+            echo "::error::The check did not read the restaurants table."
+            echo "detail=Unavailable - the check did not read the restaurants table, so read the log." >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          rows=$(sed -n 's|^  /restaurants/|/restaurants/|p' "$log" | paste -sd ';' -)
+          echo "detail=Rows for a person to check: ${rows:-none}. Check each on its own site, then set its status or date." >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+  # WEB-OPS-028. A failure opens or comments on one issue; a later green run
+  # closes it.
+  alert:
+    name: Failure alert
+    needs: check
+    if: ${{ !cancelled() }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/run-alert.yml
+    with:
+      outcome: ${{ needs.check.result }}
+      title: Restaurants still marked as upcoming need a check (WEB-OPS-028)
+      summary: "${{ needs.check.outputs.detail || 'Unavailable - the job stopped before the check ran, so read the log.' }}"

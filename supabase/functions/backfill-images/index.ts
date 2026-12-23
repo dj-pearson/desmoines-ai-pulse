@@ -15,7 +15,8 @@ import {
   scrapeImageFromWebsite,
   getCategoryDefaultImage,
 } from "../_shared/imageFallbacks.ts";
-import { resolveEventImage } from "../_shared/venueImage.ts";
+import { mayStoreSourceImage, resolveEventImage } from "../_shared/venueImage.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -181,7 +182,7 @@ Deno.serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseKey = serviceKey();
     const supabase = createClient(supabaseUrl, supabaseKey);
 
     const body: BackfillRequest = await req.json().catch(() => ({}));
@@ -403,7 +404,8 @@ Deno.serve(async (req) => {
       }
 
       // 1) source_url scrape (primary)
-      if (pageUrl) {
+      //    Skipped for a source whose terms bar storing its images (SeatGeek).
+      if (pageUrl && mayStoreSourceImage(pageUrl)) {
         rawImageUrl = await scrapeImageUrl(pageUrl);
         if (rawImageUrl) source = "source_url";
       }

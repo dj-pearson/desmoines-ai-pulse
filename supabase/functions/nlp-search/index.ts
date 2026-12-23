@@ -24,6 +24,7 @@ import { guardAi, type QuotaClient } from "../_shared/aiQuota.ts";
 import { resolveEntitledTier } from "../_shared/entitlements.ts";
 import { anthropicCostUsd } from "../_shared/providerUsage.ts";
 import { handleSearch, type SearchClient, type SearchDeps } from "./search.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 function allowedOrigin(req: Request): string | undefined {
   const origin = req.headers.get("origin") || undefined;
@@ -31,7 +32,7 @@ function allowedOrigin(req: Request): string | undefined {
 }
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const supabaseServiceKey = serviceKey();
 
 const serviceClient = createClient(supabaseUrl, supabaseServiceKey);
 

@@ -14,6 +14,7 @@ import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { acceptedJobStatuses, JOB_STATUS_IDLE } from "../_shared/scrapingJobStatus.ts";
 import { runJob } from "../_shared/jobRunner.ts";
 import type { SourceCounts } from "../_shared/ingestionHealth.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -396,7 +397,7 @@ Format your response as JSON:
 
       // Use centralized AI configuration for structure analysis
       const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-      const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+      const supabaseKey = serviceKey();
       const aiConfig = await getAIConfig(supabaseUrl, supabaseKey);
       const headers = await getClaudeHeaders(claudeApiKey, supabaseUrl, supabaseKey);
       const requestBody = await buildClaudeRequest(
@@ -596,7 +597,7 @@ serve(async (req) => {
 
       // Initialize Supabase client for update
       const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-      const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+      const supabaseKey = serviceKey();
       const supabase = createClient(supabaseUrl, supabaseKey);
 
       try {
@@ -747,7 +748,7 @@ serve(async (req) => {
 
     // Initialize Supabase client
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseKey = serviceKey();
     const supabase = createClient(supabaseUrl, supabaseKey);
 
     // WEB-BE-046. A 60-day read of every event, plus every future one, with a

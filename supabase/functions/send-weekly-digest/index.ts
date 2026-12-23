@@ -9,9 +9,11 @@ import { sendEmail } from "../_shared/email.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { sendDigestsInBatches } from "../_shared/weeklyDigestBatches.ts";
 import { mailedOtherWeeklyDigest } from "../_shared/weeklyDigestOverlap.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
+import { calledOffIds } from "../_shared/calledOffEvents.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const SUPABASE_SERVICE_ROLE_KEY = serviceKey();
 const SITE_URL = "https://desmoinesinsider.com";
 
 interface Recipient {
@@ -135,7 +137,20 @@ async function sendDigestEmail(recipient: Recipient, supabase: any) {
       throw new Error(`Failed to get digest content: ${contentError.message}`);
     }
 
-    const content: DigestContent = digestContent;
+    const listed: DigestContent = digestContent;
+    const calledOff = await calledOffIds(supabase, [
+      ...listed.upcoming_rsvps,
+      ...listed.saved_events,
+      ...listed.recommendations,
+      ...listed.trending_events,
+    ]);
+    const goingAhead = (events: any[]) => events.filter((e) => !calledOff.has(e.id));
+    const content: DigestContent = {
+      upcoming_rsvps: goingAhead(listed.upcoming_rsvps),
+      saved_events: goingAhead(listed.saved_events),
+      recommendations: goingAhead(listed.recommendations),
+      trending_events: goingAhead(listed.trending_events),
+    };
 
     // Calculate total events
     const totalEvents =

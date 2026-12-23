@@ -1,5 +1,4 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.7.1'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { checkRateLimit } from "../_shared/rateLimit.ts";
@@ -40,6 +39,7 @@ import {
   parseRestaurantIds,
   pickNamedSearchHit,
 } from '../_shared/restaurantEnrich.ts'
+import { serviceKey } from '../_shared/supabaseKeys.ts'
 
 interface GooglePlaceDetails {
   id: string;
@@ -586,7 +586,7 @@ async function lookupMissingPlaceIds(
   )
 }
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   // Handle CORS preflight requests
   const corsResponse = handleCors(req);
   if (corsResponse) return corsResponse;
@@ -612,7 +612,7 @@ serve(async (req) => {
   try {
     // Initialize Supabase client
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+    const supabaseKey = serviceKey()
     const googleApiKey = Deno.env.get('GOOGLE_SEARCH_API')!
 
     if (!googleApiKey) {
@@ -620,7 +620,10 @@ serve(async (req) => {
     }
 
     // WEB-BE-075: names this job in restaurant_changes.actor.
-    const supabase = createClient(supabaseUrl, supabaseKey, {
+    // Untyped, as the helpers above take it: inferring a select over a runtime
+    // column list is "excessively deep" (TS2589).
+    // deno-lint-ignore no-explicit-any
+    const supabase: any = createClient(supabaseUrl, supabaseKey, {
       global: { headers: { 'x-actor': 'bulk-update-restaurants' } },
     })
 
@@ -737,6 +740,9 @@ serve(async (req) => {
         // or details that loaded). A Places error is not an answer, and the
         // row is tried again next run.
         let googleAnswered = false
+        // WEB-BE-088: why there are no Place Details to write, for errorDetails.
+        let failure = 'No Google place id, and no address to search with'
+        let placeGone = false
 
         // If no Google Place ID, search for it first
         if (!placeId && restaurant.name && restaurant.location) {
@@ -791,6 +797,7 @@ serve(async (req) => {
                 break // Exit the search loop once we find a match
               }
             } else {
+              failure = `Places search ${searchResponse.status}`
               console.error(`Search failed for "${searchQuery}":`, await searchResponse.text())
             }
             
@@ -841,8 +848,31 @@ serve(async (req) => {
             placeDetails = await detailsResponse.json()
             console.log(`Retrieved details for ${restaurant.name}`)
           } else {
+            failure = `Places ${detailsResponse.status}`
+            placeGone = failedLookupCountsAsCheck(detailsResponse.status)
             console.error(`Failed to get details for place ${placeId}:`, await detailsResponse.text())
           }
+        }
+
+        // WEB-BE-088: no details means nothing was enriched. The row used to be
+        // marked enhanced 'completed' and counted in `updated`, so a quota
+        // error read as success and the non-force run never came back to it.
+        // Only what was learned is kept: a place id the search just found, or
+        // the check stamp when Google no longer knows the id (a 404), so that
+        // row does not head tomorrow's batch.
+        if (!placeDetails) {
+          errors.push({ id: restaurant.id, name: restaurant.name, error: failure })
+          const now = new Date().toISOString()
+          const learned = placeGone
+            ? { enrich_checked_at: now }
+            : placeId && !restaurant.google_place_id ? { google_place_id: placeId } : null
+          if (learned) {
+            const row = { id: restaurant.id, name: restaurant.name, ...learned, updated_at: now }
+            const kept = withoutLockedFields(row, restaurant.locked_fields)
+            updates.push(kept.update)
+          }
+          await new Promise(resolve => setTimeout(resolve, 100))
+          continue
         }
 
         // Build the update object
@@ -1003,9 +1033,6 @@ serve(async (req) => {
           }
           
           console.log(`Update object for ${restaurant.name}:`, update)
-        } else if (placeId) {
-          // We found a place ID but couldn't get details, still save the place ID
-          update.google_place_id = placeId
         }
 
         // WEB-BE-069: a field an owner or admin set keeps their value. This is
@@ -1022,7 +1049,7 @@ serve(async (req) => {
         errors.push({
           id: restaurant.id,
           name: restaurant.name,
-          error: error.message
+          error: error instanceof Error ? error.message : String(error)
         })
       }
 

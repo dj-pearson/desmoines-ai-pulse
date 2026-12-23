@@ -40,6 +40,9 @@ export const PURGE_TABLES: readonly string[] = [
   "surprise_pick_outcomes",
   "discover_chat_usage",
   "search_analytics",
+  // Which share buttons a signed-in user pressed (WEB-SHARE-007). Purged, so an
+  // item's "Shared N times" count drops by that user's shares.
+  "share_events",
   "experiment_assignments",
 
   // --- user-authored content and reactions ---

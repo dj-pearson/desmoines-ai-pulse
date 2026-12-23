@@ -5,6 +5,7 @@ import { Star } from "lucide-react";
 import { Database } from "@/integrations/supabase/types";
 import { STATUS_BADGE } from "@/lib/categoryStyles";
 import { hotelClassStars, hotelRateLabel, resolveBooking } from "@/lib/hotelBooking";
+import { logOutboundClick } from "@/lib/outboundClicks";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
 import { PlacesPhotoCredit } from "@/components/PlacesPhotoCredit";
 import { OptimizedImage } from "@/components/OptimizedImage";
@@ -172,6 +173,15 @@ export default function HotelCard({
                   href={booking.href}
                   target="_blank"
                   rel={booking.rel}
+                  onClick={() =>
+                    logOutboundClick({
+                      kind: "hotel_booking",
+                      contentType: "hotel",
+                      contentId: hotel.id,
+                      href: booking.href,
+                      tagged: booking.isAffiliate,
+                    })
+                  }
                   className="-ml-3 inline-flex min-h-11 items-center gap-1 rounded-md px-3 text-xs font-medium text-primary hover:text-primary/80 hover:underline"
                 >
                   {booking.label}

@@ -15,6 +15,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { adminAlertEmail, sendEmail } from './email.ts';
 import { agentPaused } from './agentGuards.ts';
+import { serviceKey } from './supabaseKeys.ts';
 
 export interface JobContext {
   /** Add to the items-processed counter. */
@@ -67,7 +68,7 @@ export interface JobResult<T> {
 
 function serviceClient() {
   const url = Deno.env.get('SUPABASE_URL');
-  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const key = serviceKey();
   if (!url || !key) return null;
   return createClient(url, key);
 }

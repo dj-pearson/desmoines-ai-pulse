@@ -13,6 +13,7 @@ import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { isHostAllowed, fetchTextWithSizeCap } from "../_shared/fetchGuard.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { getAnthropicApiKey, extractClaudeText, buildLightweightClaudeRequest } from "../_shared/aiConfig.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -42,7 +43,7 @@ serve(async (req) => {
   try {
     const supabaseClient = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      serviceKey()
     );
 
     const claudeApiKey = getAnthropicApiKey();
@@ -291,7 +292,7 @@ Please provide analysis in the following JSON format:
     body: JSON.stringify(
       await buildLightweightClaudeRequest([{ role: 'user', content: analysisPrompt }], {
         supabaseUrl: Deno.env.get('SUPABASE_URL') ?? '',
-        supabaseKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+        supabaseKey: serviceKey(),
         customMaxTokens: 1000,
       }),
     )
@@ -401,7 +402,7 @@ Return as JSON array.
     body: JSON.stringify(
       await buildLightweightClaudeRequest([{ role: 'user', content: suggestionPrompt }], {
         supabaseUrl: Deno.env.get('SUPABASE_URL') ?? '',
-        supabaseKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+        supabaseKey: serviceKey(),
         customMaxTokens: 1500,
       }),
     )

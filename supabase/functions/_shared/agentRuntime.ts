@@ -30,6 +30,7 @@ import { notifyOps } from "./notifyOps.ts";
 import { writeAgentAudit } from "./auditLog.ts";
 import { isActionAllowed, policyRequiresApproval } from "./agentPolicy.ts";
 import { anthropicCostUsd, type AnthropicUsage } from "./providerUsage.ts";
+import { serviceKey } from "./supabaseKeys.ts";
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
@@ -347,7 +348,7 @@ export interface RunAgentResult {
 
 function serviceClient(): SupabaseClient | null {
   const url = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const key = serviceKey();
   if (!url || !key) return null;
   return createClient(url, key);
 }
@@ -477,7 +478,7 @@ export async function runAgent(config: RunAgentConfig): Promise<RunAgentResult> 
 
   // DEFAULT_AI_MODEL (aiModel.ts) unless the agent names one.
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabaseKey = serviceKey();
   const aiCfg = await getAIConfig(supabaseUrl, supabaseKey);
   const model = config.model ?? defaultModel();
 

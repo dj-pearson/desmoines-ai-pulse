@@ -24,6 +24,7 @@ import { anthropicCostUsd } from "../_shared/providerUsage.ts";
 import { capHistory, transcriptRows, type Msg } from "./history.ts";
 import { guardAi, type QuotaClient } from "../_shared/aiQuota.ts";
 import { resolveEntitledTier } from "../_shared/entitlements.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "support-chat";
 const HUMAN_RE = /\b(speak|talk|connect|escalate|transfer)\b.{0,20}\b(human|person|agent|representative|rep|someone|support team)\b|\bhuman\b.{0,10}\bplease\b/i;
@@ -137,7 +138,7 @@ Deno.serve(async (req) => {
   if (!rl.success && rl.response) return addRateLimitHeaders(rl.response, rl);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const supabaseKey = serviceKey();
   const supabase: Client = createClient(supabaseUrl, supabaseKey);
 
   // Optional auth — core support is available to all tiers.

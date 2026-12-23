@@ -24,6 +24,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getCorsHeaders, handleCors } from "../_shared/cors.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { runJob } from "../_shared/jobRunner.ts";
+import { serviceKey as resolveServiceKey, supabaseKeyHeaders } from "../_shared/supabaseKeys.ts";
 import { applyPostableEventFilters } from "../_shared/socialEventPick.ts";
 import { applyPromotableRestaurantFilters } from "../_shared/sponsoredPickFilters.ts";
 
@@ -144,7 +145,7 @@ async function postViaManager(
 ): Promise<{ ok: boolean; status: number }> {
   const res = await fetch(`${supabaseUrl}/functions/v1/social-media-manager`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${serviceKey}` },
+    headers: { "Content-Type": "application/json", ...supabaseKeyHeaders(serviceKey) },
     body: JSON.stringify({
       action: "generate_and_publish",
       contentType,
@@ -192,7 +193,7 @@ serve(async (req) => {
   if (authFailure) return authFailure;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(supabaseUrl, serviceKey);
 
   const job = await runJob(

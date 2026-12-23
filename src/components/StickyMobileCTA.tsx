@@ -21,6 +21,7 @@ type CTAIcon =
 interface CTAAction {
   label: string;
   href?: string;
+  /** With an href too, runs as the link is followed (click tracking). */
   onClick?: () => void;
   icon: CTAIcon;
   isExternal?: boolean;
@@ -32,6 +33,8 @@ interface StickyMobileCTAProps {
   variant: "event" | "restaurant" | "attraction" | "playground" | "hotel";
   primaryAction?: CTAAction;
   secondaryAction?: CTAAction;
+  /** One line above the buttons, e.g. "Affiliate link" for a paid one. */
+  note?: string;
 }
 
 const iconMap = {
@@ -70,6 +73,7 @@ function useStickyCtaFlag(shown: boolean) {
 export function StickyMobileCTA({
   primaryAction,
   secondaryAction,
+  note,
 }: StickyMobileCTAProps) {
   const shown = Boolean(primaryAction || secondaryAction);
   useStickyCtaFlag(shown);
@@ -103,6 +107,7 @@ export function StickyMobileCTA({
             href={action.href}
             target={action.isExternal ? "_blank" : undefined}
             rel={action.rel ?? (action.isExternal ? "noopener noreferrer" : undefined)}
+            onClick={action.onClick}
           >
             {buttonContent}
           </a>
@@ -128,6 +133,10 @@ export function StickyMobileCTA({
       role="toolbar"
       aria-label="Quick actions"
     >
+      {/* Above the buttons: below them, the phone's tab bar cut into it. */}
+      {note && (
+        <p className="mx-auto mb-1.5 max-w-lg text-[11px] leading-none text-muted-foreground">{note}</p>
+      )}
       <div className="flex gap-3 max-w-lg mx-auto">
         {primaryAction && renderButton(primaryAction, true)}
         {secondaryAction && renderButton(secondaryAction, false)}

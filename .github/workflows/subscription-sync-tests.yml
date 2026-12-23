@@ -250,6 +250,9 @@ jobs:
       # og:image) and external-link fallbacks, and that x.com excludes x.com
       # and not dropbox.com.
       - run: deno test --allow-read supabase/functions/_tests/catchdesmoines-detail.test.ts
+      # WEB-BE-081: the event's own link, never the cookie banner's. The same
+      # fixture and cases run in crawlers/test_event_detail.py.
+      - run: deno test --allow-read supabase/functions/_tests/source-links.test.ts
       - run: deno test --allow-read supabase/functions/_tests/catchdesmoines-listing.test.ts
       # WEB-BE-037. Four ingestion paths had four answers for "the source
       # published a day but no time" (19:31:58, 19:30, 19:00, 19:00), plus two
@@ -290,6 +293,7 @@ jobs:
       # the default PUBLIC EXECUTE grant: anon could delete every event. Replays
       # the revoke in PGlite and fails when a later migration grants one back.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/definer-ops-rpcs-service-role-only.test.ts
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/anon-admin-rpcs-revoked.test.ts
       # WEB-SEC-096. enqueue_pseo_generation was anon-callable and the pSEO
       # worker published whatever names the queue held. Pins the taxonomy gate
       # in generate-pseo-page and the worker, and the revoke, in PGlite.
@@ -346,6 +350,9 @@ jobs:
       # that row and only one is actionable. Four negative controls prove each
       # ordering and the `>=` on store rank.
       - run: deno test --allow-read supabase/functions/_tests/checkout-decision.test.ts
+      # WEB-ADS-042. The campaign and paywall labels on a checkout, and the
+      # migration that stores them, run in PGlite.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/signup-source.test.ts
       - run: deno test --allow-read supabase/functions/_tests/business-pro.test.ts
       - run: deno test --allow-read supabase/functions/_tests/business-pro-report.test.ts
       # WEB-BE-039. firecrawl-scraper matched a scraped venue with `includes`
@@ -418,9 +425,22 @@ jobs:
       # RAISE NOTICEd. Pins both-or-neither coordinates, the (0,0) refusal, and
       # that both scrapers go through _shared/knownVenues.ts.
       - run: deno test --allow-read supabase/functions/_tests/ingest-coordinates.test.ts
+      # WEB-BE-083. A stored event whose venue was listed after it arrived never
+      # got coordinates. Pins the nightly fill and what the new venue rows match.
+      - run: deno test --allow-read supabase/functions/_tests/known-venue-fill.test.ts
+      # 44 seeded pins were up to 12 miles off. Runs the corrections and
+      # the repair script in PGlite: right rows move, an admin's pin does not.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/known-venue-pins.test.ts
       # A show at a venue with a default image takes it whichever site listed
       # it (a Vibrant show via Catch Des Moines), so no per-event download.
       - run: deno test --allow-read supabase/functions/_tests/venue-image-by-event-venue.test.ts
+      # WEB-BE-084. SeatGeek is half the upcoming events. Its artwork is never
+      # copied into Storage, a real price range is, and a price that appears
+      # after the first scrape fills the stored "See website".
+      - run: deno test --allow-read --allow-env supabase/functions/_tests/seatgeek-image-price.test.ts
+      # WEB-BE-083. SeatGeek's hockey, wrestling, dance and symphony were stored
+      # as Entertainment. Runs the adapter and the backfill SQL over one table.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/seatgeek-category.test.ts
       # WEB-BE-047. firecrawl-scraper allows 10 requests per 15 minutes keyed by
       # client IP; scrape-events invokes it once per scraping job from ONE
       # egress address, and 15 jobs are seeded - so the scraper throttled its
@@ -430,6 +450,11 @@ jobs:
       # header), that the exemption is opt-in, and that the ORDER BY precedes
       # the limit.
       - run: deno test --allow-read supabase/functions/_tests/scraper-rate-limit.test.ts
+      # WEB-SEC-112. sb_secret_ keys are not JWTs and arrive on `apikey`, which
+      # nothing here read. Pins that both key formats are accepted, that the
+      # leaked legacy key can be refused, and that every pg_cron target has
+      # verify_jwt off plus a caller check of its own.
+      - run: deno test --allow-read --allow-env supabase/functions/_tests/supabase-key-formats.test.ts
       # WEB-BE-046. scrape-events was 2,234 lines of which 1,180 were
       # unreachable, and its handler read 60 days of events plus every future
       # one to print a log line. firecrawl-scraper called generateEventSEO
@@ -511,6 +536,9 @@ jobs:
       # WEB-BE-079: series end or event end. The same cases run against the
       # Python crawler (crawlers/test_event_detail.py) and the repair SQL.
       - run: deno test supabase/functions/_shared/eventEndDateRule.test.ts
+      # WEB-BE-080. Hide and purge aged an event from its start, so an open
+      # exhibit was hidden after 30 days. Runs the real functions in PGlite.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/event-lifecycle-effective-end.test.ts
       # When an unchanged page may skip the model, and when it may not.
       - run: deno test supabase/functions/_shared/pageFingerprint.test.ts
       # DMI-011's own suite: validation, rejections and in-payload dedup.
@@ -529,6 +557,13 @@ jobs:
       # cent. Pins the trigger, the server-side recompute and the displayed total
       # to one rate card.
       - run: deno test --allow-read supabase/functions/_tests/campaign-pricing-authority.test.ts
+      # LEAP-001. One sponsor per weekly digest issue, reserved before Stripe is
+      # touched and unsellable without a rate. Runs the migration in PGlite and
+      # the digest handler with and without a paid, approved sponsor.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/newsletter-sponsor.test.ts
+      # LEAP-001. An auto-approved creative of any placement has its artwork in
+      # the public bucket before is_approved is set, or waits for a person.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/creative-auto-publish.test.ts
       # Business plan WP4. Campaign and creative write guards (a buyer cannot
       # set their own status, money or approval), the notification relay built
       # from the campaign row rather than the request body, and triage leaving a
@@ -572,6 +607,9 @@ jobs:
       # linked a dateless slug, and printed the 19:31:58 no-time sentinel as a
       # start time. Pins the plain subject, canonical link and date-only line.
       - run: deno test --allow-read supabase/functions/send-event-reminders/content.test.ts
+      # WEB-BE-082. Reminders, digests and alerts leave out a cancelled or
+      # postponed event, and every sender that lists events makes the check.
+      - run: deno test --allow-read --allow-env --allow-net --allow-sys supabase/functions/_tests/called-off-events-mail.test.ts
       # WEB-ADS-002. Impressions and clicks were inserted from the browser into
       # tables with no INSERT policy, so RLS refused every write and every
       # advertiser dashboard read zero. Pins the server-side write path, the bot
@@ -785,6 +823,8 @@ jobs:
       # The Ticketmaster scraper keeps source_url the real page and puts the
       # affiliate redirect in affiliate_url (plan WP6).
       - run: deno test supabase/functions/scrape-ticketmaster-events/links.test.ts
+      # WEB-FEAT-021: a hotel's tracked link opens that hotel, or isn't built.
+      - run: deno test supabase/functions/_shared/hotelAffiliates.test.ts
       # Daily AI quota and spend guard (NON_CORE_REVIEW_2026-09 WP1). Offline:
       # the Supabase client is a stub.
       - run: deno test supabase/functions/_shared/aiQuota.test.ts
@@ -844,6 +884,9 @@ jobs:
       - run: deno test --allow-read --allow-env supabase/functions/_tests/error-policy.test.ts
       - run: deno test --allow-read --allow-env supabase/functions/_tests/executive-digest.test.ts
       - run: deno test --allow-read --allow-env supabase/functions/_tests/scraper-user-agent.test.ts
+      # WEB-OPS-031. Rows in the live database never count as a verified backup;
+      # only the restore drill's own success does.
+      - run: deno test --allow-read --allow-env supabase/functions/_tests/backup-verifier.test.ts
       # The Browserless request body must set the browser's own User-Agent; the
       # header only reaches Browserless. A self-hosted instance passes
       # HeadlessChrome through and Akamai sites answer it with Access Denied.
@@ -854,3 +897,11 @@ jobs:
       # A second location of a listed restaurant is offered with the listing it
       # shares a name with, instead of being dropped as "existing".
       - run: deno test --allow-read supabase/functions/_tests/search-new-restaurants-locations.test.ts
+      # WEB-BE-088. The weekly discovery sweep stays inside its request cap and
+      # proposes only unlisted, unblocked places; the opening scraper still
+      # recognises a row whose location enrichment rewrote to a street address.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-discovery.test.ts
+      # A failed Place Details call is reported as failed, never as enriched, and
+      # the geocoder does not put a Des Moines address in another state.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/bulk-update-failed-details.test.ts
+      - run: deno test --allow-read supabase/functions/_tests/geocode-text.test.ts

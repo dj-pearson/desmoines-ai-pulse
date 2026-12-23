@@ -13,8 +13,10 @@ import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { getAnthropicApiKey, buildClaudeRequest, getClaudeHeaders, extractClaudeText } from "../_shared/aiConfig.ts";
 import { runJob } from "../_shared/jobRunner.ts";
 import { summarizeRun, type SourceOutcome } from "./summary.ts";
-import { sanitizeLikeInput } from '../_shared/validation.ts';
 import { isDoNotIngest, loadDoNotIngest } from '../_shared/restaurantDoNotIngest.ts';
+import { findExistingOpening } from './match.ts';
+import { fetchAllRows } from '../_shared/fetchAllRows.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -23,7 +25,7 @@ const corsHeaders = {
 
 // Initialize Supabase client
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const supabaseKey = serviceKey();
 const claudeApiKey = getAnthropicApiKey()!;
 
 const supabase = createClient(supabaseUrl, supabaseKey);
@@ -61,6 +63,8 @@ export interface ExistingOpeningRow {
   phone: string | null;
   website: string | null;
   price_range: string | null;
+  city?: string | null;
+  is_merged?: boolean | null;
 }
 
 /** What one scrape extracted for a restaurant. */
@@ -79,7 +83,7 @@ export interface ScrapedOpening {
 }
 
 export const EXISTING_OPENING_COLUMNS =
-  'id, name, location, status, opening_date, opening_timeframe, description, cuisine, source_url, phone, website, price_range';
+  'id, name, location, status, opening_date, opening_timeframe, description, cuisine, source_url, phone, website, price_range, city, is_merged';
 
 // Lower number = earlier in the lifecycle. `closed` is deliberately absent:
 // a scrape never moves a row onto or off it (a closed row is skipped whole).
@@ -186,6 +190,12 @@ serve(async (req) => {
     // is blocked in the Places tools) is never inserted; when the read fails,
     // no new row is inserted this run and each refusal is a row error.
     const doNotIngest = await loadDoNotIngest(supabase);
+    // WEB-BE-088: every stored row, read once and matched in memory on the
+    // normalised name (match.ts). A failed read throws: matching against
+    // nothing would insert every restaurant again.
+    const stored = await fetchAllRows<ExistingOpeningRow>((from, to) =>
+      supabase.from('restaurants').select(EXISTING_OPENING_COLUMNS).order('id').range(from, to)
+    );
     for (const source of sources) {
       console.log(`🌐 Scraping source: ${source.name} (${source.url})`);
       const outcome: SourceOutcome = {
@@ -375,40 +385,7 @@ FORMAT AS JSON ARRAY ONLY - no other text:
         // Insert or update restaurants in database
         for (const restaurant of restaurants) {
           try {
-            // Check if restaurant already exists (by name AND similar location)
-            const { data: existingList } = await supabase
-              .from('restaurants')
-              .select(EXISTING_OPENING_COLUMNS)
-              // A scraped name is a LIKE pattern here; a percent or underscore in
-              // it would widen this existence check and mask a genuinely new
-              // restaurant. Escaped, not stripped - sanitizeLikeInput keeps
-              // apostrophes, which most venue names here have.
-              .ilike('name', sanitizeLikeInput(restaurant.name ?? ''));
-
-            // Find match only if BOTH name and location match (same restaurant in same location)
-            // If name matches but location is different, treat as new location (allow it)
-            let existing = null;
-            if (existingList && existingList.length > 0) {
-              // Extract city/area from locations for comparison
-              const newLoc = (restaurant.location || '').toLowerCase();
-              const newCity = newLoc.split(',')[0].trim(); // Get city/area part
-              
-              // Find restaurant with matching name AND location
-              const locationMatch = existingList.find(r => {
-                const existLoc = (r.location || '').toLowerCase();
-                const existCity = existLoc.split(',')[0].trim();
-                
-                // Match if cities are the same or one contains the other
-                return existCity === newCity || 
-                       existCity.includes(newCity) || 
-                       newCity.includes(existCity) ||
-                       existLoc === newLoc;
-              });
-              
-              // Only update if we found a location match (same restaurant in same city)
-              // If no location match, it's a new location - allow as new entry
-              existing = locationMatch || null;
-            }
+            const existing = findExistingOpening(stored, restaurant);
 
             if (existing) {
               // planOpeningUpdate decides what changes. It used to be decided
@@ -416,7 +393,7 @@ FORMAT AS JSON ARRAY ONLY - no other text:
               // run rewrote description, cuisine, location, phone, website and
               // price_range, and a closed row came back to life because
               // `closed` wasn't in the status ranking.
-              const planned = planOpeningUpdate(existing as ExistingOpeningRow, restaurant);
+              const planned = planOpeningUpdate(existing, restaurant);
 
               if (planned) {
                 const updateData: Record<string, string> = {
@@ -437,6 +414,7 @@ FORMAT AS JSON ARRAY ONLY - no other text:
                   if (planned.status) changes.push(`status: ${existing.status} → ${restaurant.status}`);
                   if (planned.opening_date) changes.push(`date: ${existing.opening_date || 'none'} → ${restaurant.opening_date}`);
                   console.log(`✅ Updated: ${restaurant.name} (${changes.join(', ')})`);
+                  Object.assign(existing, planned);
                   outcome.updated++;
                 }
               } else {
@@ -448,7 +426,7 @@ FORMAT AS JSON ARRAY ONLY - no other text:
               console.log(`Skipped: ${restaurant.name} (on the do-not-ingest list)`);
             } else {
               // Insert new restaurant
-              const { error: insertError } = await supabase
+              const { data: insertedRow, error: insertError } = await supabase
                 .from('restaurants')
                 .insert({
                   name: restaurant.name,
@@ -464,13 +442,17 @@ FORMAT AS JSON ARRAY ONLY - no other text:
                   price_range: restaurant.price_range,
                   is_featured: false,
                   rating: null,
-                });
+                })
+                .select(EXISTING_OPENING_COLUMNS)
+                .single();
 
               if (insertError) {
                 console.error(`❌ Error inserting restaurant ${restaurant.name}:`, insertError);
                 rowErrors.push(`insert ${restaurant.name}: ${insertError.message}`);
               } else {
                 console.log(`✅ Inserted: ${restaurant.name} (${restaurant.status})`);
+                // The next source may report the same opening.
+                stored.push(insertedRow as ExistingOpeningRow);
                 outcome.inserted++;
               }
             }

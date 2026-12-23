@@ -29,6 +29,7 @@ const PALETTE: Record<string, string> = {
   "green-400": "#4ade80", "green-500": "#22c55e", "green-600": "#16a34a", "green-700": "#15803d",
   "slate-300": "#cbd5e1", "slate-600": "#475569", "slate-700": "#334155",
   "blue-900": "#1e3a8a",
+  "red-700": "#b91c1c",
   "amber-500": "#f59e0b", "amber-600": "#d97706", "amber-700": "#b45309",
 };
 

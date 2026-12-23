@@ -7,7 +7,7 @@ final class EventAreaTests: XCTestCase {
     func testDowntownIsItsBoundingBox() {
         XCTAssertEqual(
             LocationArea.downtown.filterClause,
-            "and(latitude.gte.41.579,latitude.lte.41.596,longitude.gte.-93.6425,longitude.lte.-93.617)"
+            "and(latitude.gte.41.579,latitude.lte.41.596,longitude.gte.-93.6425,longitude.lte.-93.6165)"
         )
     }
 

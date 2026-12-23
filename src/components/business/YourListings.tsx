@@ -10,8 +10,10 @@ import { ListingStatsPanel } from "@/components/business/ListingStatsPanel";
 import { OwnerHoursForm } from "@/components/business/OwnerHoursForm";
 import { OwnerPhotoUpload } from "@/components/business/OwnerPhotoUpload";
 import { OwnerStatusReport } from "@/components/business/OwnerStatusReport";
+import { VenueEmbedCode } from "@/components/business/VenueEmbedCode";
 import {
   useListingSearch,
+  publishesDirectly,
   useMyBusinessClaims,
   type MyBusinessClaim,
 } from "@/hooks/useMyBusinessClaims";
@@ -25,6 +27,9 @@ const TYPE_LABEL: Record<MyBusinessClaim["listing_type"], string> = {
 };
 
 function claimStatusText(claim: MyBusinessClaim, name: string): string {
+  if (publishesDirectly(claim)) {
+    return "Approved organizer. Events you submit here publish once our automatic checks pass.";
+  }
   if (claim.status === "verified") {
     return claim.method === "admin" ? "Verified by our team" : "Verified from your email domain";
   }
@@ -86,11 +91,15 @@ function ClaimRow({ claim }: { claim: MyBusinessClaim }) {
               </Button>
             )}
             <Button asChild className="min-h-11">
-              <Link
-                to={`/advertise?listingType=${claim.listing_type}&listingId=${encodeURIComponent(claim.listing_id)}`}
-              >
-                Promote this listing
-              </Link>
+              {claim.listing_type === "venue" ? (
+                <Link to="/submit-event">Submit an event</Link>
+              ) : (
+                <Link
+                  to={`/advertise?listingType=${claim.listing_type}&listingId=${encodeURIComponent(claim.listing_id)}`}
+                >
+                  Promote this listing
+                </Link>
+              )}
             </Button>
           </div>
         )}
@@ -100,6 +109,10 @@ function ClaimRow({ claim }: { claim: MyBusinessClaim }) {
         <div className="mt-4 max-w-3xl">
           <ListingStatsPanel listingType={claim.listing_type} listingId={claim.listing_id} />
         </div>
+      )}
+
+      {verified && claim.listing_type === "venue" && claim.listing && (
+        <VenueEmbedCode venueId={claim.listing_id} venueName={claim.listing.name} />
       )}
 
       {verified && editing && claim.listing && (

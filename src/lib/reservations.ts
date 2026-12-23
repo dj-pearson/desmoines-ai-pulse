@@ -102,6 +102,77 @@ export function providerLabel(provider?: string | null): string | undefined {
   return PROVIDER_LABELS[provider.toLowerCase()];
 }
 
+/**
+ * Booking platforms, by host (WEB-FEAT-105). A subdomain counts
+ * (widgets.resy.com). `path` is set where only part of the site books a table:
+ * a yelp.com/biz page is a review page.
+ */
+const BOOKING_HOSTS: ReadonlyArray<{ host: string; provider: string; path?: RegExp }> = [
+  { host: 'opentable.com', provider: 'opentable' },
+  { host: 'resy.com', provider: 'resy' },
+  { host: 'exploretock.com', provider: 'tock' },
+  { host: 'yelp.com', provider: 'yelp', path: /^\/reservations\/[^/]+/ },
+  { host: 'sevenrooms.com', provider: 'sevenrooms' },
+];
+
+/** A listing's `website` on one of these is a profile, not the restaurant's own site. */
+const SHARED_HOSTS = ['facebook.com', 'instagram.com', 'google.com', 'linktr.ee'];
+
+const onHost = (hostname: string, host: string) => hostname === host || hostname.endsWith(`.${host}`);
+
+export type ReservationLinkCheck =
+  | { ok: true; url: string | null; provider: string | null }
+  /** needsConfirm: a person who opened the link can vouch for it as 'direct'. */
+  | { ok: false; error: string; needsConfirm: boolean };
+
+/**
+ * The reservation_url and reservation_provider to store for a link an admin
+ * typed, or why not (WEB-FEAT-105). Every admin form that writes
+ * reservation_url goes through here, so the provider always comes from the
+ * host and the two columns cannot disagree. Empty text clears both.
+ *
+ * An unrecognised host is 'direct' when it is the restaurant's own site and
+ * the link goes past the home page. Any other link needs `confirmedDirect`.
+ */
+export function checkReservationLink(
+  raw: string | null | undefined,
+  { website, confirmedDirect = false }: { website?: string | null; confirmedDirect?: boolean } = {},
+): ReservationLinkCheck {
+  if (!raw?.trim()) return { ok: true, url: null, provider: null };
+  const url = safeWebUrl(raw);
+  if (!url) {
+    return { ok: false, needsConfirm: false, error: 'That is not a web address. Paste the full booking link, starting with https://.' };
+  }
+  const { hostname, pathname, search, hash } = new URL(url);
+  const isHomePage = pathname === '/' && !search && !hash;
+
+  const known = BOOKING_HOSTS.find((h) => onHost(hostname, h.host));
+  if (known) {
+    const name = PROVIDER_LABELS[known.provider];
+    // widgets.x.com/?venue=1 and restaurant.x.com/ are booking pages; x.com/ is not.
+    if (isHomePage && hostname.replace(/^www\./, '') === known.host) {
+      return { ok: false, needsConfirm: false, error: `That is ${name}'s home page. Paste the link to this restaurant's booking page.` };
+    }
+    if (known.path && !known.path.test(pathname)) {
+      return { ok: false, needsConfirm: false, error: `That ${name} link is not a booking page. A booking link starts with ${known.host}/reservations/.` };
+    }
+    return { ok: true, url, provider: known.provider };
+  }
+
+  if (confirmedDirect) return { ok: true, url, provider: 'direct' };
+  const own = safeWebUrl(website);
+  const ownHost = own ? new URL(own).hostname.replace(/^www\./, '') : null;
+  const isOwnSite = ownHost !== null && !SHARED_HOSTS.some((h) => onHost(ownHost, h)) && onHost(hostname, ownHost);
+  if (isOwnSite && !isHomePage) return { ok: true, url, provider: 'direct' };
+  return {
+    ok: false,
+    needsConfirm: true,
+    error: isOwnSite
+      ? "That is the restaurant's home page. Use its booking page, or confirm that tables are booked right there."
+      : `${hostname} is not a booking site we know, or this restaurant's own website. Open the link and confirm it books a table here.`,
+  };
+}
+
 /** True when we can say, on evidence, that the place takes reservations. */
 export function takesReservations(restaurant: ReservationSource): boolean {
   return restaurant.reservable === true || safeWebUrl(restaurant.reservation_url) !== null;

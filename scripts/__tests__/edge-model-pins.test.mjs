@@ -71,12 +71,38 @@ withTree({ 'r/index.ts': "const x = { model: 'claude-3-haiku-20240307' };\n" }, 
   ck('says RETIRED', r.out.includes('RETIRED'), r.out);
 });
 
+console.log('\nSonnet 4.5 and Opus 4.1 are labelled retired too');
+withTree({ 'r2/index.ts': "const a = 'claude-sonnet-4-5-20250929';\nconst b = 'claude-opus-4-1';\n" }, (r) => {
+  ck('exit 1', r.code === 1, String(r.code));
+  ck('sonnet 4.5 says RETIRED', r.out.includes('claude-sonnet-4-5-20250929  <- RETIRED'), r.out);
+  ck('opus 4.1 says RETIRED', r.out.includes('claude-opus-4-1  <- RETIRED'), r.out);
+});
+
+console.log('\nthe resolver may not fall back to a retired id');
+withTree({ '_shared/aiModel.ts': 'export const FALLBACK_MODEL = "claude-sonnet-4-5";\n' }, (r) => {
+  ck('exit 1', r.code === 1, String(r.code));
+  ck('names it as retired', r.out.includes('_shared/aiModel.ts: claude-sonnet-4-5  <- RETIRED'), r.out);
+});
+
+console.log('\nthe current ids pass in the resolver');
+withTree(
+  {
+    '_shared/aiModel.ts':
+      'export const FALLBACK_MODEL = "claude-sonnet-5-6";\n' +
+      'const O = "claude-opus-5-6";\nconst H = "claude-haiku-5-5";\n',
+  },
+  (r) => {
+    ck('exit 0', r.code === 0, r.out);
+  },
+);
+
 console.log('\nthe allowed places stay green');
 withTree(
   {
     ...clean,
-    '_shared/aiModel.ts': 'export const FALLBACK_MODEL = "claude-sonnet-5-5";\n',
-    '_shared/providerUsage.ts': 'const P = [["claude-haiku-5-5", 1]];\n',
+    '_shared/aiModel.ts': 'export const FALLBACK_MODEL = "claude-sonnet-5-6";\n',
+    // The price table keeps retired ids so old usage rows still price.
+    '_shared/providerUsage.ts': 'const P = [["claude-haiku-5-5", 1], ["claude-sonnet-4-5", 3]];\n',
     'x/handler.test.ts': 'const m = "claude-sonnet-5-5";\n',
     '_tests/y.test.ts': 'const m = "claude-opus-5-5";\n',
     'z/index.ts':

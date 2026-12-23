@@ -14,12 +14,13 @@ import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { guardAi, type QuotaClient } from "../_shared/aiQuota.ts";
 import { resolveEntitledTier } from "../_shared/entitlements.ts";
 import { openAiCostUsd } from "../_shared/providerUsage.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 // The model this function prices and records its spend against.
 const RECS_MODEL = 'gpt-4o-mini';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const supabaseKey = serviceKey();
 const openAIApiKey = Deno.env.get('OPENAI_API_KEY');
 
 serve(async (req) => {

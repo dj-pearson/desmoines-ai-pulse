@@ -38,6 +38,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const POSTURE_TEST = join(
@@ -134,7 +135,7 @@ async function main() {
   const declared = parseDeclaredPosture(readFileSync(POSTURE_TEST, 'utf8'));
 
   const res = await fetch(`${url}/storage/v1/bucket`, {
-    headers: { apikey: key, Authorization: `Bearer ${key}` },
+    headers: supabaseKeyHeaders(key),
   });
   if (!res.ok) {
     console.error(`[bucket-posture] GET /storage/v1/bucket failed: ${res.status}`);

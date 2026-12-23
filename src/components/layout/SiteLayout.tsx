@@ -106,7 +106,10 @@ export function SiteLayout({ chrome = "full" }: SiteLayoutProps) {
               own footer for its printable view. */}
           <div className={cn("print:hidden", footerOptions?.className)}>
             <Suspense fallback={null}>
-              <Footer preferredSource={footerOptions?.preferredSource ?? true} />
+              <Footer
+                preferredSource={footerOptions?.preferredSource ?? true}
+                newsletter={footerOptions?.newsletter ?? true}
+              />
             </Suspense>
           </div>
           {footerOptions?.clearanceClassName && (

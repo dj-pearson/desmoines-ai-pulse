@@ -21,6 +21,7 @@ import {
 } from "../_shared/cors.ts";
 import { checkRateLimit, addRateLimitHeaders } from "../_shared/rateLimit.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 interface KpiTile {
   key: string;
@@ -138,7 +139,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      serviceKey(),
     );
 
     // WEB-SEC-023: was a hand-rolled gate on profiles.role keyed by the row PK.

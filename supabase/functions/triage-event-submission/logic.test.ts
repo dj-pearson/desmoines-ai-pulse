@@ -6,6 +6,8 @@ import {
   buildSafetyRequest,
   buildTriagePatch,
   decideTriage,
+  publishChecked,
+  type PublishRpc,
   PUBLISH_UNAVAILABLE_REASON,
   QUALITY_DECLINE_NOTE,
   SAFETY_DECLINE_NOTE,
@@ -173,4 +175,65 @@ Deno.test('notify-event-submission: decisions need a trusted caller and read the
   const call = triage.slice(triage.indexOf("invoke('notify-event-submission'"));
   const body = call.slice(0, call.indexOf('},'));
   assert(!/adminNotes|submitterEmail|eventTitle/.test(body), 'triage passes no text for the email');
+});
+
+// --- Approved venue organizers (LEAP-003) ---
+
+const CHECKED = { id: 'x', updated_at: '2026-10-01T15:00:00.123456+00:00' };
+
+/** Answers publish_organizer_submission as given; publish_submission succeeds. */
+function fakeRpc(organizer: { data?: unknown; error?: { message: string; code?: string } }) {
+  const calls: { fn: string; args: Record<string, unknown> }[] = [];
+  const rpc: PublishRpc = (fn, args) => {
+    calls.push({ fn, args });
+    return Promise.resolve(
+      fn === 'publish_organizer_submission'
+        ? { data: organizer.data ?? null, error: organizer.error ?? null }
+        : { data: 'event-2', error: null },
+    );
+  };
+  return { rpc, calls };
+}
+
+Deno.test('an approved organizer publishes at a score that would have queued', async () => {
+  const { rpc, calls } = fakeRpc({ data: 'event-1' });
+  const r = await publishChecked(rpc, CHECKED, decideTriage(70, true, SAFE), true, SAFE);
+  assert(r.decision === 'approved' && r.direct && r.publishError === null, 'published directly');
+  assert(calls.length === 1, 'and not published a second time');
+  assert(calls[0].args.p_checked_updated_at === CHECKED.updated_at, 'pinned to the version that was checked');
+});
+
+Deno.test('anyone else keeps the score gate', async () => {
+  const mid = fakeRpc({ data: null });
+  const queued = await publishChecked(mid.rpc, CHECKED, decideTriage(70, true, SAFE), true, SAFE);
+  assert(queued.decision === 'pending' && !queued.direct, 'mid score waits for a person');
+  assert(!mid.calls.some((c) => c.fn === 'publish_submission'), 'nothing was published');
+
+  const high = fakeRpc({ data: null });
+  const auto = await publishChecked(high.rpc, CHECKED, decideTriage(95, true, SAFE), true, SAFE);
+  assert(auto.decision === 'approved' && !auto.direct, 'high score still auto-approves');
+  assert(high.calls.some((c) => c.fn === 'publish_submission'), 'through publish_submission');
+});
+
+Deno.test('an organizer does not get past a check that failed or could not run', async () => {
+  const cases: [number, boolean, SafetyVerdict, string][] = [
+    [95, true, UNSAFE, 'rejected'],
+    [95, true, UNDETERMINED, 'pending'],
+    [70, false, SAFE, 'pending'],
+    [30, true, SAFE, 'rejected'],
+  ];
+  for (const [score, dateValid, safety, expected] of cases) {
+    const { rpc, calls } = fakeRpc({ data: 'event-1' });
+    const r = await publishChecked(rpc, CHECKED, decideTriage(score, dateValid, safety), dateValid, safety);
+    assert(r.decision === expected, `score ${score} -> ${expected}, got ${r.decision}`);
+    assert(calls.length === 0, 'no publish was attempted');
+  }
+});
+
+Deno.test('before the migration is applied, triage behaves as it did', async () => {
+  const missing = { error: { message: 'Could not find the function', code: 'PGRST202' } };
+  const mid = await publishChecked(fakeRpc(missing).rpc, CHECKED, 'pending', true, SAFE);
+  assert(mid.decision === 'pending' && mid.publishError === null, 'mid score queues, with no error reason');
+  const high = await publishChecked(fakeRpc(missing).rpc, CHECKED, 'approved', true, SAFE);
+  assert(high.decision === 'approved' && high.publishError === null, 'high score publishes');
 });

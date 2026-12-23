@@ -58,7 +58,7 @@ A native Swift/SwiftUI iOS app for discovering events, restaurants, and attracti
 6. **Add SPM dependency**:
    - File > Add Package Dependencies
    - URL: `https://github.com/supabase-community/supabase-swift`
-   - Version: `2.0.0` or later
+   - Version: `2.53.0` or later
 
 7. **Configure Info.plist** - Add these keys:
    - `SUPABASE_URL` = your Supabase project URL
@@ -128,7 +128,7 @@ ios/DesMoinesInsider/
 |----------|--------|-----|
 | **UI Framework** | SwiftUI | Modern, declarative, less code |
 | **Minimum iOS** | 17.0 | `@Observable` macro, better MapKit |
-| **Backend SDK** | supabase-swift 2.x | Official Supabase SDK |
+| **Backend SDK** | supabase-swift 2.53+ | Official Supabase SDK |
 | **Maps** | MapKit | Native, no third-party dependency |
 | **Auth** | Supabase Auth + Apple Sign-In | Matches web app, App Store requirement |
 | **State** | `@Observable` + async/await | Clean, modern Swift concurrency |

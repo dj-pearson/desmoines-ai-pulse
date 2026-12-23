@@ -7,27 +7,92 @@
 // themselves on the push to main (deploy-edge-functions.yml), Cloudflare Pages
 // builds the site from main, and store builds are started by hand.
 //
+// It also decides the version a PR into main releases (releaseVersionFor), for
+// both the check on the open PR (scripts/check-release-title.mjs) and the tag
+// made after the merge (release-tag.yml), so the two cannot disagree.
+//
 // Pure functions. scripts/release.mjs feeds them git output;
-// scripts/__tests__/release.test.mjs runs them on fixtures.
+// scripts/__tests__/release.test.mjs and release-title.test.mjs run them on
+// fixtures.
 
 /** With no v* tag yet, the first release. */
 export const FIRST_VERSION = '1.0.0';
 
 const SEMVER_TAG = /^v(\d+)\.(\d+)\.(\d+)$/;
 
-/** The highest vX.Y.Z tag, bumped. `tags` is a list of tag names. */
-export function nextVersion(tags, bump = 'patch') {
-  const versions = tags
+const compareVersions = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+/** The highest vX.Y.Z tag as [major, minor, patch], or undefined with none. */
+function latestVersion(tags) {
+  return tags
     .map((t) => SEMVER_TAG.exec(t.trim()))
     .filter(Boolean)
     .map((m) => m.slice(1).map(Number))
-    .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
-  const latest = versions.at(-1);
+    .sort(compareVersions)
+    .at(-1);
+}
+
+/** The highest vX.Y.Z tag, bumped. `tags` is a list of tag names. */
+export function nextVersion(tags, bump = 'patch') {
+  const latest = latestVersion(tags);
   if (!latest) return FIRST_VERSION;
   const [maj, min, pat] = latest;
   if (bump === 'major') return `${maj + 1}.0.0`;
   if (bump === 'minor') return `${maj}.${min + 1}.0`;
   return `${maj}.${min}.${pat + 1}`;
+}
+
+const RELEASE_TITLE = /^Release v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+/**
+ * [major, minor, patch] from a title that is exactly "Release vX.Y.Z", else
+ * null. Exact on purpose: a hotfix titled "pin supabase-js 2.45.0" names a
+ * dependency's version, not ours.
+ */
+export function parseReleaseTitle(title) {
+  const m = RELEASE_TITLE.exec(title.trim());
+  return m ? m.slice(1).map(Number) : null;
+}
+
+/**
+ * What merging a PR into main releases. `head` is the PR's branch, `tags` the
+ * repo's tag names. Returns one of:
+ *   { release: false }                 not develop, release/* or hotfix/*
+ *   { release: true, tag }             the tag the merge gets
+ *   { release: true, error, retitle }  why it can't be tagged, and a title that can
+ *
+ * develop and release/* must name their version. A hotfix is a patch release:
+ * it may leave the version out and get the latest tag's next patch, or name a
+ * patch above it. With no tag yet there is nothing to bump, so it names one too.
+ */
+export function releaseVersionFor({ title, head, tags }) {
+  const hotfix = head.startsWith('hotfix/');
+  if (!hotfix && head !== 'develop' && !head.startsWith('release/')) return { release: false };
+
+  const latest = latestVersion(tags);
+  const named = parseReleaseTitle(title);
+  const usable = (v) =>
+    !latest || (compareVersions(v, latest) > 0 && (!hotfix || (v[0] === latest[0] && v[1] === latest[1])));
+  // Keep the version the author meant when only the wording is off
+  // ("Release 1.4.0"); otherwise the next patch.
+  const loose = /^\s*release\b/i.test(title) ? /(\d+)\.(\d+)\.(\d+)/.exec(title)?.slice(1).map(Number) : null;
+  const retitle = `Release v${loose && usable(loose) ? loose.join('.') : nextVersion(tags)}`;
+  const fail = (error) => ({ release: true, error, retitle });
+
+  if (!named) {
+    if (hotfix && latest && !/^\s*release\b/i.test(title)) return { release: true, tag: `v${nextVersion(tags)}` };
+    return fail(
+      hotfix && !latest
+        ? `the title "${title}" names no version and the repo has no v* tag to bump`
+        : `the title "${title}" is not "Release vX.Y.Z"`,
+    );
+  }
+
+  const tag = `v${named.join('.')}`;
+  if (usable(named)) return { release: true, tag };
+  if (tags.some((t) => t.trim() === tag)) return fail(`${tag} is already tagged`);
+  if (compareVersions(named, latest) <= 0) return fail(`${tag} is not above the latest tag v${latest.join('.')}`);
+  return fail(`${tag} is not a patch of v${latest.join('.')}, and a hotfix is a patch release`);
 }
 
 /** Migration files ADDED in the range (`git diff --name-status` lines). */

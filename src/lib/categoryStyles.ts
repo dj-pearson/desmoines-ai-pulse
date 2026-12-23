@@ -97,6 +97,7 @@ export const STATUS_BADGE = {
   closingSoon: "bg-amber-700 text-white",
   open: "bg-emerald-700 text-white",
   free: "bg-emerald-700 text-white",
+  calledOff: "bg-red-700 text-white",
 } as const;
 
 /** Legacy alias (pre-merge name). */

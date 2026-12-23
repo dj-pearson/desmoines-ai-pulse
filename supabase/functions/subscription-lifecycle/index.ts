@@ -31,6 +31,7 @@ import {
   type LifecycleAction,
   type LifecycleRow,
 } from './policy.ts';
+import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 // deno-lint-ignore no-explicit-any
 type Supa = any;
@@ -169,7 +170,7 @@ Deno.serve(async (req) => {
   if (authFailure) return authFailure;
 
   const url = Deno.env.get('SUPABASE_URL')!;
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceKey = resolveServiceKey();
   const supabase: Supa = createClient(url, serviceKey);
 
   const stripeKey = Deno.env.get('STRIPE_SECRET_KEY');

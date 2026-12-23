@@ -143,6 +143,41 @@ export function venueImageForVenueText(
   return { venueName: match.venue.name, imageUrl: match.venue.image_url };
 }
 
+const isOrUnder = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
+
+/**
+ * PURE. May an image that came from this source be copied into our Storage?
+ *
+ * Not SeatGeek's (WEB-BE-084). Its API terms (https://seatgeek.com/api-terms,
+ * read 2026-12-21 through search excerpts because the page refuses automated
+ * fetches) bar using the APIs to "systematically download and/or store SeatGeek
+ * Materials", and fetchAndStoreImage does exactly that. Checked on both the
+ * listing and the image host, so a page scrape of a SeatGeek listing cannot
+ * bring one in either.
+ */
+export function mayStoreSourceImage(...urls: Array<string | null | undefined>): boolean {
+  return !urls.some((url) => {
+    if (!url) return false;
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      return isOrUnder(host, "seatgeek.com") || isOrUnder(host, "seatgeekimages.com");
+    } catch {
+      return false;
+    }
+  });
+}
+
+export type ImageChoice = "venue_default" | "source_image" | "none";
+
+/** PURE. Which image a row ended up with, for the run ledger. */
+export function imageChoice(
+  resolved: { skipFetch: boolean },
+  storedUrl: string | null | undefined,
+): ImageChoice {
+  if (!storedUrl) return "none";
+  return resolved.skipFetch ? "venue_default" : "source_image";
+}
+
 /**
  * The whole decision in one call, for an ingest path deciding what to do with a
  * scraped item.
@@ -152,7 +187,8 @@ export function venueImageForVenueText(
  * and then dedupe", but "do not download it".
  *
  * Order: the venue the SOURCE belongs to (a single-venue site), then the venue
- * the EVENT names (any site, aggregators included), then the scraped image.
+ * the EVENT names (any site, aggregators included), then the scraped image where
+ * the source allows a copy.
  */
 export async function resolveEventImage(
   supabase: Client,
@@ -172,5 +208,6 @@ export async function resolveEventImage(
       return { imageUrl: byEventVenue.imageUrl, skipFetch: true, venueName: byEventVenue.venueName };
     }
   }
-  return { imageUrl: args.scrapedImageUrl ?? null, skipFetch: false, venueName: sourceVenue };
+  const scraped = mayStoreSourceImage(args.sourceUrl, args.scrapedImageUrl) ? args.scrapedImageUrl : null;
+  return { imageUrl: scraped ?? null, skipFetch: false, venueName: sourceVenue };
 }

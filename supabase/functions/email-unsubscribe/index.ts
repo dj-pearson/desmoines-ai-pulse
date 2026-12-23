@@ -16,10 +16,11 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { getSiteUrl } from "../_shared/siteUrl.ts";
 import { handleUnsubscribe } from "./handler.ts";
+import { publicKey } from "../_shared/supabaseKeys.ts";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
-  Deno.env.get("SUPABASE_ANON_KEY") ?? "",
+  publicKey(),
   { auth: { persistSession: false } },
 );
 

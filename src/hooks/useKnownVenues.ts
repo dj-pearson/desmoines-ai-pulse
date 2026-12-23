@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/lib/toast";
+import { matchKnownVenue } from "../../supabase/functions/_shared/venueMatch.ts";
 
 export interface KnownVenue {
   id: string;
@@ -224,45 +225,15 @@ export function useFindMatchingVenue() {
   });
 }
 
-// Client-side venue matching (faster, uses cached data)
+// Client-side venue matching (faster, uses cached data). The rule is the
+// scrapers' own: a caller copies the venue's address and pin onto the event, so
+// a looser match here would undo what WEB-BE-039 fixed there.
 export function useVenueMatcher() {
   const { data: venues } = useKnownVenues();
 
   const findVenue = useCallback((venueText: string): KnownVenue | null => {
     if (!venues || !venueText) return null;
-
-    const searchText = venueText.toLowerCase().trim();
-
-    // First try exact match on name
-    let match = venues.find(
-      (v) => v.name.toLowerCase() === searchText
-    );
-    if (match) return match;
-
-    // Then try alias match
-    match = venues.find((v) =>
-      v.aliases?.some((alias) => alias.toLowerCase() === searchText)
-    );
-    if (match) return match;
-
-    // Try partial match on name
-    match = venues.find(
-      (v) =>
-        v.name.toLowerCase().includes(searchText) ||
-        searchText.includes(v.name.toLowerCase())
-    );
-    if (match) return match;
-
-    // Try partial match on aliases
-    match = venues.find((v) =>
-      v.aliases?.some(
-        (alias) =>
-          alias.toLowerCase().includes(searchText) ||
-          searchText.includes(alias.toLowerCase())
-      )
-    );
-
-    return match || null;
+    return matchKnownVenue(venueText, venues)?.venue ?? null;
   }, [venues]);
 
   const getAutoFillData = useCallback((venue: KnownVenue) => {

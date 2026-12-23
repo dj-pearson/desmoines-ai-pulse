@@ -37,6 +37,7 @@ import { NewsletterSignup } from "@/components/NewsletterSignup";
 import { useAuthFlags } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { handleError } from "@/lib/errorHandler";
+import { sendGa4Conversion } from "@/lib/ga4Events";
 import { AlertCircle, CheckCircle2, Loader2, MailCheck } from "lucide-react";
 
 type Status = "loading" | "success" | "already" | "invalid" | "error";
@@ -116,6 +117,7 @@ export default function NewsletterConfirm() {
         // The consent record is written by the RPC, inside the same transaction
         // as the status change. Logging it again from here would double-count
         // the one event the audit trail exists to count once.
+        if (!row.already_confirmed) sendGa4Conversion("generate_lead", { lead_source: "newsletter" });
         setStatus(row.already_confirmed ? "already" : "success");
       } catch (err) {
         if (cancelled) return;

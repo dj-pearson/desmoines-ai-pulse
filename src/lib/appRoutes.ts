@@ -23,7 +23,7 @@ export const APP_ROUTE_PATTERNS: readonly string[] = [
   "/admin/attractions", "/admin/playgrounds", "/admin/social", "/admin/email", "/admin/deals",
   "/admin/guides", "/admin/itineraries", "/admin/meeting-venues", "/admin/venue-pages", "/admin/trails", "/admin/teams", "/admin/partnerships",
   "/admin/feedback", "/admin/trending", "/admin/event-submissions", "/admin/business-claims",
-  "/admin/closure-reviews", "/admin/articles/new", "/admin/articles/edit/:id", "/admin/cms",
+  "/admin/closure-reviews", "/admin/restaurant-candidates", "/admin/articles/new", "/admin/articles/edit/:id", "/admin/cms",
   "/admin/campaigns", "/admin/campaigns/:campaignId", "/admin/refunds",
   "/tools/event-promotion-planner", "/affiliate-disclosure", "/cookie-policy", "/dmca",
   "/acceptable-use", "/advertising-policies", "/dpa", "/unsubscribe", "/newsletter/confirm",
@@ -44,7 +44,8 @@ export const APP_ROUTE_PATTERNS: readonly string[] = [
   "/privacy-policy", "/terms", "/accessibility", "/account/delete", "/contact", "/about",
   "/best-of", "/best-of/:category", "/whats-new", "/getting-around", "/visitors-guide",
   "/group-travel", "/guides/:slug", "/music", "/music/venues/:slug", "/sports", "/sports/:slug",
-  "/outdoors", "/outdoors/:slug", "/breweries", "/things-to-do",
+  "/outdoors", "/outdoors/:slug", "/breweries", "/things-to-do", "/trips/shared/:code",
+  "/in/:code",
 ];
 
 /** The routes App.tsx hands to PseoRoutePage: a page only when a published row exists. */

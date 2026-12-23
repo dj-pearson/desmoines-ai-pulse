@@ -13,6 +13,7 @@ import {
   restaurantPromotionRefusal,
 } from "../_shared/sponsoredPickFilters.ts";
 import { getAIConfig, buildClaudeRequest, getClaudeHeaders, getAnthropicApiKey, extractClaudeText } from "../_shared/aiConfig.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -221,7 +222,7 @@ serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabaseServiceKey = serviceKey();
     const claudeApiKey = getAnthropicApiKey();
 
     if (!claudeApiKey) {
@@ -854,7 +855,7 @@ Link: ${contentUrl}
 Make it detailed and engaging for Facebook/LinkedIn. Include compelling details, storytelling elements, and a strong call to action.`;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabaseServiceKey = serviceKey();
   
   // Generate short post
   const config = await getAIConfig(supabaseUrl, supabaseServiceKey);

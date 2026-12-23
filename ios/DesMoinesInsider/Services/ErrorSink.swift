@@ -41,7 +41,10 @@ enum ErrorSink {
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(anonKey, forHTTPHeaderField: "apikey")
-        request.setValue("Bearer \(anonKey)", forHTTPHeaderField: "Authorization")
+        // A publishable key (sb_publishable_...) is not a JWT and goes on apikey only.
+        if !anonKey.hasPrefix("sb_") {
+            request.setValue("Bearer \(anonKey)", forHTTPHeaderField: "Authorization")
+        }
 
         do {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)

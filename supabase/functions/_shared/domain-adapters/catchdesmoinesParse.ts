@@ -17,7 +17,9 @@
 
 import type { AdapterEvent } from "./types.ts";
 import { categoryForEventType } from "./catchdesmoinesCategory.ts";
+import { schemaEventStatus } from "../eventStatus.ts";
 import { priceFromOffers } from "../jsonLdOffers.ts";
+import { CATCH_EVENT_PATH, isDeniedSourceUrl, visitWebsiteHrefs } from "../sourceLinks.ts";
 
 export interface SchemaOrgEvent {
   "@type"?: string | string[];
@@ -30,6 +32,7 @@ export interface SchemaOrgEvent {
   location?: unknown;
   offers?: unknown;
   isAccessibleForFree?: unknown;
+  eventStatus?: unknown;
 }
 
 interface SchemaOrgPlace {
@@ -178,23 +181,6 @@ export function parseDateTime(raw: string | undefined): string | null {
   return `${date} ${m[2]}:${ss}`;
 }
 
-export const EXCLUDED_DOMAINS = [
-  "catchdesmoines.com",
-  "simpleview",
-  "facebook.com",
-  "twitter.com",
-  "x.com",
-  "instagram.com",
-  "youtube.com",
-  "vimeo.com",
-  "google.com",
-  "googleapis.com",
-  "googletagmanager.com",
-  "gstatic.com",
-  "doubleclick.net",
-  "cloudflare.com",
-];
-
 export function normalizeUrl(
   href: string | null | undefined,
   base: string,
@@ -210,20 +196,18 @@ export function normalizeUrl(
     }
   }
   if (!/^https?:\/\//i.test(url)) return null;
-  let host: string;
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return null;
-  }
-  // "simpleview" is a substring match (its CDN hosts vary); every other entry
-  // is a real domain and matches only itself or a subdomain, so "x.com" does
-  // not exclude dropbox.com.
-  if (host.includes("simpleview")) return null;
-  if (EXCLUDED_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) {
-    return null;
-  }
+  // Social, tracking and consent vendors: _shared/sourceLinkDenyList.json.
+  if (isDeniedSourceUrl(url)) return null;
   return url;
+}
+
+/** The "Visit Website" button's link, or null when the page has none we accept. */
+export function extractVisitWebsiteUrl(html: string, eventUrl: string): string | null {
+  for (const href of visitWebsiteHrefs(html)) {
+    const normalized = normalizeUrl(href, eventUrl);
+    if (normalized) return normalized;
+  }
+  return null;
 }
 
 /**
@@ -277,6 +261,7 @@ export function toAdapterEvent(
 
   const place = firstPlace(ev.location);
   const venue = place?.name?.trim() || "TBD";
+  const event_status = schemaEventStatus(ev.eventStatus);
   const type = Array.isArray(ev["@type"]) ? ev["@type"].find((t) => typeof t === "string") : ev["@type"];
 
   return {
@@ -290,10 +275,11 @@ export function toAdapterEvent(
     source_url: externalUrl ?? detailUrl,
     image_url: extractImage(ev.image) ?? extractOgImage(html),
     ...placeCoordinates(place),
+    ...(event_status ? { event_status } : {}),
   };
 }
 
-const DETAIL_ID_RE = /catchdesmoines\.com\/event\/[a-z0-9-]+\/(\d+)\/?(?:[?#].*)?$/i;
+const DETAIL_ID_RE = new RegExp(`catchdesmoines\\.com${CATCH_EVENT_PATH}\\/?(?:[?#].*)?$`, "i");
 
 /**
  * The Simpleview listing id in a Catch Des Moines detail URL
@@ -305,7 +291,7 @@ const DETAIL_ID_RE = /catchdesmoines\.com\/event\/[a-z0-9-]+\/(\d+)\/?(?:[?#].*)
 export function catchDetailId(url: string | null | undefined): string | null {
   if (!url) return null;
   const m = DETAIL_ID_RE.exec(url.trim());
-  return m ? m[1] : null;
+  return m ? m[2] : null;
 }
 
 /**

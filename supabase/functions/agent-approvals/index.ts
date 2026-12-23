@@ -30,6 +30,7 @@ import "../_shared/billingExecutors.ts";
 import "../_shared/outreachExecutors.ts";
 import { createAgentTask } from "../_shared/agentTasks.ts";
 import { runJob } from "../_shared/jobRunner.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -63,7 +64,7 @@ Deno.serve(async (req) => {
 
   const supabase: Client = createClient(
     Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    serviceKey(),
   );
 
   const body = await req.json().catch(() => ({}));

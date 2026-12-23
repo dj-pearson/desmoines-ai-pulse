@@ -378,5 +378,11 @@ test.describe('/stay/:slug pass 2', () => {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     // Hotel detail does not mount BackToTop (WEB-UX-102 notes it).
     await expectStickyBarUncovered(page, { expectBackToTop: false });
+
+    // An affiliate booking link makes the bar one line taller (WEB-FEAT-021).
+    await installHotels(page, [hotel(0, { affiliate_url: AWIN_HILTON })]);
+    await page.reload();
+    await expect(page.getByRole('toolbar', { name: 'Quick actions' }).getByText('Affiliate link')).toBeVisible();
+    await expectStickyBarUncovered(page, { expectBackToTop: false });
   });
 });

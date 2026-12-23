@@ -35,6 +35,7 @@
 import { markdownToPlainText } from "@/lib/aiText";
 import { BRAND } from "@/lib/brandConfig";
 import { parseEventPrice } from "@/lib/eventOffers";
+import { eventStatusLabel, eventStatusOf } from "@/lib/eventStatus";
 import { eventEnd, eventTiming } from "@/lib/eventTiming";
 import { formatEventPart, formatInCentralTime, hasSpecificTime } from "@/lib/timezone";
 import type { Event } from "@/lib/types";
@@ -48,6 +49,7 @@ export const EVENT_DESCRIPTION_BUDGET = 155;
 type EventLike = Pick<
   Event,
   | "title"
+  | "event_status"
   | "date"
   | "location"
   | "venue"
@@ -72,6 +74,21 @@ function clip(text: string, max: number): string {
   const lastSpace = cut.lastIndexOf(" ");
   const base = lastSpace > room * 0.6 ? cut.slice(0, lastSpace) : cut;
   return `${base.replace(/[\s,;:.-]+$/, "")}...`;
+}
+
+/**
+ * clip(), but a name written "Series: Show" keeps the show. Two shows of one
+ * series on one night otherwise clip to the same page title, and the series
+ * name alone does not say which of them the page is for.
+ */
+function clipName(name: string, max: number): string {
+  const t = name.trim().replace(/\s+/g, " ");
+  const colon = t.lastIndexOf(": ");
+  if (t.length <= max || colon < 0) return clip(t, max);
+  const show = t.slice(colon);
+  const room = max - show.length;
+  // Under 15 characters the series is no longer recognisable.
+  return room < 15 ? clip(t, max) : `${clip(t.slice(0, colon), room)}${show}`;
 }
 
 /** The row's own city, or null. Never the brand city: see SEO-007. */
@@ -145,9 +162,9 @@ export function eventPageTitle(event: EventLike): string {
 
   // The name alone is too long. Keep the date, which is what separates this
   // page from last year's edition of the same event, and clip the name.
-  if (!date) return clip(title, EVENT_TITLE_BUDGET);
+  if (!date) return clipName(title, EVENT_TITLE_BUDGET);
   const suffix = ` - ${date}`;
-  return `${clip(title, EVENT_TITLE_BUDGET - suffix.length)}${suffix}`;
+  return `${clipName(title, EVENT_TITLE_BUDGET - suffix.length)}${suffix}`;
 }
 
 /**
@@ -192,6 +209,9 @@ export function eventSummary(event: EventLike, now: Date = new Date()): string {
 
   const timing = eventTiming(event, now);
   const where = venue ? ` at ${venue} ${inPlace(event)}` : ` ${inPlace(event)}`;
+
+  const calledOff = eventStatusLabel(eventStatusOf(event));
+  if (calledOff) return `${title}${date ? `, planned for ${date}` : ""}${where}, has been ${calledOff.toLowerCase()}.`;
 
   let first: string;
   if (timing.isOver) {

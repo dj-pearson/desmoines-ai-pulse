@@ -5,9 +5,10 @@ import { handleCors, addCorsHeaders } from "../_shared/cors.ts";
 import { checkRateLimit, addRateLimitHeaders } from "../_shared/rateLimit.ts";
 import { validateQueryParams } from "../_shared/validation.ts";
 import { applyEventListFilters, applyEventVisibility } from "./listQuery.ts";
+import { publicKey } from "../_shared/supabaseKeys.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-const supabaseKey = Deno.env.get("SUPABASE_ANON_KEY")!;
+const supabaseKey = publicKey();
 
 
 /**

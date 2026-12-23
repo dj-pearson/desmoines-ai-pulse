@@ -4,9 +4,10 @@
  *
  *   deno test --allow-env --allow-read --allow-net supabase/functions/_shared/aiModel.test.ts
  *
- * Production runs DEFAULT_AI_MODEL=claude-sonnet-5-5 and
- * LIGHTWEIGHT_AI_MODEL=claude-haiku-5-5. Both reject sampling params, budget
- * thinking and prefill, and both think by default, so both ids are covered.
+ * The code targets DEFAULT_AI_MODEL=claude-sonnet-5-6 and
+ * LIGHTWEIGHT_AI_MODEL=claude-haiku-5-5 (production ran claude-sonnet-5-5
+ * before). All reject sampling params, budget thinking and prefill, and all
+ * think by default, so each id is covered.
  * claude-haiku-4-5 and claude-sonnet-4-6 stand for the legacy models that
  * still take sampling params.
  *
@@ -60,9 +61,14 @@ Deno.test("DEFAULT_AI_MODEL unset: the fallback constant, logged exactly once", 
 });
 
 Deno.test("DEFAULT_AI_MODEL set: it wins, trimmed", () => {
-  withEnv({ DEFAULT_AI_MODEL: "  claude-sonnet-5-5 \n", LIGHTWEIGHT_AI_MODEL: undefined }, () => {
-    assertEquals(defaultModel(), "claude-sonnet-5-5");
+  withEnv({ DEFAULT_AI_MODEL: "  claude-sonnet-5-6 \n", LIGHTWEIGHT_AI_MODEL: undefined }, () => {
+    assertEquals(defaultModel(), "claude-sonnet-5-6");
   });
+});
+
+Deno.test("the fallback is a current Sonnet, not a retired id", () => {
+  assertEquals(FALLBACK_MODEL, "claude-sonnet-5-6");
+  assert(!isLegacyModel(FALLBACK_MODEL));
 });
 
 Deno.test("an empty DEFAULT_AI_MODEL is unset, not an empty model id", () => {
@@ -72,15 +78,15 @@ Deno.test("an empty DEFAULT_AI_MODEL is unset, not an empty model id", () => {
 });
 
 Deno.test("LIGHTWEIGHT_AI_MODEL unset falls back to DEFAULT_AI_MODEL", () => {
-  withEnv({ DEFAULT_AI_MODEL: "claude-opus-5-5", LIGHTWEIGHT_AI_MODEL: undefined }, () => {
-    assertEquals(lightweightModel(), "claude-opus-5-5");
+  withEnv({ DEFAULT_AI_MODEL: "claude-opus-5-6", LIGHTWEIGHT_AI_MODEL: undefined }, () => {
+    assertEquals(lightweightModel(), "claude-opus-5-6");
   });
 });
 
 Deno.test("LIGHTWEIGHT_AI_MODEL set wins for lightweight calls only", () => {
-  withEnv({ DEFAULT_AI_MODEL: "claude-sonnet-5-5", LIGHTWEIGHT_AI_MODEL: "claude-haiku-5-5" }, () => {
+  withEnv({ DEFAULT_AI_MODEL: "claude-sonnet-5-6", LIGHTWEIGHT_AI_MODEL: "claude-haiku-5-5" }, () => {
     assertEquals(lightweightModel(), "claude-haiku-5-5");
-    assertEquals(defaultModel(), "claude-sonnet-5-5");
+    assertEquals(defaultModel(), "claude-sonnet-5-6");
   });
 });
 
@@ -94,7 +100,7 @@ const sampled = (model: string) => ({
 });
 
 Deno.test("sampling params are dropped for current models (both production models)", () => {
-  for (const model of ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-5", "claude-fable-5-1"]) {
+  for (const model of ["claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-5", "claude-fable-5-1"]) {
     const out = shapeClaudeRequest(sampled(model));
     assert(!("temperature" in out), `${model} kept temperature`);
     assert(!("top_p" in out), `${model} kept top_p`);
@@ -129,7 +135,7 @@ Deno.test("the input body is not modified", () => {
 });
 
 Deno.test("budget_tokens and disabled thinking are never sent; adaptive is kept", () => {
-  for (const model of ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-4-5"]) {
+  for (const model of ["claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-haiku-4-5"]) {
     const a = shapeClaudeRequest({ ...sampled(model), thinking: { type: "enabled", budget_tokens: 2000 } });
     assert(!("thinking" in a), `${model} kept enabled thinking`);
     const b = shapeClaudeRequest({ ...sampled(model), thinking: { type: "disabled" } });
@@ -137,6 +143,15 @@ Deno.test("budget_tokens and disabled thinking are never sent; adaptive is kept"
   }
   const c = shapeClaudeRequest({ ...sampled("claude-sonnet-5-5"), thinking: { type: "adaptive" } });
   assertEquals(c.thinking, { type: "adaptive" });
+  const c56 = shapeClaudeRequest({ ...sampled("claude-opus-5-6"), thinking: { type: "adaptive" } });
+  assertEquals(c56.thinking, { type: "adaptive" });
+});
+
+Deno.test("Sonnet 5.6 / Opus 5.6: between_tools thinking is dropped (a 400 there)", () => {
+  for (const model of ["claude-sonnet-5-6", "claude-opus-5-6"]) {
+    const out = shapeClaudeRequest({ ...sampled(model), thinking: { type: "between_tools" } });
+    assert(!("thinking" in out), `${model} kept between_tools thinking`);
+  }
 });
 
 Deno.test("effort is never sent to Haiku 4.5, and is kept for current models incl. Haiku 5.5", () => {
@@ -185,6 +200,8 @@ Deno.test("assistant prefill throws on both production models and 4.6, passes on
     max_tokens: 100,
     messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "{" }],
   });
+  assertThrows(() => shapeClaudeRequest(prefill("claude-sonnet-5-6")), ClaudeRequestShapeError);
+  assertThrows(() => shapeClaudeRequest(prefill("claude-opus-5-6")), ClaudeRequestShapeError);
   assertThrows(() => shapeClaudeRequest(prefill("claude-sonnet-5-5")), ClaudeRequestShapeError);
   assertThrows(() => shapeClaudeRequest(prefill("claude-haiku-5-5")), ClaudeRequestShapeError);
   assertThrows(() => shapeClaudeRequest(prefill("claude-sonnet-4-6")), ClaudeRequestShapeError);
@@ -195,6 +212,9 @@ Deno.test("forced tool_choice throws on current models; toolChoiceFor picks per 
   const forced = (model: string, tool_choice: unknown) => ({ model, max_tokens: 100, messages: [], tool_choice });
   assertThrows(() => shapeClaudeRequest(forced("claude-sonnet-5-5", { type: "tool", name: "x" })), ClaudeRequestShapeError);
   assertThrows(() => shapeClaudeRequest(forced("claude-opus-5-5", { type: "any" })), ClaudeRequestShapeError);
+  assertThrows(() => shapeClaudeRequest(forced("claude-sonnet-5-6", { type: "tool", name: "x" })), ClaudeRequestShapeError);
+  assertThrows(() => shapeClaudeRequest(forced("claude-opus-5-6", { type: "any" })), ClaudeRequestShapeError);
+  assertEquals(toolChoiceFor("claude-sonnet-5-6", "record_menu"), { type: "auto" });
   shapeClaudeRequest(forced("claude-haiku-4-5", { type: "tool", name: "x" }));
   shapeClaudeRequest(forced("claude-sonnet-5-5", { type: "auto" }));
   assertEquals(toolChoiceFor("claude-sonnet-5-5", "record_menu"), { type: "auto" });

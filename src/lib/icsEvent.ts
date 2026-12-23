@@ -34,6 +34,7 @@
 import { markdownToPlainText } from './aiText';
 import { BRAND } from './brandConfig';
 import { DEFAULT_EVENT_HOURS, eventEnd } from './eventTiming';
+import { eventStatusLabel, eventStatusOf, splitTitleStatus, type EventStatus } from './eventStatus';
 import { createEventSlugWithCentralTime, hasSpecificTime } from './timezone';
 
 export interface IcsEventInput {
@@ -56,6 +57,8 @@ export interface IcsEventInput {
    * through the Central day of `event_end_utc` when that is a later day.
    */
   allDay?: boolean;
+  /** Cancelled or postponed (WEB-BE-082). Absent means the event is on. */
+  status?: EventStatus;
 }
 
 /**
@@ -113,6 +116,22 @@ export function nextIcsDateOnly(yyyymmdd: string): string {
   const next = new Date(Date.UTC(year, month - 1, day + 1));
   return next.toISOString().slice(0, 10).replace(/-/g, '');
 }
+
+/**
+ * The entry's title, saying so first when the event is off ("CANCELLED: X").
+ * STATUS alone is not enough: some calendars show a cancelled entry unchanged.
+ */
+function entryTitle(event: IcsEventInput): string {
+  const label = eventStatusLabel(event.status ?? 'scheduled');
+  return label ? `${label.toUpperCase()}: ${splitTitleStatus(event.title).title}` : event.title;
+}
+
+/** RFC 5545 has no "postponed"; TENTATIVE is its word for a date that may not hold. */
+const ICS_STATUS: Record<EventStatus, string> = {
+  scheduled: 'CONFIRMED',
+  cancelled: 'CANCELLED',
+  postponed: 'TENTATIVE',
+};
 
 /** Strip HTML so a description does not carry markup into a calendar entry. */
 function stripHtml(text: string): string {
@@ -208,7 +227,8 @@ function veventLines(event: IcsEventInput, options: VeventOptions = {}): string[
   const start = resolveStart(event);
   if (Number.isNaN(start.getTime())) return null;
   const end = resolveEnd(event, start);
-  const alarm = options.alarm ?? true;
+  const status = event.status ?? 'scheduled';
+  const alarm = (options.alarm ?? true) && status === 'scheduled';
 
   const description = event.description ? escapeIcsText(stripHtml(event.description)) : '';
   const location = event.venue || event.location || '';
@@ -228,12 +248,13 @@ function veventLines(event: IcsEventInput, options: VeventOptions = {}): string[
     `UID:${event.id}@desmoinesinsider.com`,
     `DTSTAMP:${formatIcsDate(options.stamp ?? new Date())}`,
     ...timing,
-    `SUMMARY:${escapeIcsText(event.title)}`,
+    `SUMMARY:${escapeIcsText(entryTitle(event))}`,
     description ? `DESCRIPTION:${description}` : '',
     location ? `LOCATION:${escapeIcsText(location)}` : '',
     `URL:${eventUrl(event)}`,
-    'STATUS:CONFIRMED',
-    'SEQUENCE:0',
+    `STATUS:${ICS_STATUS[status]}`,
+    // A client that already has the entry applies the change on a higher number.
+    `SEQUENCE:${status === 'scheduled' ? 0 : 1}`,
     ...(alarm
       ? [
           'BEGIN:VALARM',
@@ -308,7 +329,7 @@ export function googleCalendarUrl(event: IcsEventInput): string | null {
   // a URL and is deliberately not applied.
   const params = new URLSearchParams({
     action: 'TEMPLATE',
-    text: event.title,
+    text: entryTitle(event),
     // Google uses bare YYYYMMDD for all-day, with the same exclusive end.
     dates: event.allDay
       ? `${formatIcsDateOnly(start)}/${allDayEndDate(start, event)}`
@@ -350,7 +371,7 @@ export function outlookCalendarUrl(event: IcsEventInput): string | null {
   const params = new URLSearchParams({
     path: '/calendar/action/compose',
     rru: 'addevent',
-    subject: event.title,
+    subject: entryTitle(event),
     ...timing,
     body: event.description ? stripHtml(event.description) : '',
     location: event.venue || event.location || '',
@@ -385,6 +406,7 @@ export function toIcsEvent(row: {
   end_date?: string | null;
   time_tbd?: boolean | null;
   source_url?: string | null;
+  event_status?: string | null;
 }): IcsEventInput {
   const date = row.date instanceof Date ? row.date.toISOString() : row.date;
   const timingRow = { ...row, date };
@@ -403,5 +425,6 @@ export function toIcsEvent(row: {
     event_start_utc: row.event_start_utc ?? undefined,
     event_end_utc: end ? end.toISOString() : undefined,
     allDay: !hasSpecificTime(timingRow),
+    status: eventStatusOf(row),
   };
 }

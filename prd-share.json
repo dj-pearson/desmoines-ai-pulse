@@ -1,0 +1,167 @@
+{
+  "project": "Des Moines Insider - Shareability and referral loops",
+  "branchName": "claude/brave-brown-1h2wcu",
+  "description": "Make events, places and plans worth sharing, and make every share measurable and credited. Found 2026-12-20: (1) src/lib/shareLinks.ts builds share URLs with no utm_* and no sharer ref, so a share-driven visit reads as direct traffic and the sharer gets no referral credit, although useReferralCapture already honours ?ref= on any page; (2) the trip planner's Share button is hidden (TRIP_SHARE_AVAILABLE = false in src/lib/tripPlannerStatus.ts) because /trips/shared/:code was never built, and the trip_plans/trip_plan_items SELECT policies are TO authenticated, so a logged-out friend could not read a shared plan even with the route; (3) nothing gives a friend a reason to come back (no RSVP, no copy-this-plan); (4) shares are not recorded server-side, so there is no count to show and no admin view. CONSTRAINTS FOR EVERY STORY: CLAUDE.md backward compatibility (additive migrations only; no edge function request/response tightening); migrations use the exact filename given in the story so parallel work cannot collide and npm run check-migration-order passes; console.* behind import.meta.env.DEV; storage via @/lib/safeStorage; errors via @/lib/errorHandler; a new spec must be added to a CI lane or npm run check-e2e-lanes fails. Stories marked DECISION need the owner; do not implement them.",
+  "userStories": [
+    {
+      "id": "WEB-SHARE-001",
+      "title": "Attribute every share: utm tags plus the sharer's referral code on shared links",
+      "description": "As the owner, I need a visit that came from a share to be counted as one, and the person who shared it to get referral credit, so I can see whether sharing grows the site.",
+      "acceptanceCriteria": [
+        "buildShareUrls in src/lib/shareLinks.ts appends utm_source=share, utm_medium=<platform> (facebook, x, linkedin, whatsapp, email, sms, copy, native) and utm_campaign=<kind> (event, restaurant, attraction, article, playground, trip) to the shared URL, preserving any existing query string and hash",
+        "When the sharer is signed in and has a referral code (the same code InviteFriendsCard uses, via src/lib/referralCode.ts), the shared URL also carries ref=<code>; signed-out shares carry no ref",
+        "Copy-link and the native navigator.share path in ShareDialogPanel use the tagged URL with medium copy / native respectively",
+        "Each platform click calls trackSocialShare(platform) from src/lib/analytics-tracker.ts (extend it with kind and id if needed, additively)",
+        "The canonical URL in page meta is NOT changed (tags go only on the outgoing share link)",
+        "Unit tests cover: existing query string kept, hash kept, ref present only with a code, every platform gets its own utm_medium",
+        "Existing tests src/components/__tests__/shareMeta.test.tsx and shareLinks tests still pass"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "Merged 2026-12-20 (1b7b7c7). vitest shareAttribution, shareDialogAttribution, useShareReferralCode plus existing shareDialog: pass; npm run validate exit 0, app ratchet 28/28. Follow-ups from review: EventQuickView share is untagged; trackSocialShare POSTs to a nonexistent route."
+    },
+    {
+      "id": "WEB-SHARE-002",
+      "title": "Public shared-plan page at /trips/shared/:code and re-enable the trip Share button",
+      "description": "As a planner, I want to send my day plan to friends as a link they can open without an account, so the plan itself brings them to the site.",
+      "acceptanceCriteria": [
+        "Migration supabase/migrations/20261220000010_get_shared_trip_rpc.sql adds SECURITY DEFINER function public.get_shared_trip(p_share_code text) returning the trip's public fields (title, dates, description, items with name/type/time/order and entity id/slug) only where is_public = true; no user_id, email or cost-private fields; GRANT EXECUTE to anon, authenticated; SET search_path = public. Additive only, policies on trip_plans unchanged",
+        "New lazy page src/pages/SharedTrip.tsx, routed at /trips/shared/:code in src/App.tsx, reads via that RPC through a TanStack Query hook; shows the ordered stops with links to each event/restaurant/attraction page",
+        "Unknown or unshared code shows a clear not-found state with a link to /trip-planner, and the page sets noindex (shared plans are not for search)",
+        "A call-to-action 'Plan your own day' links to /trip-planner",
+        "TRIP_SHARE_AVAILABLE in src/lib/tripPlannerStatus.ts becomes true and the stale comment in src/pages/TripPlanner.tsx is removed; the share URL goes through the WEB-SHARE-001 tagging helper if it exists in the tree, else plain",
+        "npm run check-schema and check-seo-routes pass (register the route wherever those checks require)",
+        "Unit test for the page states (loading, found, not found)"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "Merged 2026-12-20 (010e79a). vitest sharedTrip, sharedTripPage: pass (clock pinned after merge); npm run validate exit 0, check-schema passes with get_shared_trip pending. Migration 20261220000010 not applied to production; trip share URL not yet routed through the 001 tagging helper."
+    },
+    {
+      "id": "WEB-SHARE-003",
+      "title": "Branded preview card for shared plans (og-image type trip + crawler meta)",
+      "description": "As a person receiving a plan link in iMessage or Facebook, I should see a card naming the plan and its stops, not the generic site image.",
+      "acceptanceCriteria": [
+        "supabase/functions/og-image accepts GET /og-image/trip/:shareCode, reading through the get_shared_trip RPC (from WEB-SHARE-002; call it by name, it is created in the same release) and rendering title plus 'N stops' and the first three stop names; any failure keeps the existing 302-to-default behaviour",
+        "OgEntityType in src/lib/ogImage.ts gains 'trip' additively",
+        "functions/_middleware.ts injects og:title, og:description, og:image and twitter:card for /trips/shared/:code for social crawlers, following how it handles events today",
+        "Caching for trip cards is short (<= 1h) since a plan can change",
+        "Existing og-image and middleware tests still pass; add a test for the trip path in the same style as the existing ones"
+      ],
+      "priority": 3,
+      "passes": true,
+      "notes": "Merged 2026-12-20 (a775cb9). vitest sharedTripCard: pass; tsx middleware-shared-trip and middleware-shell-selectors: 0 failures; npm run validate exit 0 (type-check:functions, check-schema clean with 002 merged). og-image trip card never rendered against a deploy."
+    },
+    {
+      "id": "WEB-SHARE-004",
+      "title": "'Copy this plan' on a shared plan (sign-up gate)",
+      "description": "As a friend who opened a shared plan, I want to save my own copy to edit, which gives me a reason to make an account.",
+      "acceptanceCriteria": [
+        "Migration supabase/migrations/20261220000040_copy_shared_trip_rpc.sql adds SECURITY DEFINER public.copy_shared_trip(p_share_code text) returning the new trip id: requires auth.uid(), copies a public trip and its items into a new private trip owned by the caller with title prefixed 'Copy of ', its own share_code from generate_trip_share_code() and is_public false (private until the owner shares it; trip_plans_guard_immutable blocks a later share_code update, so a NULL code could never be shared); GRANT EXECUTE to authenticated only",
+        "SharedTrip page shows 'Copy this plan'; signed-out users are sent to /auth with a return path back to the shared plan, and the copy runs after they return",
+        "The sharer's ref code from the URL is preserved through sign-up (useReferralCapture already stores ?ref=; verify it survives the auth redirect)",
+        "On success the user lands on their copy in /trip-planner with a toast",
+        "Unit test for the signed-out redirect and the signed-in copy call"
+      ],
+      "priority": 4,
+      "passes": true,
+      "notes": "Depends on WEB-SHARE-002. Done 2026-12-20 (merge 0b3b269): AC1 amended, copy mints its own share code and stays private; migration run on a throwaway Postgres 16 (two copies, distinct 20-char codes, anon-style direct generate_trip_share_code still denied); vitest copySharedTripButton + sharedTripPage pass; npm run validate exit 0, app ratchet 28/28. Open minors: ?copy=1 auto-runs a copy on a crafted link with no click, no double-click guard beyond isPending, no test for TripPlanner ?trip= handler."
+    },
+    {
+      "id": "WEB-SHARE-005",
+      "title": "'Who's in?' poll backend: anonymous In / Maybe / Out votes on a shared event or plan",
+      "description": "As someone sharing an event with friends, I want them to tap In, Maybe or Out without an account so I can see who's coming; each vote is a visit.",
+      "acceptanceCriteria": [
+        "Migration supabase/migrations/20261220000020_share_polls.sql creates share_polls (id, code unique, owner_id, target_type in event/trip, target_id, title, created_at, expires_at) and share_poll_votes (poll_id, voter_name text <= 40 chars, voter_token text, choice in in/maybe/out, created_at, updated_at, unique(poll_id, voter_token)) with RLS on; owners read their polls' votes; no direct anon table access",
+        "SECURITY DEFINER RPCs: create_share_poll(target_type, target_id, title) for authenticated users returning code; get_share_poll(code) for anon returning title, target, counts and first names of voters; cast_share_poll_vote(code, voter_token, voter_name, choice) for anon that upserts by voter_token, rejects expired polls, and caps votes per poll at 200",
+        "Voter name is trimmed, length-capped and treated as plain text (no HTML rendered from it)",
+        "Frontend hook src/hooks/useSharePoll.ts wraps the three RPCs with TanStack Query; voter_token is generated once and kept via @/lib/safeStorage",
+        "Unit tests for the hook; npm run check-schema passes"
+      ],
+      "priority": 5,
+      "passes": true,
+      "notes": "Merged 2026-12-20 (0d917f8). vitest useSharePoll: 15 pass (clock pinned after merge); npm run validate exit 0, migration order/parse pass. Migration 20261220000020 not applied to production; review flags owner-readable voter_token."
+    },
+    {
+      "id": "WEB-SHARE-006",
+      "title": "'Who's in?' poll UI: create from event detail and plan, public vote page /in/:code",
+      "description": "The visible half of WEB-SHARE-005.",
+      "acceptanceCriteria": [
+        "EventDetails and the trip view get a 'Ask who's in' action for signed-in users that creates a poll and opens the share dialog with the /in/:code link",
+        "New lazy page at /in/:code shows the event or plan summary, the tally and voter first names, and three large buttons (min 44px touch targets); voting needs only a first name; a repeat visit shows the visitor's current choice and lets them change it",
+        "Signed-out voters see a low-key 'Get Des Moines Insider picks every week' sign-up link after voting (not before, not a modal)",
+        "The page is noindex and has its own og:title ('Who's in for <title>?')",
+        "Unit tests for vote states; keyboard accessible"
+      ],
+      "priority": 6,
+      "passes": true,
+      "notes": "Depends on WEB-SHARE-005. Done 2026-12-20 (merge 558b1fb): /in/:code and /trips/shared/:code added to APP_ROUTE_PATTERNS, poll shell served at 200 noindex on unknown code or read failure; get_share_poll_trip RPC (migration 20261220000060, not yet applied) shows the plan summary, page falls back to a generic line on PGRST202; vitest sharePollView + sharePollPage pass, middleware-share-poll and middleware-unknown-path 0 failures; npm run validate exit 0, app ratchet 28/28. Client og:title carries the brand suffix; the middleware sends the exact 'Who's in for <title>?'."
+    },
+    {
+      "id": "WEB-SHARE-007",
+      "title": "Record shares server-side and show 'Shared N times' on popular items",
+      "description": "As a visitor, seeing that others shared something is a reason to share it too; as the owner, I need the count.",
+      "acceptanceCriteria": [
+        "Migration supabase/migrations/20261220000030_share_events.sql creates share_events (id, target_type, target_id, platform, user_id nullable, created_at) with RLS (insert via RPC only, admin read) and RPCs record_share(target_type, target_id, platform) callable by anon and authenticated with a per-target-per-day dedupe on a client token so one person spamming the button counts once, and get_share_count(target_type, target_id) returning the count",
+        "ShareDialogPanel calls record_share on each platform click and on copy; a failure never blocks the share",
+        "Detail pages for events, restaurants and attractions show 'Shared N times' only when N >= 5; below that nothing is shown (a small number reads as unpopular). A failed count read shows nothing, not 0",
+        "Unit tests for the threshold and for the failure path"
+      ],
+      "priority": 7,
+      "passes": true,
+      "notes": "Touches ShareDialogPanel after WEB-SHARE-001.\nMerged 2026-12-21 (8f0d615): npm run validate exit 0 (app ratchet 28/28) after b5ffd9e added the share_events salted IP hash to the crypto inventory; share vitest suites pass (16 files, 109 tests). Open: x-forwarded-for fallback when cf-connecting-ip is absent; no test pins shareTarget at the 7 entity call sites."
+    },
+    {
+      "id": "WEB-SHARE-008",
+      "title": "Admin share analytics: top shared items, shares by channel, visits and sign-ups from shares",
+      "description": "As the owner, I need to see whether sharing works before investing more in it.",
+      "acceptanceCriteria": [
+        "A 'Sharing' section in the existing admin analytics area (find where /admin/analytics-dashboard is built) lists the top 20 shared items for 7 / 30 days, shares by platform, and sign-ups whose referral or utm_source is share/referral",
+        "Every figure that could not be read shows 'Unavailable - <reason>', not 0",
+        "Reads go through an admin-only RPC or existing admin pattern; no service key in the browser",
+        "Unit test for the unavailable state"
+      ],
+      "priority": 8,
+      "passes": true,
+      "notes": "Depends on WEB-SHARE-007.\nMerged 2026-12-21 (1e250e5): npm run validate exit 0 (app ratchet 28/28); vitest shareAnalytics + ShareAnalyticsPanel 13/13; RPC exercised on local Postgres 16 with 007's share_events migration. Sections read 'Unavailable' until WEB-SHARE-007's migration is applied; visits-from-shares is not recorded server-side."
+    },
+    {
+      "id": "WEB-SHARE-009",
+      "title": "DECISION: referral reward for invites and share sign-ups",
+      "description": "Owner decides whether a friend's sign-up through someone's ref link earns a reward (for example one free month of Insider for both), and what. InviteFriendsCard.tsx already records referrals and says the reward is an owner decision. Do not implement until decided; the reward must be granted server-side per CLAUDE.md 'Money is decided on the server'.",
+      "acceptanceCriteria": [
+        "Owner records the decision in this story's notes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": "DECISION. Not for the loop."
+    },
+    {
+      "id": "WEB-SHARE-010",
+      "title": "Ask to share at moments of intent",
+      "description": "People share right after they decide to go. Prompt then, once, not everywhere.",
+      "acceptanceCriteria": [
+        "After a user saves/favorites an event, adds it to their calendar (AddToCalendarMenu), or generates or saves a trip, a small inline prompt offers 'Send this to whoever's coming' opening the existing share dialog",
+        "The prompt shows at most once per item and at most 3 times a week per browser, tracked in @/lib/safeStorage under a new key; dismissal is remembered",
+        "No modal, no blocking overlay; the prompt is keyboard reachable and announced politely (aria-live=polite)",
+        "Unit tests for the frequency cap"
+      ],
+      "priority": 10,
+      "passes": true,
+      "notes": "Merged 2026-12-21 (ad7f453): npm run validate exit 0 (app ratchet 28/28); SharePrompt, copySharedTripButton, favoriteButtonSharePrompt, sharePromptAttribution and lib/sharePrompt tests pass. Known dev-only gap: StrictMode double effect hides the pending-request prompt in npm run dev."
+    },
+    {
+      "id": "WEB-SHARE-011",
+      "title": "Smoke e2e for the shared-plan journey",
+      "description": "Guard the share loop in CI.",
+      "acceptanceCriteria": [
+        "A Playwright spec opens /trips/shared/<code> against tests/support/fixtureBackend.ts (add a fixture answer for rpc/get_shared_trip in the shape the RPC returns), asserts the stops render and the 'Copy this plan' button sends a signed-out user to /auth",
+        "An unknown code renders the not-found state",
+        "The spec is added to the testMatch list in playwright.smoke.config.ts and npm run check-e2e-lanes passes"
+      ],
+      "priority": 11,
+      "passes": true,
+      "notes": "Depends on WEB-SHARE-002 and 004.\nMerged 2026-12-21 (034f17c): npm run validate exit 0 (app ratchet 28/28); vitest sharedTripFixture 3/3; implementer ran tests/shared-trip.spec.ts on the smoke config, 3 passed; check-e2e-lanes 111 specs, 0 unlaned."
+    }
+  ]
+}

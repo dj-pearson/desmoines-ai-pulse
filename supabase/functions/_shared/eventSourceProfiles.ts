@@ -26,6 +26,8 @@
  * events.
  */
 
+import { CATCH_EVENT_PATHNAME } from "./sourceLinks.ts";
+
 /**
  * DMI-013 — which producer is responsible for scraping a source.
  *
@@ -72,6 +74,20 @@ export interface HomeOnlyConfig {
   seasonMonths?: number[];
 }
 
+/** How to read a "The Events Calendar" REST feed that lists more than events. */
+export interface TribeFeedConfig {
+  /**
+   * Ask for events starting within this many days. Venues that publish classes
+   * and camps a year out otherwise fill the adapter's page budget, and every
+   * new row costs an image fetch in the run that inserts it.
+   */
+  horizonDays?: number;
+  /** Titles that are notices ("Closed Christmas Day"), not events. */
+  skipTitle?: RegExp;
+  /** The site's own category names to leave out, exactly as it writes them. */
+  skipCategories?: string[];
+}
+
 export interface EventSourceProfile {
   /** Stable slug — used in logs and in the verification harness output. */
   id: string;
@@ -100,6 +116,8 @@ export interface EventSourceProfile {
   defaultCategory?: string;
   /** Fallback ticket/purchase URL when no per-event link is found. */
   ticketsUrl?: string;
+  /** Limits and exclusions for a `tribe-rest` source. */
+  tribeFeed?: TribeFeedConfig;
   /** Sports schedules: keep home games only and normalize titles. */
   homeOnly?: HomeOnlyConfig;
   /**
@@ -139,7 +157,7 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
     hosts: ["catchdesmoines.com"],
     listingUrls: ["https://www.catchdesmoines.com/events/"],
     strategy: ["adapter"],
-    detailPathPatterns: [/^\/event\/[a-z0-9-]+\/\d+\/?$/i],
+    detailPathPatterns: [CATCH_EVENT_PATHNAME],
     defaultCategory: "Community",
     preserveSourceUrl: true,
     notes:
@@ -181,7 +199,7 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
     hosts: ["evenue.net", "hyveetix.com"],
     listingUrls: ["https://hyveetix.evenue.net/list/CONC"],
     strategy: ["blocked"],
-    venue: { name: "Wells Fargo Arena", location: "730 3rd St, Des Moines, IA 50309" },
+    venue: { name: "Wells Fargo Arena", location: "233 Center St, Des Moines, IA 50309" },
     defaultCategory: "Music",
     notes:
       "PerimeterX bot wall: plain fetch from Supabase IPs returns 403 and " +
@@ -216,7 +234,7 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
     hosts: ["theiowabarnstormers.com"],
     listingUrls: ["https://theiowabarnstormers.com/sports/fball/2026/schedule"],
     strategy: ["adapter"],
-    venue: { name: "Wells Fargo Arena", location: "730 3rd St, Des Moines, IA 50309" },
+    venue: { name: "Wells Fargo Arena", location: "233 Center St, Des Moines, IA 50309" },
     defaultCategory: "Sports",
     ticketsUrl: "https://theiowabarnstormers.com/tickets",
     homeOnly: { teamName: "Iowa Barnstormers", awayMarkers: ["@", " at "], seasonMonths: [3, 4, 5, 6, 7] },
@@ -236,7 +254,7 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
     ],
     strategy: ["listing-jsonld", "detail-crawl", "ai-fallback"],
     detailPathPatterns: [/^\/games?\/detail\//i, /^\/gamecenter\//i],
-    venue: { name: "Wells Fargo Arena", location: "730 3rd St, Des Moines, IA 50309" },
+    venue: { name: "Wells Fargo Arena", location: "233 Center St, Des Moines, IA 50309" },
     defaultCategory: "Sports",
     ticketsUrl: "https://www.iowawild.com/tickets",
     homeOnly: {
@@ -265,7 +283,7 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
     ],
     strategy: ["listing-jsonld", "detail-crawl", "ai-fallback"],
     detailPathPatterns: [/^\/game\//i, /^\/games\//i],
-    venue: { name: "Wells Fargo Arena", location: "730 3rd St, Des Moines, IA 50309" },
+    venue: { name: "Wells Fargo Arena", location: "233 Center St, Des Moines, IA 50309" },
     defaultCategory: "Sports",
     ticketsUrl: "https://iowa.gleague.nba.com/tickets",
     homeOnly: {
@@ -463,6 +481,66 @@ export const EVENT_SOURCE_PROFILES: readonly EventSourceProfile[] = [
       "Clive, NOT Des Moines — the generic path defaulted location to " +
       "'Des Moines, IA', which put every Horizon event in the wrong city and " +
       "on the wrong map pin. The venue default fixes that.",
+  },
+
+  // -- Museums and gardens (WEB-BE-106, docs/scraping/VENUE_FEED_RANKING.md) --
+  {
+    id: "dm-botanical-garden",
+    ownership: "cloud",
+    label: "Greater Des Moines Botanical Garden",
+    hosts: ["dmbotanicalgarden.com"],
+    listingUrls: ["https://dmbotanicalgarden.com/events/"],
+    strategy: ["tribe-rest", "ai-fallback"],
+    venue: {
+      name: "Greater Des Moines Botanical Garden",
+      location: "909 Robert D. Ray Dr, Des Moines, IA 50309",
+    },
+    defaultCategory: "Community",
+    tribeFeed: {
+      horizonDays: 90,
+      skipTitle: /^closed\b/i,
+      skipCategories: ["Summer Camp"],
+    },
+    notes:
+      "Tribe REST, 220 upcoming on 2026-12-21. Closure notices are entries on " +
+      "the calendar, and each week-long summer camp is five daily rows; both are " +
+      "left out. A nightly run (Dome for the Holidays) is one entry per night, " +
+      "each with its own permalink.",
+  },
+  {
+    id: "dm-art-center",
+    ownership: "cloud",
+    label: "Des Moines Art Center",
+    hosts: ["desmoinesartcenter.org"],
+    listingUrls: ["https://desmoinesartcenter.org/calendar/"],
+    strategy: ["tribe-rest", "ai-fallback"],
+    venue: {
+      name: "Des Moines Art Center",
+      location: "4700 Grand Ave, Des Moines, IA 50312",
+    },
+    defaultCategory: "Arts",
+    tribeFeed: { horizonDays: 90, skipTitle: /^closed\b/i },
+    notes:
+      "Tribe REST, 16 upcoming on 2026-12-21. Long exhibitions are not in the " +
+      "feed; they reach us through Catch Des Moines under other titles.",
+  },
+  {
+    id: "living-history-farms",
+    ownership: "cloud",
+    label: "Living History Farms",
+    hosts: ["lhf.org"],
+    listingUrls: ["https://www.lhf.org/events/"],
+    strategy: ["tribe-rest", "ai-fallback"],
+    venue: {
+      name: "Living History Farms",
+      location: "11121 Hickman Rd, Urbandale, IA 50322",
+    },
+    defaultCategory: "Community",
+    tribeFeed: { horizonDays: 90, skipTitle: /^closed\b/i },
+    notes:
+      "Tribe REST, 3 upcoming on 2026-12-21 because the farm is closed for the " +
+      "season; it opens in May. Entries name no venue (`venue: []`), so the " +
+      "default supplies it.",
   },
 ];
 

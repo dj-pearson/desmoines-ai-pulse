@@ -30,6 +30,7 @@ vi.mock("@/lib/analyticsConsent", () => ({
 import { logAdClick, logAdImpression } from "@/lib/adAnalytics";
 import { logSponsoredClick, logSponsoredImpression } from "@/lib/sponsored";
 import { logFavoriteFunnelEvent } from "@/lib/favoriteAnalytics";
+import { logOutboundClick } from "@/lib/outboundClicks";
 
 const ROW_ID = "0b6f8f3e-2a51-4c3e-9d8e-6f1c2b3a4d5e";
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -51,6 +52,17 @@ const writers: Array<[string, (n: number) => void]> = [
   ["logSponsoredImpression", (n) => logSponsoredImpression("restaurant", `${ROW_ID.slice(0, -1)}${n}`)],
   ["logSponsoredClick", () => logSponsoredClick("event", ROW_ID)],
   ["logFavoriteFunnelEvent", () => logFavoriteFunnelEvent("guest_save", "event", ROW_ID, null)],
+  [
+    "logOutboundClick",
+    () =>
+      logOutboundClick({
+        kind: "ticket",
+        contentType: "event",
+        contentId: ROW_ID,
+        href: "https://seatgeek.com/x",
+        tagged: true,
+      }),
+  ],
 ];
 
 describe.each(writers.map(([name, write], i) => [name, write, i] as const))("%s", (_name, write, i) => {

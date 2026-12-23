@@ -66,7 +66,10 @@ export function buildClaimDecisionEmail(input: ClaimEmailInput): ClaimEmail {
     ];
     nextStep =
       `Next step: sign in with this email address and open your business workspace at ${workspace}. ` +
-      `From there you can correct the description, website, phone number and photo, and see how many people viewed the listing.`;
+      (input.listingType === "venue"
+        ? `From there you can correct the venue's website and phone number. ` +
+          `Events you submit for ${name} at ${site}/submit-event now publish as soon as our automatic checks pass.`
+        : `From there you can correct the description, website, phone number and photo, and see how many people viewed the listing.`);
   } else if (input.decision === "rejected") {
     subject = `We could not verify your claim on ${name}`;
     paragraphs = [

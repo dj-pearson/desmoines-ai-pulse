@@ -30,6 +30,7 @@ import {
   type VerificationCounts,
   verifiedSinceFilter,
 } from "../_shared/restaurantVerificationHealth.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const JOB = "restaurant-verification-health";
 
@@ -43,7 +44,7 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    serviceKey(),
   );
 
   // Live listings only: merged duplicates and closed places need no check.

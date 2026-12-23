@@ -40,6 +40,8 @@ import {
   uniqueEventCount,
   upcomingFloorIso,
 } from "../_shared/savedSearchMatch.ts";
+import { serviceKey as resolveServiceKey } from "../_shared/supabaseKeys.ts";
+import { withoutCalledOff } from "../_shared/calledOffEvents.ts";
 
 const MAX_EVENTS_PER_SEARCH = 8;
 
@@ -80,7 +82,7 @@ serve(async (req) => {
   if (authFailure) return authFailure;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const serviceKey = resolveServiceKey();
   const supabase: Supa = createClient(supabaseUrl, serviceKey);
 
   const job = await runJob("saved-search-alerts", async (ctx) => {
@@ -151,7 +153,7 @@ serve(async (req) => {
     // Same shape: no events means no alerts, which is indistinguishable from a
     // quiet night unless the failure is raised.
     if (eventsError) throw new Error(`events read failed: ${eventsError.message}`);
-    const events = (eventsRaw ?? []) as AlertEvent[];
+    const events = await withoutCalledOff(supabase, (eventsRaw ?? []) as AlertEvent[]);
 
     // 3. Per-user accumulation of matched searches.
     const perUser = new Map<string, AlertGroup[]>();

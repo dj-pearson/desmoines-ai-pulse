@@ -168,7 +168,7 @@ git push origin "v${VERSION}"
 #### Monitoring the Build
 
 - Build logs: Cloudflare Dashboard > Pages > Project > Deployments > Click build
-- Expected build time: 2-5 minutes
+- Expected build time: about 17 minutes; Pages stops one at 20
 - Build command: `npm run build`
 - Output directory: `dist`
 - Node version: 20
@@ -181,8 +181,8 @@ git push origin "v${VERSION}"
 # 1. Link to the production project
 supabase link --project-ref wtkhfqpmcegzcbngroui
 
-# 2. Create a database backup (via Supabase Dashboard)
-#    Dashboard > Database > Backups > Create backup
+# 2. Take a fresh off-platform backup, and wait for it to go green (4.2, Option C)
+gh workflow run database-backup.yml --ref main
 
 # 3. Review pending migrations
 supabase db diff
@@ -247,6 +247,18 @@ For removals, reverse the order:
 ## 3. Post-Deployment Verification
 
 ### 3.1 Health Check URLs
+
+Three workflows do this after every production deploy, and open an issue assigned
+to the owner when it fails (WEB-OPS-037):
+
+| Deploy | Workflow | Checks |
+|--------|----------|--------|
+| Pages, from a merge to `main` | `post-deploy.yml`, when Cloudflare reports the build finished | the pages, sitemap, database API and `version-check`, through `scripts/check-live-site.mjs` |
+| Pages, from the daily rebuild | `prerender-rebuild.yml` | the same, once the new build is live |
+| Edge functions | `deploy-edge-functions.yml` | an `OPTIONS` to each function it deployed (404 or 5xx fails), a real read of `api-events`, `api-restaurants` and `version-check`, then the same site check |
+
+They don't sign in, pay or open the admin panel, so 3.2 is still by hand. To
+check everything else below by hand:
 
 Verify each of the following returns a successful response:
 
@@ -383,22 +395,29 @@ npx lighthouse https://desmoinesinsider.com --output json --output html
 
 **Time to rollback**: ~1 minute
 
-1. Go to **Cloudflare Dashboard > Pages > desmoines-ai-pulse > Deployments**
-2. Find the last known-good production deployment
-3. Click the three-dot menu on that deployment
-4. Select **"Rollback to this deployment"**
-5. Confirm the rollback
-
-The rollback takes effect immediately -- Cloudflare serves the previous build from CDN.
-
-**Alternative (via Git)**:
+The failure issue names the failing deployment and the previous good one, with a
+link to it. To look them up yourself, with `GH_TOKEN`, `VITE_SUPABASE_URL` and
+`VITE_SUPABASE_ANON_KEY` set:
 
 ```bash
-# Revert the problematic commit
-git revert <problematic-commit-hash>
-git push origin main
-# Wait for Cloudflare Pages to rebuild (~2-5 minutes)
+node scripts/find-rollback-target.mjs pages                  # newest build is the bad one
+node scripts/find-rollback-target.mjs pages <deployment-id>  # or name it
 ```
+
+If it says no earlier build passes either, the fault is outside the build
+(database, DNS). A rollback won't fix that; go to 5.3.
+
+1. **Stop the daily rebuild first.** It builds `main` at 13:00 UTC and would put
+   the bad code back: `gh workflow disable prerender-rebuild.yml`
+2. Open <https://dash.cloudflare.com/?to=/:account/pages/view/desmoines-ai-pulse>
+   and find the good deployment by its id, under **Deployments > Production**
+3. Open its three-dot menu, choose **Rollback to this deployment** and confirm.
+   It takes effect at once; nothing is rebuilt
+4. Check the result: `node scripts/check-live-site.mjs`
+5. Undo the bad change on `main` with a `hotfix/*` pull request. Any other merge to
+   `main` also redeploys, so do this before the next release. That build takes about 17
+   minutes, and `post-deploy.yml` checks it
+6. `gh workflow enable prerender-rebuild.yml`
 
 ### 4.2 Database Migration Rollback
 
@@ -443,44 +462,138 @@ CREATE POLICY "original_policy" ON events ...;
 
 **WARNING**: This rolls back ALL data changes, not just schema. Use only as a last resort.
 
-#### Option C: Restore from Backup
+#### Option C: Restore from the Off-Platform Backup
 
-1. Go to **Supabase Dashboard > Database > Backups**
-2. Select the backup taken before the deployment
-3. Click **Restore**
+| | |
+|---|---|
+| **RPO** (data you can lose) | 24 hours. `database-backup.yml` runs daily at 08:23 UTC |
+| **RTO** (time to get it back) | Target 4 hours, not measured. Each drill prints how long the restore itself took |
+| **PITR** | Unknown, only the dashboard shows it. Supabase Dashboard > Database > Backups > Point in Time. Record here: on or off, plan, date checked |
+| **Last proven restore** | [Database Restore Drill runs](https://github.com/dj-pearson/desmoines-ai-pulse/actions/workflows/database-restore-drill.yml), weekly. Each run also prints the last successful date |
 
-**WARNING**: Same data-loss caveat as Option B.
+**In the backup:** schema, data, policies and grants of every schema we own, plus
+`auth` (accounts), `storage` (object records) and migration history. Encrypted
+with [age](https://age-encryption.org) before it leaves the runner.
+
+**Not in it:** the files in the storage buckets (a separate copy, below), Vault
+and edge function secrets, `pg_cron` jobs, Realtime publication membership, and
+Auth or API settings from the dashboard. The backup log lists any platform table it skipped.
+
+`npm run db:backup` is not a substitute: its default path is schema only.
+
+**Restore steps.** The drill runs this same script, so these are rehearsed
+weekly. You need Postgres 17 with PostGIS and pgvector, `age`, the AWS CLI and
+Node. Take the bucket values and the private age key from the password manager.
+
+```bash
+# 1. An empty scratch server. Never production: the script refuses any Supabase
+#    host and any database that already has tables.
+export PG_BIN_DIR=/usr/lib/postgresql/17/bin
+"$PG_BIN_DIR/initdb" -D ./restore-pg -U postgres --auth=trust
+"$PG_BIN_DIR/pg_ctl" -D ./restore-pg -l ./restore-pg.log -w \
+  -o "-p 55432 -k /tmp -c listen_addresses=127.0.0.1" start
+
+# 2. Restore the newest backup, or name one from before the incident
+export RESTORE_DB_URL=postgresql://postgres@127.0.0.1:55432/postgres
+export BACKUP_S3_ENDPOINT=... BACKUP_S3_BUCKET=... \
+  BACKUP_S3_ACCESS_KEY_ID=... BACKUP_S3_SECRET_ACCESS_KEY=... BACKUP_AGE_IDENTITY=...
+export BACKUP_KEY=db/2026-12-21T08-23-00Z   # optional; without it, the newest
+node scripts/db-backup.mjs drill
+```
+
+**Then, for lost or damaged rows** (not rehearsed): copy the table out of the
+scratch database, read the file, and load it into production in one transaction.
+
+```bash
+"$PG_BIN_DIR/pg_dump" --data-only --table=public.events "$RESTORE_DB_URL" > rows.sql
+psql "$SUPABASE_DB_URL" --single-transaction -v ON_ERROR_STOP=1 -f rows.sql
+```
+
+**For a lost project** (not rehearsed): a new Supabase project already has its
+own `auth` and `storage` tables, so the dump can't be loaded over it whole.
+Restore to scratch first, then load `public` and the `auth` and `storage` rows
+with Supabase's [migration guide](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore).
+
+**Storage bucket files.** The `storage` job of `database-backup.yml` copies every
+bucket daily, private ones included, and fetches only files it doesn't have.
+Names in the backup bucket are hashes; the real ones are in an encrypted
+manifest. The weekly drill checks that every file is present and opens three per
+bucket. A file deleted from Supabase leaves the backup within 75 days, through
+the lifecycle rule on `storage/`. Each file is fetched again every 35 days so
+that rule never removes a live one, so expect the full size as egress about once
+a month.
+
+*Before the first copy, measure it.* In Supabase Dashboard > SQL Editor:
+
+```sql
+SELECT bucket_id, count(*) AS files,
+       pg_size_pretty(sum((metadata->>'size')::bigint)) AS size
+  FROM storage.objects GROUP BY 1 ORDER BY 1;
+```
+
+Or run Database Backup by hand with `storage` left on `measure`, which prints the
+same totals. The site's own pages link to 714 files, about 210 MB (estimated
+2026-12-22 from a sample of 198). That is a floor: it can't see private buckets
+or unused files. Then run it with `storage` set to `copy`. Scheduled runs refuse
+to make the first copy themselves.
+
+To get the files back, with the same bucket values and key as above:
+
+```bash
+export RESTORE_DIR=./restore-files              # must be empty or absent
+export STORAGE_BACKUP=2026-12-21T08-23-00Z      # optional; without it, the newest
+node scripts/storage-backup.mjs restore         # writes <bucket>/<key>
+```
+
+After a deletion, name a copy from before it: later ones no longer list the
+files. Putting them back into Supabase is not rehearsed; `supabase storage cp -r`
+uploads a folder to a bucket.
+
+`./restore-pg` and `./restore-files` hold real users' data once
+restored. Stop the server and delete both folders when you finish.
+
+#### Option D: Supabase's Own Backup
+
+**Supabase Dashboard > Database > Backups**, pick the backup taken before the
+deployment, **Restore**. Whether the plan keeps one is unverified (see PITR
+above), and it overwrites everything written since, as Option B does.
 
 ### 4.3 Edge Function Rollback
 
-**Time to rollback**: ~2 minutes
+**Time to rollback**: a few minutes
+
+Supabase keeps no earlier version to switch back to, so a rollback deploys the
+function again from an older commit. The failure issue carries this command
+filled in:
 
 ```bash
-# Check out the last working version
-git log --oneline supabase/functions/  # Find the last good commit
-git checkout <last-good-commit> -- supabase/functions/<function-name>/
-
-# Redeploy the reverted function
-supabase functions deploy <function-name>
-
-# Verify the function is working
-curl -s -o /dev/null -w "%{http_code}" \
-  "https://wtkhfqpmcegzcbngroui.supabase.co/functions/v1/<function-name>"
+gh workflow run deploy-edge-functions.yml --ref main \
+  -f functions="<name> <name>" -f source_ref=<full-commit-sha>
 ```
 
-To rollback ALL edge functions:
+The run deploys the code, `_shared/` and `verify_jwt` setting from that commit,
+then checks that each function starts. To find the commit yourself, take the
+last push whose edge deploy went green:
 
 ```bash
-git checkout <last-good-commit> -- supabase/functions/
-supabase functions deploy
+gh run list --workflow deploy-edge-functions.yml --branch main --event push \
+  --status success --limit 1 --json headSha,createdAt
 ```
+
+Then undo the change on `main` with a `hotfix/*` pull request. Until that merges,
+the next push that touches the function, `_shared/` or `supabase/config.toml`
+deploys the bad code again.
+
+A function that failed to deploy still runs its old version and needs no
+rollback. Roll back an edge function only to a commit that works with the
+current database.
 
 ### 4.4 Full Rollback (All Layers)
 
 If a coordinated rollback across all layers is needed:
 
 1. **Rollback frontend** via Cloudflare Pages (immediate)
-2. **Rollback edge functions** via `supabase functions deploy` from previous commit
+2. **Rollback edge functions** via `deploy-edge-functions.yml` with `source_ref` (4.3)
 3. **Rollback database** via reverse migration or backup restore
 4. Verify all health checks pass (Section 3.1)
 5. Notify the team and document the incident
@@ -500,16 +613,55 @@ If a coordinated rollback across all layers is needed:
 
 ### 5.2 Escalation Contacts
 
-> **NOTE**: Replace the placeholders below with actual contact information.
+One person runs this platform, so there is no rota: every level goes to the
+repository owner, [@dj-pearson](https://github.com/dj-pearson). This repository
+is public, so no phone number or private address belongs in this table.
 
-| Role | Contact | Escalation Level |
+| Who | How they are reached | For |
 |------|---------|------------------|
-| On-Call Engineer | `<name>` / `<phone>` / `<email>` | P1-P4 first responder |
-| Engineering Lead | `<name>` / `<phone>` / `<email>` | P1-P2 escalation |
-| Infrastructure / DevOps | `<name>` / `<phone>` / `<email>` | P1 infrastructure issues |
+| Owner, `@dj-pearson` | An issue assigned to them, opened by the monitor below. GitHub sends the email and the phone push | P1-P4 |
 | Supabase Support | https://supabase.com/dashboard/support | Database/edge function emergencies |
 | Cloudflare Support | https://dash.cloudflare.com/support | CDN / Pages deployment issues |
 | Stripe Support | https://support.stripe.com/ | Payment processing emergencies |
+
+**Availability target: 99.5% a month**, which allows 3 hours 39 minutes down.
+
+**The monitor** is [Uptime](https://github.com/dj-pearson/desmoines-ai-pulse/actions/workflows/uptime.yml)
+(`.github/workflows/uptime.yml`). It runs on GitHub every 30 minutes, so it still
+works when Supabase or Cloudflare does not. It reads `/`, `/events`,
+`/restaurants`, one event, one restaurant, the sitemaps, the database API and
+the `version-check` edge function, and an empty list counts as a failure.
+
+| Alert (issue title) | Raised when | Commented again |
+|---|---|---|
+| Production site check is failing (WEB-OPS-032) | Two passes 5 minutes apart both failed. Expect it within about 45 minutes of an outage starting | Every 6 hours |
+| No new events are arriving (WEB-OPS-032) | No event was inserted for 36 hours: the crawler did not run, or added nothing | Every 24 hours |
+
+A green run closes the issue. To run the same check by hand, with the two public
+values from `.env.example` in the environment:
+
+```bash
+node scripts/check-live-site.mjs                  # the site, the API and an edge function
+node scripts/check-live-site.mjs --data-age 36    # the age of the newest event
+```
+
+**Against the target.** A month has about 1,460 runs, so the target is missed at
+8 site failures or more. This counts every red run, including the ones red only
+for old data, so it can overstate downtime:
+
+```bash
+gh run list --workflow uptime.yml --status failure --limit 200 \
+  --created ">=$(date -u +%Y-%m-01)" --json databaseId --jq length
+```
+
+**Prove the alert works** after changing it: Actions > Uptime > Run workflow,
+with `also_path` set to `/uptime-negative-control`. The run must go red after
+about 6 minutes and open the first issue above; the next scheduled run closes it.
+
+**What it can't see:** signing in, payments, an outage shorter than 30 minutes
+that falls between runs, the `pg_cron` jobs, or GitHub itself being down. GitHub
+can delay or drop a scheduled run, and turns schedules off in a public
+repository after 60 days without a commit.
 
 ### 5.3 Incident Response Process
 

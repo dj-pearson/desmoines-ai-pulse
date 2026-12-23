@@ -41,6 +41,7 @@ import {
   loadAllPages,
   sendNowMode,
 } from "../_shared/newsletterDispatch.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const FROM_ADDRESS = Deno.env.get("NEWSLETTER_FROM")
   ?? "Des Moines Insider <events@desmoinesinsider.com>";
@@ -129,7 +130,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      serviceKey(),
     );
 
     // WEB-SEC-023: was a hand-rolled gate on profiles.role keyed by the row PK.

@@ -22,6 +22,7 @@ import {
   stringList,
   validateTripRequest,
 } from "./planning.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const TRIP_EVENT_COLUMNS =
   'id, title, enhanced_description, original_description, date, end_date, event_start_local, location, venue, category, price, image_url, latitude, longitude';
@@ -132,7 +133,7 @@ serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+    const supabaseServiceKey = serviceKey();
     const supabaseClient = createClient(supabaseUrl, supabaseServiceKey);
 
     const claudeApiKey = getAnthropicApiKey();

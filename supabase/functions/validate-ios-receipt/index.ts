@@ -36,6 +36,7 @@ import { decideAppleOwnership } from '../_shared/appleOwnership.ts';
 import { decideSandboxGrant, SANDBOX_NOT_ENTITLED } from '../_shared/appleSandboxPolicy.ts';
 import { buildReceiptSubscriptionRow } from '../_shared/appleSubscriptionRow.ts';
 import { appleReceiptState } from '../_shared/appleSubscriptionRow.ts';
+import { serviceKey } from '../_shared/supabaseKeys.ts';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -298,7 +299,7 @@ serve(async (req) => {
     // -----------------------------------------------------------------------
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      serviceKey()
     );
 
     const authHeader = req.headers.get('Authorization');

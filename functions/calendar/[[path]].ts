@@ -45,6 +45,7 @@ import {
 } from "../../src/lib/calendarFeeds";
 import { buildCalendarIcs, toIcsEvent } from "../../src/lib/icsEvent";
 import { centralDayStartUtcISO } from "../../src/lib/timezone";
+import { supabaseKeyHeaders } from "../../src/lib/supabaseKeyHeaders";
 
 interface Env {
   VITE_SUPABASE_URL?: string;
@@ -118,8 +119,7 @@ export async function resolvePersonalFeed(base: string, anon: string, token: str
     const res = await fetch(`${base}/rest/v1/rpc/saved_search_calendar_feed`, {
       method: "POST",
       headers: {
-        apikey: anon,
-        Authorization: `Bearer ${anon}`,
+        ...supabaseKeyHeaders(anon),
         "Content-Type": "application/json",
         Accept: "application/json",
       },
@@ -183,9 +183,21 @@ export async function onRequest(context: Ctx): Promise<Response> {
   let rows: FeedRow[];
   try {
     const query = feedRestQuery(target.criteria, centralDayStartUtcISO());
-    const res = await fetch(`${base}/rest/v1/events?${query.toString()}`, {
-      headers: { apikey: anon, Authorization: `Bearer ${anon}`, Accept: "application/json" },
-    });
+    const read = () =>
+      fetch(`${base}/rest/v1/events?${query.toString()}`, {
+        headers: { ...supabaseKeyHeaders(anon), Accept: "application/json" },
+      });
+    // A cancelled event stays in the feed, marked CANCELLED: a client drops
+    // whatever a new copy leaves out, and the reader would just see it vanish.
+    // event_status is a 400 until migration 20261223150010 is applied; then the
+    // feed is what it was, with titles as the only notice (WEB-BE-082).
+    const columns = query.get("select")!;
+    query.set("select", `${columns},event_status`);
+    let res = await read();
+    if (res.status === 400) {
+      query.set("select", columns);
+      res = await read();
+    }
     if (!res.ok) return unavailable();
     rows = (await res.json()) as FeedRow[];
   } catch {

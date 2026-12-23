@@ -38,6 +38,9 @@ const SEEDED_URLS: readonly string[] = [
   "https://hoytsherman.org/events/",
   "https://www.horizoneventscenter.com/upcoming-events/",
   "https://www.catchdesmoines.com/events",
+  "https://dmbotanicalgarden.com/events/",
+  "https://desmoinesartcenter.org/calendar/",
+  "https://www.lhf.org/events/",
 ];
 
 Deno.test("every seeded source URL resolves to a profile", () => {
@@ -251,6 +254,9 @@ Deno.test("declared venue names match the known_venues canonical set", () => {
     "Horizon Events Center",
     "Wooly's",
     "Vibrant Music Hall",
+    "Greater Des Moines Botanical Garden",
+    "Des Moines Art Center",
+    "Living History Farms",
   ]);
   for (const profile of EVENT_SOURCE_PROFILES) {
     if (!profile.venue) continue;

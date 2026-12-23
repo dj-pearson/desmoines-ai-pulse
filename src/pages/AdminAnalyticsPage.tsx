@@ -16,6 +16,8 @@ import { useRestaurants } from "@/hooks/useRestaurants";
 import { useAttractions } from "@/hooks/useAttractions";
 import { usePlaygrounds } from "@/hooks/usePlaygrounds";
 import UserInsightsDashboard from "@/components/admin/UserInsightsDashboard";
+import { SubscriptionSourcesPanel } from "@/components/admin/SubscriptionSourcesPanel";
+import { ShareAnalyticsPanel } from "@/components/admin/ShareAnalyticsPanel";
 import {
   BarChart3,
   ScrollText,
@@ -24,6 +26,7 @@ import {
   ClipboardList,
   Filter,
   Users,
+  Share2,
 } from "lucide-react";
 
 // No "CRM Dashboard" tab: CrmDashboard reads crm_contacts, crm_deals,
@@ -36,6 +39,7 @@ const ANALYTICS_TABS = [
   { id: "analytics", label: "Advanced Analytics", icon: BarChart3 },
   { id: "search-traffic", label: "Search Traffic", icon: TrendingUp },
   { id: "funnel", label: "Conversion Funnel", icon: Filter },
+  { id: "sharing", label: "Sharing", icon: Share2 },
   { id: "activity-logs", label: "Activity Logs", icon: ScrollText },
   { id: "audit-log", label: "Audit Log", icon: ClipboardList },
   { id: "data-quality", label: "Data Quality", icon: CheckCircle },
@@ -104,9 +108,12 @@ export default function AdminAnalyticsPage() {
         {activeTab === "funnel" && (
           <div className="space-y-6">
             <ConversionFunnelChart funnel="subscription" />
+            <SubscriptionSourcesPanel />
             <ConversionFunnelChart funnel="advertiser" />
           </div>
         )}
+
+        {activeTab === "sharing" && <ShareAnalyticsPanel />}
 
         {activeTab === "activity-logs" && <ActivityLogViewer />}
 

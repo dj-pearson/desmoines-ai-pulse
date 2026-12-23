@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Navigation } from "lucide-react";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
 import { ErrorState } from '@/components/ui/error-state';
+import { ClaimListingCta } from '@/components/business/ClaimListingCta';
 import { NearbyHotels } from '@/components/venues/NearbyHotels';
 import { LazyLocationMap } from '@/components/LazyLocationMap';
 import { buildEventItemList } from '@/lib/eventSchema';
@@ -286,6 +287,12 @@ export default function VenueDetail() {
               ) : null
             )}
           </section>
+
+          {venue.known_venue_id && (
+            <div className="mt-10">
+              <ClaimListingCta listingType="venue" listingId={venue.known_venue_id} listingName={venueName} />
+            </div>
+          )}
         </div>
       </div>
     </>

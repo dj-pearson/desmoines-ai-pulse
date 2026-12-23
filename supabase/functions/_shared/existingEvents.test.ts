@@ -7,12 +7,15 @@
 import { assert, assertEquals, assertFalse, assertRejects } from "jsr:@std/assert@1";
 import {
   createDedupIndex,
+  findIgnoringStatusNotice,
   generateEventFingerprint,
   isDuplicateEvent,
   type DedupEvent,
   type ExistingEvent,
 } from "./eventDedup.ts";
 import { dedupWindow, loadExistingEvents } from "./existingEvents.ts";
+import { statusToWrite, schemaEventStatus, splitTitleStatus, writeEventStatuses } from "./eventStatus.ts";
+import cases from "./eventStatusCases.json" with { type: "json" };
 
 function existing(id: string, title: string, date: string, venue: string, source_url = "https://a.example/x"): ExistingEvent {
   return {
@@ -221,6 +224,25 @@ Deno.test("a series end does not make a running event", () => {
   assert(createDedupIndex([santa]).find(incoming("Photos with Santa", "2024-12-20T18:00:00Z", "Merle Hay Mall")).isDuplicate);
 });
 
+Deno.test("the last nights of a weekly series are not copies of the one before", () => {
+  // Measured 2026-12-21: Pub Quiz's Dec 22 row carries the series end of
+  // Dec 29, seven days out, so the final night was skipped as covered.
+  const quiz: ExistingEvent = {
+    ...running("q", "Pub Quiz", "2024-12-18T01:00:00Z", "2024-12-25T05:59:59Z", "Truman's Pizza Tavern"),
+    category: "Entertainment",
+    original_description: "Recurring weekly on Tuesday until December 24, 2024. Pub quiz night.",
+  };
+  assertFalse(createDedupIndex([quiz]).find(incoming("Pub Quiz", "2024-12-25T01:00:00Z", "Truman's Pizza Tavern")).isDuplicate);
+  // Counter: the same row worded as running every day is one event.
+  const daily = { ...quiz, original_description: "Recurring weekly every day until December 24, 2024." };
+  assert(createDedupIndex([daily]).find(incoming("Pub Quiz", "2024-12-25T01:00:00Z", "Truman's Pizza Tavern")).isDuplicate);
+});
+
+Deno.test("a show ending after midnight does not swallow the next night", () => {
+  const late = running("l", "Late Night Comedy", "2024-12-20T04:00:00Z", "2024-12-20T07:00:00Z", "Teehee's");
+  assertFalse(createDedupIndex([late]).find(incoming("Late Night Comedy", "2024-12-21T04:00:00Z", "Teehee's")).isDuplicate);
+});
+
 Deno.test("the index agrees with a full scan when running rows are present", () => {
   const rows: ExistingEvent[] = [
     running("a", "Jolly Holiday Lights", "2024-11-28T01:31:58Z", "2025-01-05T05:59:59Z", "Iowa State Fairgrounds"),
@@ -248,4 +270,67 @@ Deno.test("loadExistingEvents also asks for rows running into the window", async
     "and(date.gte.2026-09-30T00:00:00.000Z,date.lte.2026-10-02T00:00:00.000Z)," +
       "and(date.lt.2026-09-30T00:00:00.000Z,end_date.gte.2026-09-30T00:00:00.000Z)",
   );
+});
+
+Deno.test("the shared status cases: titles and schema.org values (WEB-BE-082)", () => {
+  assert(cases.titles.length >= 10 && cases.schema.length >= 8);
+  for (const c of cases.titles) assertEquals(splitTitleStatus(c.title), { status: c.status, title: c.plain }, c.title);
+  for (const c of cases.schema) assertEquals(schemaEventStatus(c.raw), c.status, String(c.raw));
+});
+
+Deno.test("a show re-listed as cancelled is the stored row, not a second one (WEB-BE-082)", () => {
+  const day = "2026-08-02T00:00:00.000Z";
+  const index = createDedupIndex([existing("jazz", "Jazz Night", day, "Noce")]);
+  const noticed = incoming("CANCELLED: Jazz Night", day, "Noce");
+  assertFalse(index.find(noticed).isDuplicate, "the plain lookup is what listed it twice");
+  assertEquals(findIgnoringStatusNotice(index, noticed).existingEvent?.id, "jazz");
+  assertFalse(findIgnoringStatusNotice(index, incoming("CANCELLED: Blues Night", day, "Noce")).isDuplicate);
+  assertFalse(findIgnoringStatusNotice(index, incoming("Blues Night", day, "Noce")).isDuplicate);
+});
+
+Deno.test("only the event that was called off is marked (WEB-BE-082)", () => {
+  const item = { title: "Morning Yoga in the Park with Ann/CANCELLED" };
+  assertEquals(statusToWrite(item, { title: "Morning Yoga in the Park with Ann" }), "cancelled");
+  assertEquals(statusToWrite(item, { title: "Morning Yoga in the Park with Amy" }), null);
+  assertEquals(statusToWrite({ title: "Jazz", event_status: "postponed" }), "postponed");
+  assertEquals(statusToWrite({ title: "Jazz", event_status: "scheduled" }), null);
+  // A typed notice beats the template's EventScheduled.
+  assertEquals(statusToWrite({ title: "CANCELLED: Jazz", event_status: "scheduled" }, { title: "Jazz" }), "cancelled");
+  // Back on: only when the row's own site says so, and never by silence.
+  const row = { title: "Jazz", source_url: "https://www.venue.example/jazz" };
+  const back = { title: "Jazz", event_status: "scheduled", source_url: "https://venue.example/calendar" };
+  assertEquals(statusToWrite(back, row), "scheduled");
+  assertEquals(statusToWrite({ ...back, source_url: "https://tickets.example/jazz" }, row), null);
+  assertEquals(statusToWrite({ ...back, event_status: undefined }, row), null);
+});
+
+Deno.test("statuses are written one row at a time and stop at a missing column (WEB-BE-082)", async () => {
+  const calls: unknown[][] = [];
+  const client = (error: { message: string } | null) => {
+    const query: Record<string, unknown> = {};
+    for (const m of ["from", "update", "eq", "or", "is", "in"]) {
+      query[m] = (...args: unknown[]) => (calls.push([m, ...args]), query);
+    }
+    query.select = () => Promise.resolve({ data: error ? null : [{ id: "x" }], error });
+    return query;
+  };
+  const statuses = new Map([["a", "cancelled"], ["b", "postponed"]] as const);
+  assertEquals(await writeEventStatuses(client(null), statuses), { written: 2, error: null });
+  assertEquals(calls.filter((c) => c[0] === "eq"), [["eq", "id", "a"], ["eq", "id", "b"]]);
+  // An admin's lock is part of the statement, so a locked row is not matched.
+  assertEquals(calls.filter((c) => c[0] === "is").length, 2);
+  assertEquals(calls.find((c) => c[0] === "is"), ["is", "locked_fields->status", null]);
+
+  // Back on: one statement for all of them, touching called-off rows only.
+  calls.length = 0;
+  const backOn = new Map([["c", "scheduled"], ["d", "scheduled"]] as const);
+  await writeEventStatuses(client(null), backOn);
+  assertEquals(calls.filter((c) => c[0] === "update").length, 1);
+  assertEquals(calls.filter((c) => c[0] === "in"), [["in", "id", ["c", "d"]], ["in", "event_status", ["cancelled", "postponed"]]]);
+
+  calls.length = 0;
+  const missing = await writeEventStatuses(client({ message: "column events.event_status does not exist" }), statuses);
+  assertEquals(missing.written, 0);
+  assert(missing.error?.includes("event_status"));
+  assertEquals(calls.filter((c) => c[0] === "update").length, 1);
 });

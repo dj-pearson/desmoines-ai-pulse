@@ -93,6 +93,39 @@ Deno.test("TIER 2 counter — same url and date, DIFFERENT show, is not a duplic
   assert(calculateTitleSimilarity("Beethoven Symphony No 9", "Mahler Symphony No 2") <= TITLE_SIMILARITY_THRESHOLD);
 });
 
+// Catch Des Moines rows carry the listing page (stored before WEB-BE-081), the
+// event's page, or no link. The title is reworded and the venue text varies, so
+// only tier 2 can catch these.
+const LIST = "https://www.catchdesmoines.com/events/";
+const PAGE = "https://www.catchdesmoines.com/event/annie/56289/";
+const annie = (source_url: string, venue: string) => ({
+  title: "Annie the Musical 2026", date: d("2026-12-12T19:00:00.000Z"), venue, source_url,
+});
+const stored = (source_url: string, venue: string) =>
+  existing({ title: "Annie the Musical 2027", venue, source_url, fingerprint: undefined });
+
+Deno.test("TIER 2 — a row stored on the listing page matches the event's page, both ways", () => {
+  for (const [a, b] of [[PAGE, LIST], [LIST, PAGE], [LIST, `${LIST}?view=grid`]]) {
+    const v = isDuplicateEvent(annie(a, "Playhouse"), [stored(b, "Des Moines Community Playhouse")]);
+    assertEquals(v.reason, "same_source_date_similar_title", `${a} against ${b}`);
+  }
+});
+
+Deno.test("TIER 2 — a missing link matches at the same or an unnamed venue", () => {
+  for (const [venue, other] of [["Playhouse", "The Playhouse"], ["Playhouse", "Des Moines, IA"], ["", "Playhouse"]]) {
+    for (const [a, b] of [["", PAGE], [PAGE, ""], ["", ""], ["", LIST]]) {
+      const v = isDuplicateEvent(annie(a, venue), [stored(b, other)]);
+      assertEquals(v.reason, "same_source_date_similar_title", `${venue}/${a} against ${other}/${b}`);
+    }
+  }
+});
+
+Deno.test("TIER 2 counter — two venues with no link, two event pages, and another site stay apart", () => {
+  assertFalse(isDuplicateEvent(annie("", "Playhouse"), [stored("", "Civic Center")]).isDuplicate);
+  assertFalse(isDuplicateEvent(annie(PAGE, "Playhouse"), [stored(PAGE.replace("56289", "1"), "Civic Center")]).isDuplicate);
+  assertFalse(isDuplicateEvent(annie(LIST, "Playhouse"), [stored("https://civic.test/annie", "Civic Center")]).isDuplicate);
+});
+
 Deno.test("TIER 3 — same title and venue on the same Central day is one event", () => {
   const v = isDuplicateEvent(
     { title: "Open Mic Night", date: d("2026-09-10T01:00:00.000Z"), venue: "Woolys", source_url: "https://firstfleetconcerts.com/a" },

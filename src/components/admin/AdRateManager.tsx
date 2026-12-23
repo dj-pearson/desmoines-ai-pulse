@@ -4,9 +4,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { DollarSign, Save, RotateCcw } from "lucide-react";
+import { NEWSLETTER_SPONSOR } from "@/lib/placementSpecs";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("AdRateManager");
@@ -41,6 +43,7 @@ const PLACEMENT_LABELS: Record<string, string> = {
   top_banner: "Top Banner",
   featured_spot: "Featured Spot",
   below_fold: "Below the Fold",
+  newsletter_sponsor: "Weekly digest sponsor (per issue)",
 };
 
 export function AdRateManager() {
@@ -92,6 +95,8 @@ export function AdRateManager() {
     }));
   };
 
+  const isOnSale = (rate: RateCard): boolean => editedRates[rate.placement_type]?.is_active ?? rate.is_active;
+
   const getFieldValue = (rate: RateCard, field: keyof RateCard): number => {
     const edited = editedRates[rate.placement_type];
     if (edited && field in edited) {
@@ -99,6 +104,9 @@ export function AdRateManager() {
     }
     return rate[field] as number;
   };
+
+  const needsPrice = (rate: RateCard): boolean =>
+    rate.placement_type === NEWSLETTER_SPONSOR && isOnSale(rate) && !(getFieldValue(rate, "base_daily_rate") > 0);
 
   const hasChanges = (placementType: string): boolean => {
     return !!editedRates[placementType] && Object.keys(editedRates[placementType]).length > 0;
@@ -201,180 +209,223 @@ export function AdRateManager() {
             </div>
           </CardHeader>
           <CardContent>
-            {/* CPM Pricing — highlighted section */}
-            <div className="mb-4 rounded-lg border border-primary/20 bg-primary/5 p-4">
-              <div className="flex items-center gap-2 mb-3">
-                <DollarSign className="h-4 w-4 text-primary" />
-                <span className="font-semibold text-sm">CPM Pricing</span>
-                <span className="text-xs text-muted-foreground">
-                  — shown to advertisers spending &gt;$5/day/placement as estimated impressions
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor={fieldId(rate.placement_type, "cpm_rate")}>CPM Rate ($ per 1,000 impressions)</Label>
-                  <Input
-                    id={fieldId(rate.placement_type, "cpm_rate")}
-                    type="number"
-                    step="0.50"
-                    min="1"
-                    value={getFieldValue(rate, "cpm_rate")}
-                    onChange={(e) => handleFieldChange(rate.placement_type, "cpm_rate", e.target.value)}
+            {rate.placement_type === NEWSLETTER_SPONSOR ? (
+              /*
+               * Only this placement has a switch: calculate_campaign_pricing
+               * and the checkout both refuse it while is_active is false. The
+               * banners are priced by a function that never reads the column.
+               * CPM, day limits and discounts don't apply to one issue.
+               */
+              <div className="space-y-4">
+                <div className="flex min-h-11 items-center gap-3">
+                  <Switch
+                    id={fieldId(rate.placement_type, "is_active")}
+                    checked={isOnSale(rate)}
+                    onCheckedChange={(on) =>
+                      setEditedRates((prev) => ({
+                        ...prev,
+                        [rate.placement_type]: { ...prev[rate.placement_type], is_active: on },
+                      }))
+                    }
                   />
-                  <p className="text-xs text-muted-foreground">
-                    At ${getFieldValue(rate, "base_daily_rate")}/day →{" "}
-                    ~{Math.round((getFieldValue(rate, "base_daily_rate") / (getFieldValue(rate, "cpm_rate") || 10)) * 1000).toLocaleString()} est. impressions/day
+                  <Label htmlFor={fieldId(rate.placement_type, "is_active")}>On sale on /advertise</Label>
+                </div>
+                <div className="max-w-xs space-y-2">
+                  <Label htmlFor={fieldId(rate.placement_type, "base_daily_rate")}>Price per issue ($)</Label>
+                  <Input
+                    id={fieldId(rate.placement_type, "base_daily_rate")}
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={getFieldValue(rate, "base_daily_rate")}
+                    onChange={(e) => handleFieldChange(rate.placement_type, "base_daily_rate", e.target.value)}
+                  />
+                </div>
+                {needsPrice(rate) && (
+                  <p role="alert" className="text-sm text-destructive">
+                    Set a price above $0 before putting it on sale.
                   </p>
+                )}
+              </div>
+            ) : (
+              <>
+                {/* CPM Pricing — highlighted section */}
+                <div className="mb-4 rounded-lg border border-primary/20 bg-primary/5 p-4">
+                  <div className="flex items-center gap-2 mb-3">
+                    <DollarSign className="h-4 w-4 text-primary" />
+                    <span className="font-semibold text-sm">CPM Pricing</span>
+                    <span className="text-xs text-muted-foreground">
+                      — shown to advertisers spending &gt;$5/day/placement as estimated impressions
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label htmlFor={fieldId(rate.placement_type, "cpm_rate")}>CPM Rate ($ per 1,000 impressions)</Label>
+                      <Input
+                        id={fieldId(rate.placement_type, "cpm_rate")}
+                        type="number"
+                        step="0.50"
+                        min="1"
+                        value={getFieldValue(rate, "cpm_rate")}
+                        onChange={(e) => handleFieldChange(rate.placement_type, "cpm_rate", e.target.value)}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        At ${getFieldValue(rate, "base_daily_rate")}/day →{" "}
+                        ~{Math.round((getFieldValue(rate, "base_daily_rate") / (getFieldValue(rate, "cpm_rate") || 10)) * 1000).toLocaleString()} est. impressions/day
+                      </p>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {/* Base Rate */}
-              <div className="space-y-2">
-                <Label htmlFor={fieldId(rate.placement_type, "base_daily_rate")}>Base Daily Rate ($)</Label>
-                <Input
-                  id={fieldId(rate.placement_type, "base_daily_rate")}
-                  type="number"
-                  step="0.50"
-                  min="0"
-                  value={getFieldValue(rate, "base_daily_rate")}
-                  onChange={(e) => handleFieldChange(rate.placement_type, "base_daily_rate", e.target.value)}
-                />
-              </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {/* Base Rate */}
+                  <div className="space-y-2">
+                    <Label htmlFor={fieldId(rate.placement_type, "base_daily_rate")}>Base Daily Rate ($)</Label>
+                    <Input
+                      id={fieldId(rate.placement_type, "base_daily_rate")}
+                      type="number"
+                      step="0.50"
+                      min="0"
+                      value={getFieldValue(rate, "base_daily_rate")}
+                      onChange={(e) => handleFieldChange(rate.placement_type, "base_daily_rate", e.target.value)}
+                    />
+                  </div>
 
-              {/* Min Days */}
-              <div className="space-y-2">
-                <Label htmlFor={fieldId(rate.placement_type, "min_days")}>Minimum Days</Label>
-                <Input
-                  id={fieldId(rate.placement_type, "min_days")}
-                  type="number"
-                  min="1"
-                  value={getFieldValue(rate, "min_days")}
-                  onChange={(e) => handleFieldChange(rate.placement_type, "min_days", e.target.value)}
-                />
-              </div>
+                  {/* Min Days */}
+                  <div className="space-y-2">
+                    <Label htmlFor={fieldId(rate.placement_type, "min_days")}>Minimum Days</Label>
+                    <Input
+                      id={fieldId(rate.placement_type, "min_days")}
+                      type="number"
+                      min="1"
+                      value={getFieldValue(rate, "min_days")}
+                      onChange={(e) => handleFieldChange(rate.placement_type, "min_days", e.target.value)}
+                    />
+                  </div>
 
-              {/* Max Days */}
-              <div className="space-y-2">
-                <Label htmlFor={fieldId(rate.placement_type, "max_days")}>Maximum Days</Label>
-                <Input
-                  id={fieldId(rate.placement_type, "max_days")}
-                  type="number"
-                  min="1"
-                  value={getFieldValue(rate, "max_days")}
-                  onChange={(e) => handleFieldChange(rate.placement_type, "max_days", e.target.value)}
-                />
-              </div>
+                  {/* Max Days */}
+                  <div className="space-y-2">
+                    <Label htmlFor={fieldId(rate.placement_type, "max_days")}>Maximum Days</Label>
+                    <Input
+                      id={fieldId(rate.placement_type, "max_days")}
+                      type="number"
+                      min="1"
+                      value={getFieldValue(rate, "max_days")}
+                      onChange={(e) => handleFieldChange(rate.placement_type, "max_days", e.target.value)}
+                    />
+                  </div>
 
-              {/* Min Lead Time */}
-              <div className="space-y-2">
-                <Label htmlFor={fieldId(rate.placement_type, "min_lead_time_days")}>Min Lead Time (days)</Label>
-                <Input
-                  id={fieldId(rate.placement_type, "min_lead_time_days")}
-                  type="number"
-                  min="0"
-                  value={getFieldValue(rate, "min_lead_time_days")}
-                  onChange={(e) => handleFieldChange(rate.placement_type, "min_lead_time_days", e.target.value)}
-                />
-                <p className="text-xs text-muted-foreground">Days before start for creative review</p>
-              </div>
+                  {/* Min Lead Time */}
+                  <div className="space-y-2">
+                    <Label htmlFor={fieldId(rate.placement_type, "min_lead_time_days")}>Min Lead Time (days)</Label>
+                    <Input
+                      id={fieldId(rate.placement_type, "min_lead_time_days")}
+                      type="number"
+                      min="0"
+                      value={getFieldValue(rate, "min_lead_time_days")}
+                      onChange={(e) => handleFieldChange(rate.placement_type, "min_lead_time_days", e.target.value)}
+                    />
+                    <p className="text-xs text-muted-foreground">Days before start for creative review</p>
+                  </div>
 
-              {/* Discounts */}
-              <div className="space-y-2">
-                <Label htmlFor={fieldId(rate.placement_type, "discount_7_day")}>7-Day Discount (%)</Label>
-                <Input
-                  id={fieldId(rate.placement_type, "discount_7_day")}
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="100"
-                  value={getFieldValue(rate, "discount_7_day")}
-                  onChange={(e) => handleFieldChange(rate.placement_type, "discount_7_day", e.target.value)}
-                />
-              </div>
+                  {/* Discounts */}
+                  <div className="space-y-2">
+                    <Label htmlFor={fieldId(rate.placement_type, "discount_7_day")}>7-Day Discount (%)</Label>
+                    <Input
+                      id={fieldId(rate.placement_type, "discount_7_day")}
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="100"
+                      value={getFieldValue(rate, "discount_7_day")}
+                      onChange={(e) => handleFieldChange(rate.placement_type, "discount_7_day", e.target.value)}
+                    />
+                  </div>
 
-              <div className="space-y-2">
-                <Label htmlFor={fieldId(rate.placement_type, "discount_14_day")}>14-Day Discount (%)</Label>
-                <Input
-                  id={fieldId(rate.placement_type, "discount_14_day")}
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="100"
-                  value={getFieldValue(rate, "discount_14_day")}
-                  onChange={(e) => handleFieldChange(rate.placement_type, "discount_14_day", e.target.value)}
-                />
-              </div>
+                  <div className="space-y-2">
+                    <Label htmlFor={fieldId(rate.placement_type, "discount_14_day")}>14-Day Discount (%)</Label>
+                    <Input
+                      id={fieldId(rate.placement_type, "discount_14_day")}
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="100"
+                      value={getFieldValue(rate, "discount_14_day")}
+                      onChange={(e) => handleFieldChange(rate.placement_type, "discount_14_day", e.target.value)}
+                    />
+                  </div>
 
-              <div className="space-y-2">
-                <Label htmlFor={fieldId(rate.placement_type, "discount_30_day")}>30-Day Discount (%)</Label>
-                <Input
-                  id={fieldId(rate.placement_type, "discount_30_day")}
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="100"
-                  value={getFieldValue(rate, "discount_30_day")}
-                  onChange={(e) => handleFieldChange(rate.placement_type, "discount_30_day", e.target.value)}
-                />
-              </div>
+                  <div className="space-y-2">
+                    <Label htmlFor={fieldId(rate.placement_type, "discount_30_day")}>30-Day Discount (%)</Label>
+                    <Input
+                      id={fieldId(rate.placement_type, "discount_30_day")}
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="100"
+                      value={getFieldValue(rate, "discount_30_day")}
+                      onChange={(e) => handleFieldChange(rate.placement_type, "discount_30_day", e.target.value)}
+                    />
+                  </div>
 
-              {/* Traffic Multipliers */}
-              <div className="space-y-2">
-                <Label htmlFor={fieldId(rate.placement_type, "peak_multiplier")}>Peak Traffic Multiplier</Label>
-                <Input
-                  id={fieldId(rate.placement_type, "peak_multiplier")}
-                  type="number"
-                  step="0.05"
-                  min="1"
-                  value={getFieldValue(rate, "peak_multiplier")}
-                  onChange={(e) => handleFieldChange(rate.placement_type, "peak_multiplier", e.target.value)}
-                />
-                <p className="text-xs text-muted-foreground">e.g., 1.5 = 50% price increase</p>
-              </div>
+                  {/* Traffic Multipliers */}
+                  <div className="space-y-2">
+                    <Label htmlFor={fieldId(rate.placement_type, "peak_multiplier")}>Peak Traffic Multiplier</Label>
+                    <Input
+                      id={fieldId(rate.placement_type, "peak_multiplier")}
+                      type="number"
+                      step="0.05"
+                      min="1"
+                      value={getFieldValue(rate, "peak_multiplier")}
+                      onChange={(e) => handleFieldChange(rate.placement_type, "peak_multiplier", e.target.value)}
+                    />
+                    <p className="text-xs text-muted-foreground">e.g., 1.5 = 50% price increase</p>
+                  </div>
 
-              <div className="space-y-2">
-                <Label htmlFor={fieldId(rate.placement_type, "high_multiplier")}>High Traffic Multiplier</Label>
-                <Input
-                  id={fieldId(rate.placement_type, "high_multiplier")}
-                  type="number"
-                  step="0.05"
-                  min="1"
-                  value={getFieldValue(rate, "high_multiplier")}
-                  onChange={(e) => handleFieldChange(rate.placement_type, "high_multiplier", e.target.value)}
-                />
-              </div>
-            </div>
-
-            {/* Pricing Preview */}
-            <div className="mt-6 p-4 bg-muted/50 rounded-lg">
-              <h4 className="font-semibold text-sm mb-2">Pricing Preview:</h4>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                <div>
-                  <span className="text-muted-foreground">1 day:</span>{" "}
-                  <span className="font-medium">${getFieldValue(rate, "base_daily_rate").toFixed(2)}</span>
+                  <div className="space-y-2">
+                    <Label htmlFor={fieldId(rate.placement_type, "high_multiplier")}>High Traffic Multiplier</Label>
+                    <Input
+                      id={fieldId(rate.placement_type, "high_multiplier")}
+                      type="number"
+                      step="0.05"
+                      min="1"
+                      value={getFieldValue(rate, "high_multiplier")}
+                      onChange={(e) => handleFieldChange(rate.placement_type, "high_multiplier", e.target.value)}
+                    />
+                  </div>
                 </div>
-                <div>
-                  <span className="text-muted-foreground">7 days:</span>{" "}
-                  <span className="font-medium">
-                    ${(getFieldValue(rate, "base_daily_rate") * 7 * (1 - getFieldValue(rate, "discount_7_day") / 100)).toFixed(2)}
-                  </span>
+
+                {/* Pricing Preview */}
+                <div className="mt-6 p-4 bg-muted/50 rounded-lg">
+                  <h4 className="font-semibold text-sm mb-2">Pricing Preview:</h4>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                    <div>
+                      <span className="text-muted-foreground">1 day:</span>{" "}
+                      <span className="font-medium">${getFieldValue(rate, "base_daily_rate").toFixed(2)}</span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">7 days:</span>{" "}
+                      <span className="font-medium">
+                        ${(getFieldValue(rate, "base_daily_rate") * 7 * (1 - getFieldValue(rate, "discount_7_day") / 100)).toFixed(2)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">14 days:</span>{" "}
+                      <span className="font-medium">
+                        ${(getFieldValue(rate, "base_daily_rate") * 14 * (1 - getFieldValue(rate, "discount_14_day") / 100)).toFixed(2)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">30 days:</span>{" "}
+                      <span className="font-medium">
+                        ${(getFieldValue(rate, "base_daily_rate") * 30 * (1 - getFieldValue(rate, "discount_30_day") / 100)).toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-muted-foreground">14 days:</span>{" "}
-                  <span className="font-medium">
-                    ${(getFieldValue(rate, "base_daily_rate") * 14 * (1 - getFieldValue(rate, "discount_14_day") / 100)).toFixed(2)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">30 days:</span>{" "}
-                  <span className="font-medium">
-                    ${(getFieldValue(rate, "base_daily_rate") * 30 * (1 - getFieldValue(rate, "discount_30_day") / 100)).toFixed(2)}
-                  </span>
-                </div>
-              </div>
-            </div>
+
+              </>
+            )}
 
             {/* Actions */}
             {hasChanges(rate.placement_type) && (
@@ -391,7 +442,7 @@ export function AdRateManager() {
                 <Button
                   size="sm"
                   onClick={() => handleSave(rate)}
-                  disabled={isSaving}
+                  disabled={isSaving || needsPrice(rate)}
                 >
                   <Save className="h-4 w-4 mr-1" />
                   {isSaving ? "Saving..." : "Save Changes"}

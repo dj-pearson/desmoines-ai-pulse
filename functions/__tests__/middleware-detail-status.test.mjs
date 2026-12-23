@@ -28,7 +28,7 @@ import { dirname, join } from 'node:path';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = readFileSync(join(HERE, '../_middleware.ts'), 'utf8');
 
-const { detailShellStatus, isHomepageShell, resolveEntity, resolveEntityCached, detailResponsePlan } = await import('../_middleware.ts');
+const { detailShellStatus, isHomepageShell, resolveEntity, resolveEntityCached, detailResponsePlan, SECURITY_HEADERS, securityHeaders } = await import('../_middleware.ts');
 
 let failures = 0;
 function test(name, fn) {
@@ -44,6 +44,20 @@ function test(name, fn) {
 console.log('\nmiddleware detail status (WEB-SEO-020 / WEB-SEO-030)\n');
 
 const NOW = new Date('2026-09-02T12:00:00Z');
+
+test('a page built here keeps the security headers its shell came with', () => {
+  const sent = readFileSync(join(HERE, '../../public/_headers'), 'utf8');
+  for (const name of SECURITY_HEADERS) assert.match(sent, new RegExp(`^  ${name}: `, 'm'), `${name} is not in public/_headers`);
+  const shell = new Response('', { headers: { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'", ETag: 'x' } });
+  assert.deepEqual(securityHeaders(shell), { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'" });
+  for (const fn of ['entityShell', 'missingShell']) {
+    const body = SRC.slice(SRC.indexOf(`\nfunction ${fn}(`));
+    assert.match(body.slice(0, body.indexOf('\n}\n')), /\.\.\.securityHeaders\(shell\)/, `${fn} drops them`);
+  }
+  for (const cache of ['SHARED_TRIP', 'SHARE_POLL']) {
+    assert.match(SRC, new RegExp(`securityHeaders\\(passthrough\\(\\)\\),\\s+"Content-Type": [^\\n]+\\s+"Cache-Control": ${cache}_`), `${cache} pages drop them`);
+  }
+});
 
 test('a resolved slug keeps its 200 and stays indexable', () => {
   const v = detailShellStatus('event', 'some-show-2026-10-04', true, NOW);
@@ -345,6 +359,47 @@ await atest('a hidden event is a miss, not a shell (SEO-031)', async () => {
   assert.ok(calls.length > 0 && calls.every((c) => c.includes('is_hidden=not.is.true')), 'every event query filters hidden rows');
   assert.equal(outcome.kind, 'not-found');
   assert.equal(detailResponsePlan(outcome, 'event', 'schedule-2026-09-26', ORIGIN, NOW).status, 404);
+});
+
+await atest('the shell says cancelled, and survives without event_status (WEB-BE-082)', async () => {
+  const { eventShellBody, eventShellNode } = await import('../_middleware.ts');
+  const row = { id: 'j', title: 'Jazz Night', date: '2026-10-02T00:00:00Z', event_start_utc: '2026-10-02T00:00:00Z', venue: 'Noce' };
+  const shell = async () => (await resolveEntity(SB, 'anon', 'event', 'jazz-night-2026-10-01')).entity.row;
+
+  fakePostgrest(() => [{ ...row, event_status: 'cancelled' }]);
+  const off = await shell();
+  assert.equal(eventShellNode(off, ORIGIN).eventStatus, 'https://schema.org/EventCancelled');
+  assert.match(eventShellBody(off), /has been cancelled/);
+
+  // Before the migration the select naming the column is a 400; the rest of
+  // the row must not go with it.
+  fakePostgrest((pq) => (pq.includes('event_status') ? 400 : [row]));
+  const on = await shell();
+  assert.equal(on.venue, 'Noce');
+  assert.equal(eventShellNode(on, ORIGIN).eventStatus, 'https://schema.org/EventScheduled');
+  assert.doesNotMatch(eventShellBody(on), /cancelled/);
+});
+
+await atest('the old URL of an event that moved is a 301 to its new day (WEB-BE-082)', async () => {
+  const OLD = 'jazz-night-2026-07-01';
+  const row = { id: 'j', title: 'Jazz Night', date: '2026-10-16T00:00:00Z', event_start_utc: '2026-10-16T00:00:00Z' };
+  const plan = async (answer) => {
+    const calls = fakePostgrest((pq) => (pq.includes('previous_days') ? answer : []));
+    const outcome = await resolveEntity(SB, 'anon', 'event', OLD);
+    assert.ok(calls.some((c) => c.includes('previous_days=cs.{2026-07-01}')), 'asked for that day');
+    return detailResponsePlan(outcome, 'event', OLD, ORIGIN, NOW);
+  };
+  const moved = await plan([row]);
+  assert.equal(moved.status, 301);
+  assert.equal(moved.location, `${ORIGIN}/events/jazz-night-2026-10-15`);
+
+  // Another title that left the same day is not this event. The slug is two
+  // months old, so the answer is the 410 it was.
+  assert.equal((await plan([{ ...row, title: 'Blues Night' }])).status, 410);
+  // Before the migration (42703 is a 400) it is the same miss.
+  assert.equal((await plan(400)).status, 410);
+  // An outage says nothing about the page.
+  assert.equal((await plan(503)).action, 'unavailable');
 });
 
 globalThis.fetch = realFetch;

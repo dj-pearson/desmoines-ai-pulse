@@ -47,6 +47,8 @@ jobs:
     name: Build and publish the weekend article
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      detail: ${{ steps.publish.outputs.detail }}
     steps:
       # A scheduled run starts from the default branch, which is develop.
       # Released code is on main, and this publishes an article to production.
@@ -68,6 +70,7 @@ jobs:
         run: command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
 
       - name: Build and publish
+        id: publish
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
@@ -75,6 +78,9 @@ jobs:
           INPUT_DATE: ${{ github.event.inputs.date }}
           DRY_RUN: ${{ github.event.inputs.dry_run }}
         run: |
+          # Without pipefail the publish line below reports tee's exit status,
+          # so a failed publish would be green (and close the failure issue).
+          set -o pipefail
           ARGS=""
           if [ -n "${INPUT_DATE}" ]; then
             if ! echo "${INPUT_DATE}" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
@@ -87,6 +93,7 @@ jobs:
             exit 0
           fi
           if [ -z "${SUPABASE_DB_URL}" ]; then
+            echo "detail=The repository secret SUPABASE_DB_URL is not set, so there was nothing to publish with (SEO-035)." >> "$GITHUB_OUTPUT"
             echo "::error::SUPABASE_DB_URL is not set. Add the production Postgres connection string as a repository secret with that name (SEO-035). Nothing was published."
             exit 1
           fi
@@ -117,3 +124,18 @@ jobs:
           path: scripts/content-backups/seo-035/
           if-no-files-found: ignore
           retention-days: 90
+
+  # WEB-OPS-028. Red every Thursday from 2026-10-08 with nobody told. A failure
+  # opens or comments on one issue; a later green run closes it. A dry run
+  # publishes nothing, so it may neither open nor close the issue.
+  alert:
+    name: Failure alert
+    needs: publish
+    if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/run-alert.yml
+    with:
+      outcome: ${{ needs.publish.result }}
+      title: Weekend article is not being published (WEB-OPS-028)
+      summary: "This week's This Weekend in Des Moines article was not published. ${{ needs.publish.outputs.detail || 'No cause was recorded, so read the log.' }}"

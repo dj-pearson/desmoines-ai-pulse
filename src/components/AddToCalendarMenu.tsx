@@ -11,6 +11,7 @@ import { Button, type ButtonProps } from '@/components/ui/button';
 import { Download } from "lucide-react";
 import { useCalendarExport } from '@/hooks/use-calendar-export';
 import type { IcsEventInput } from '@/lib/icsEvent';
+import { requestSharePrompt, sharePromptKey } from '@/lib/sharePrompt';
 
 export interface AddToCalendarMenuProps {
   icsEvent: IcsEventInput;
@@ -47,6 +48,13 @@ export function AddToCalendarMenu({
     addToAppleCalendar,
   } = useCalendarExport();
 
+  // WEB-SHARE-010: adding it to a calendar is a decision to go. The prompt
+  // only appears where the page renders a SharePrompt for this event.
+  const add = (exportTo: (event: IcsEventInput) => void) => {
+    exportTo(icsEvent);
+    requestSharePrompt(sharePromptKey('event', icsEvent.id));
+  };
+
   return (
     <DropdownMenu defaultOpen>
       <DropdownMenuTrigger asChild>
@@ -69,7 +77,7 @@ export function AddToCalendarMenu({
           Choose your calendar
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => addToGoogleCalendar(icsEvent)}>
+        <DropdownMenuItem onClick={() => add(addToGoogleCalendar)}>
           <svg
             className="w-4 h-4 mr-2"
             viewBox="0 0 24 24"
@@ -79,7 +87,7 @@ export function AddToCalendarMenu({
           </svg>
           Google Calendar
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => addToOutlookCalendar(icsEvent)}>
+        <DropdownMenuItem onClick={() => add(addToOutlookCalendar)}>
           <svg
             className="w-4 h-4 mr-2"
             viewBox="0 0 24 24"
@@ -89,7 +97,7 @@ export function AddToCalendarMenu({
           </svg>
           Outlook Calendar
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => addToAppleCalendar(icsEvent)}>
+        <DropdownMenuItem onClick={() => add(addToAppleCalendar)}>
           <svg
             className="w-4 h-4 mr-2"
             viewBox="0 0 24 24"
@@ -100,7 +108,7 @@ export function AddToCalendarMenu({
           Apple Calendar
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => downloadIcsFile(icsEvent)}>
+        <DropdownMenuItem onClick={() => add(downloadIcsFile)}>
           <Download className="w-4 h-4 mr-2" />
           Download .ics file
         </DropdownMenuItem>

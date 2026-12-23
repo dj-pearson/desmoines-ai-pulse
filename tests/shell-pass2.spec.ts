@@ -148,7 +148,9 @@ test.describe('Shell pass 2 (Home WP5)', () => {
   });
 
   test('the footer promises what the digest sends, and signs up with a return path', async ({ page }) => {
-    await page.goto('/events', { waitUntil: 'domcontentloaded' });
+    // Not /events: that page has its own signup and the footer drops its form
+    // (WEB-ADS-044, events-hub-newsletter.spec.ts).
+    await page.goto('/restaurants', { waitUntil: 'domcontentloaded' });
     const footer = page.locator('footer');
     await expect(footer.getByText(/One email a week: what's on in the next 7 days/)).toBeVisible();
     await expect(footer).not.toContainText('AI-powered');
@@ -156,7 +158,7 @@ test.describe('Shell pass 2 (Home WP5)', () => {
     await expect(page.locator('#footer-newsletter-email')).toHaveAttribute('autocomplete', 'email');
     await expect(footer.getByRole('link', { name: 'Sign Up Free' })).toHaveAttribute(
       'href',
-      '/auth?mode=signup&redirect=%2Fevents',
+      '/auth?mode=signup&redirect=%2Frestaurants',
     );
   });
 });

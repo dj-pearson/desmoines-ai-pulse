@@ -4,6 +4,11 @@
  * Renders a branded 1200×630 PNG social-share card for events / restaurants /
  * attractions / articles:  GET /og-image/:type/:id
  *
+ * Shared trip plans (WEB-SHARE-003): GET /og-image/trip/:shareCode reads the
+ * plan through the get_shared_trip RPC (WEB-SHARE-002), which returns only
+ * public plans, and draws the title, "N stops" and the first three stop names.
+ * A plan can still be edited, so its card caches for 10 minutes, not an hour.
+ *
  * Design: a gradient brand background, an optional full-bleed thumbnail of the
  * item with a dark scrim, the (truncated) title, a date/rating badge, and the
  * "Des Moines Insider" wordmark. SVG is built by hand and rasterized with
@@ -25,7 +30,7 @@
  * record screenshots in the PR/progress notes.
  */
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Resvg, initWasm } from "https://esm.sh/@resvg/resvg-wasm@2.6.2";
 // resvg only emits PNG, which is the wrong container for a card that is mostly
 // photograph. imagescript is pure TS (no wasm to initialise) and only has to
@@ -34,6 +39,13 @@ import { Image } from "https://deno.land/x/imagescript@1.2.17/mod.ts";
 import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { validateURLForSSRF } from "../_shared/validation.ts";
 import { safeFetch } from "../_shared/fetchGuard.ts";
+import {
+  isShareCode,
+  SHARED_TRIP_CARD_CACHE_CONTROL,
+  sharedTripBadge,
+  sharedTripCardFrom,
+} from "../_shared/sharedTripCard.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const SITE_URL = Deno.env.get("SITE_URL") || Deno.env.get("VITE_SITE_URL") || "https://desmoinesinsider.com";
 // /og-image.png does not exist - Cloudflare answers it with the SPA shell, so
@@ -161,9 +173,13 @@ interface Card {
   imageUrl: string | null;
   /** Past events are content-frozen → cache immutably; everything else refreshes hourly. */
   immutable?: boolean;
+  /** Stop names drawn under the title (trip cards). */
+  stops?: string[];
+  /** Overrides the hourly default (trip cards cache shorter). */
+  cacheControl?: string;
 }
 
-async function loadCard(supabase: ReturnType<typeof createClient>, type: string, id: string): Promise<Card | null> {
+async function loadCard(supabase: SupabaseClient<any>, type: string, id: string): Promise<Card | null> {
   const central = (d: string) => {
     try {
       return new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short", month: "short", day: "numeric" }).format(new Date(d));
@@ -213,6 +229,24 @@ async function loadCard(supabase: ReturnType<typeof createClient>, type: string,
     const kind = (data as any).type || "Attraction";
     return { title: (data as any).name, badge: r ? `★ ${Number(r).toFixed(1)} · ${kind}` : kind, imageUrl: (data as any).image_url };
   }
+  if (type === "trip") {
+    // The RPC, not the table: trip_plans SELECT is owner-only, and the RPC is
+    // the one place that decides what of a plan is public (is_public = true,
+    // no user_id). Reading the table with the service role here would draw a
+    // card for a plan its owner never shared.
+    if (!isShareCode(id)) return null;
+    const { data, error } = await supabase.rpc("get_shared_trip", { p_share_code: id });
+    if (error) console.error(`[og-image] get_shared_trip failed for ${id}; falling back to the generic card:`, error.message);
+    const trip = sharedTripCardFrom(data);
+    if (!trip) return null;
+    return {
+      title: trip.title,
+      badge: sharedTripBadge(trip),
+      imageUrl: null,
+      stops: trip.stops,
+      cacheControl: SHARED_TRIP_CARD_CACHE_CONTROL,
+    };
+  }
   if (type === "article") {
     // articles store the hero image in `featured_image_url` (not `image_url`).
     const { data, error } = await supabase.from("articles").select("title, featured_image_url, category").eq("id", id).maybeSingle();
@@ -224,10 +258,23 @@ async function loadCard(supabase: ReturnType<typeof createClient>, type: string,
 }
 
 function buildSvg(card: Card, imgDataUri: string | null, hasFont: boolean): string {
-  const lines = wrapTitle(card.title);
+  const stops = card.stops ?? [];
+  // With a stop list under it the title gets two lines and starts higher, so
+  // the list clears the wordmark.
+  const lines = stops.length ? wrapTitle(card.title, 26, 2) : wrapTitle(card.title);
+  const titleTop = stops.length ? 270 : 300;
   const titleSvg = hasFont
     ? lines
-        .map((ln, i) => `<text x="72" y="${300 + i * 76}" font-family="Inter" font-size="64" font-weight="700" fill="#ffffff">${escapeXml(ln)}</text>`)
+        .map((ln, i) => `<text x="72" y="${titleTop + i * 76}" font-family="Inter" font-size="64" font-weight="700" fill="#ffffff">${escapeXml(ln)}</text>`)
+        .join("")
+    : "";
+  const stopsTop = titleTop + lines.length * 76 + 4;
+  const stopsSvg = hasFont
+    ? stops
+        .map((name, i) => {
+          const label = name.length > 48 ? `${name.slice(0, 47)}…` : name;
+          return `<text x="72" y="${stopsTop + i * 44}" font-family="Inter" font-size="32" fill="rgba(255,255,255,0.9)">${i + 1}. ${escapeXml(label)}</text>`;
+        })
         .join("")
     : "";
   const badgeSvg = hasFont
@@ -263,6 +310,7 @@ function buildSvg(card: Card, imgDataUri: string | null, hasFont: boolean): stri
   <rect x="0" y="${HEIGHT - 12}" width="${WIDTH}" height="12" fill="#c30e31"/>
   ${badgeSvg}
   ${titleSvg}
+  ${stopsSvg}
   ${wordmark}
 </svg>`;
 }
@@ -285,7 +333,7 @@ serve(async (req) => {
     const id = idx >= 0 ? parts[idx + 2] : undefined;
     if (!type || !id) return fallback();
 
-    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey());
     const card = await loadCard(supabase, type, id);
     if (!card) return fallback();
 
@@ -312,9 +360,10 @@ serve(async (req) => {
 
     // Past events are content-frozen → cache for a year and mark immutable so CDNs
     // and clients never re-fetch; everything else refreshes hourly.
-    const cacheControl = card.immutable
-      ? "public, max-age=31536000, s-maxage=31536000, immutable"
-      : "public, max-age=3600, s-maxage=3600";
+    const cacheControl = card.cacheControl
+      ?? (card.immutable
+        ? "public, max-age=31536000, s-maxage=31536000, immutable"
+        : "public, max-age=3600, s-maxage=3600");
 
     return new Response(body, {
       status: 200,

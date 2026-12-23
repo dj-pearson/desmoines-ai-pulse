@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts";
 import { requireApiKey } from "../_shared/apiKeyAuth.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 interface UpdateEventRequest {
   eventId: string;
@@ -40,7 +41,7 @@ Deno.serve(async (req) => {
   try {
     // Create Supabase client with service role key
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supabaseServiceKey = serviceKey();
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 

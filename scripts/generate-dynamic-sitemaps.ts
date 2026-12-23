@@ -31,6 +31,8 @@ import {
 // Slug shapes live in one place so the freshness check cannot build a URL the
 // generator would not have written. See scripts/lib/sitemapSlugs.ts.
 import { createSlug, createEventSlug, storedSlug } from './lib/sitemapSlugs';
+// WEB-SEO-081: one URL per running event, the same rule the edge writers use.
+import { collapseRunningEvents, type SitemapEventRow } from '../supabase/functions/_shared/sitemapEvents.ts';
 // SEO-043. No `@/` imports in eventSeries.ts, for the same reason as monthPages.
 import { EVENT_SERIES, allSeriesTitlePatterns, seriesForEvent, seriesPath } from '../src/lib/eventSeries';
 
@@ -217,10 +219,7 @@ async function generateEventsSitemap(): Promise<GeneratorOutcome> {
   // `.limit(5000)` was silently truncated — the generator quietly dropped rows
   // and reported success. Page explicitly so the cap cannot hide data again.
   const PAGE = 1000;
-  const eventList: Array<{
-    title: string;
-    date: string | null;
-    end_date: string | null;
+  const eventList: Array<SitemapEventRow & {
     event_start_utc: string | null;
     updated_at: string | null;
   }> = [];
@@ -228,7 +227,7 @@ async function generateEventsSitemap(): Promise<GeneratorOutcome> {
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from('events')
-      .select('title, date, end_date, event_start_utc, updated_at')
+      .select('id, title, venue, category, original_description, date, end_date, event_start_utc, updated_at')
       // A run that started before the cutoff and is still on (an exhibit, a
       // festival week, a show's run) is live and must stay in the sitemap.
       // Filtering on `date` alone dropped it once its first day was more than
@@ -281,7 +280,16 @@ async function generateEventsSitemap(): Promise<GeneratorOutcome> {
     console.warn('⚠️ No events found in database - check RLS policies or add events');
   }
 
-  const urls = eventList.map(event => {
+  // The month tally below still counts eventList: MonthlyEventsPage lists every
+  // row, and its noindex rule has to agree with the count here.
+  const { kept, copies } = collapseRunningEvents(eventList);
+  if (copies.size > 0) {
+    console.log(
+      `   ${copies.size} daily cop(ies) of ${new Set(copies.values()).size} running event(s) left out (WEB-SEO-081)`
+    );
+  }
+
+  const urls = kept.map(event => {
     const slug = createEventSlug(event.title, event);
     const lastmod = event.updated_at ? event.updated_at.split('T')[0] : currentDate;
     return {

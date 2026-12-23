@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NEWSLETTER_SOURCES } from "@/lib/newsletterSources";
+import { HUB_NEWSLETTER_BODY, HUB_NEWSLETTER_HEADING } from "@/content/newsletterCopy";
 
 /**
  * WEB-ADS-033. Every on-site newsletter form except the footer sent source
@@ -39,6 +40,9 @@ const PLACEMENTS: Array<[file: string, pattern: RegExp]> = [
   ["src/pages/VisitorsGuide.tsx", /<NewsletterSignup[^>]*source="visitors_guide"/],
   ["src/pages/NewsletterConfirm.tsx", /<NewsletterSignup[^>]*source="confirm_page"/],
   ["src/pages/Unsubscribe.tsx", /<NewsletterSignup[^>]*source="unsubscribe_page"/],
+  ["src/pages/EventsThisWeekend.tsx", /<HubNewsletterSignup[^>]*source="weekend_hub"/],
+  ["src/pages/EventsToday.tsx", /<HubNewsletterSignup[^>]*source="today_hub"/],
+  ["src/pages/EventsPage.tsx", /<HubNewsletterSignup[^>]*source="events_hub"/],
   ["src/components/Footer.tsx", /subscribe\(\{[^}]*source: "footer"/],
 ];
 
@@ -79,5 +83,27 @@ describe("newsletter signup sources", () => {
     render(<ReminderEmailsUnsubscribedNotice email="reader@example.com" />);
     await user.click(screen.getByRole("button", { name: "Resubscribe" }));
     expect(subscribe).toHaveBeenCalledWith({ email: "reader@example.com", source: "reminder_notice" });
+  });
+
+  it("the hub signup promises the day the subscriber digest is really sent", () => {
+    // The last migration that schedules the job decides; [\s\S] because the
+    // name and the cron expression sit on separate lines.
+    const dir = "supabase/migrations";
+    const crons = readdirSync(dir)
+      .filter((f) => f.endsWith(".sql"))
+      .sort()
+      .flatMap((f) => [
+        ...readFileSync(`${dir}/${f}`, "utf8").matchAll(
+          /cron\.schedule\(\s*'assemble-weekly-digest',\s*'(\S+) (\S+) \* \* (\d)'/g,
+        ),
+      ]);
+    const [, , hourUtc, weekday] = crons[crons.length - 1];
+    const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const copy = `${HUB_NEWSLETTER_HEADING} ${HUB_NEWSLETTER_BODY}`;
+    expect(days.filter((d) => copy.includes(d))).toEqual([days[Number(weekday)]]);
+    // "Morning" in Central, in both offsets.
+    expect(copy).toMatch(/morning/);
+    expect(Number(hourUtc) - 6).toBeGreaterThanOrEqual(5);
+    expect(Number(hourUtc) - 5).toBeLessThan(12);
   });
 });

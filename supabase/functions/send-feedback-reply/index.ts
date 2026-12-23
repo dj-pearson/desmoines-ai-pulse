@@ -19,6 +19,7 @@ import {
 import { checkRateLimit, addRateLimitHeaders } from "../_shared/rateLimit.ts";
 import { sendEmail } from "../_shared/email.ts";
 import { requireAdminOrApiKey, type AdminCaller } from "../_shared/apiKeyAuth.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const SUPPORT_FROM =
   Deno.env.get("SUPPORT_FROM")
@@ -53,7 +54,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      serviceKey(),
     );
 
     // WEB-SEC-023: was a hand-rolled gate on profiles.role keyed by the row PK.

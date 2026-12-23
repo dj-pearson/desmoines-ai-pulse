@@ -17,6 +17,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handleCors, getCorsHeaders } from "../_shared/cors.ts";
 import { requireAdminOrApiKey } from "../_shared/apiKeyAuth.ts";
 import { writeAuditLog } from "../_shared/auditLog.ts";
+import { serviceKey as resolveServiceKey, supabaseKeyHeaders } from "../_shared/supabaseKeys.ts";
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -52,7 +53,7 @@ Deno.serve(async (req) => {
   if (authError) return authError;
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const serviceKey = resolveServiceKey();
   const supabase = createClient(supabaseUrl, serviceKey);
 
   const body = await req.json().catch(() => ({}));
@@ -187,7 +188,7 @@ Deno.serve(async (req) => {
       const res = await fetch(`${supabaseUrl}/functions/v1/${target.fn}`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${serviceKey}`,
+          ...supabaseKeyHeaders(serviceKey),
           "Content-Type": "application/json",
           "x-trigger-source": "manual",
         },

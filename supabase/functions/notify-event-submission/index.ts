@@ -16,8 +16,9 @@ import { escapeHtml } from "../_shared/escapeHtml.ts";
 import { adminAlertEmail, sendEmail } from "../_shared/email.ts";
 import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { isAdminUserId } from "../_shared/apiKeyAuth.ts";
-import { timingSafeEqual } from "../_shared/callerKind.ts";
+import { isInternalRequest } from "../_shared/callerKind.ts";
 import { chooseDecisionRecipient, type SubmissionOwner } from "./recipient.ts";
+import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const NOTIFICATION_TYPES = [
   "event_submitted",
@@ -82,7 +83,7 @@ serve(async (req) => {
   try {
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+      serviceKey()
     );
 
     let body: Record<string, unknown>;
@@ -122,13 +123,8 @@ serve(async (req) => {
     //   everything else  - the service role (triage-event-submission) or an
     //                      admin (EventSubmissionsManager). The notes come from
     //                      the row the admin or triage just wrote.
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const bearer = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-    const apiKey = req.headers.get("X-API-Key") || req.headers.get("x-api-key");
-    const edgeApiKey = Deno.env.get("EDGE_FUNCTION_API_KEY");
-    const isService =
-      (!!serviceKey && !!bearer && timingSafeEqual(bearer, serviceKey)) ||
-      (!!edgeApiKey && !!apiKey && timingSafeEqual(apiKey, edgeApiKey));
+    const isService = isInternalRequest(req);
 
     let callerId: string | null = null;
     let callerIsAdmin = false;

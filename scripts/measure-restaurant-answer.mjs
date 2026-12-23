@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { supabaseKeyHeaders } from './lib/supabaseKeyHeaders.mjs';
 
 const args = process.argv.slice(2);
 function arg(name, fallback) {
@@ -81,7 +82,7 @@ async function fetchRow(slug) {
   // The page resolves a uuid by id (RestaurantDetails.tsx); so does this.
   const column = UUID_RE.test(slug) ? 'id' : 'slug';
   const res = await fetch(`${SB_URL}/rest/v1/restaurants?${column}=eq.${encodeURIComponent(slug)}&select=*&limit=1`, {
-    headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` },
+    headers: supabaseKeyHeaders(SB_KEY),
   });
   if (!res.ok) return null;
   const rows = await res.json();

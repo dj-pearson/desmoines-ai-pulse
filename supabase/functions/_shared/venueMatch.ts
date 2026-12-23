@@ -61,6 +61,15 @@ export const MIN_PARTIAL_LENGTH = 5;
  */
 export const MIN_COVERAGE = 0.5;
 
+/**
+ * Text that names a place, not a venue, so it may only match exactly.
+ *
+ * Coverage does not stop these: "Des Moines" is 10 of the 18 characters in the
+ * alias "Wooly's Des Moines", and "West Des Moines" is over half of "Funny Bone
+ * West Des Moines". Mirrored in crawlers/venue_match.py.
+ */
+const PLACES = new Set(["des moines", "west des moines", "downtown des moines"]);
+
 const norm = (s: string) => s.toLowerCase().trim().replace(/\s+/g, " ");
 
 /**
@@ -131,6 +140,8 @@ export function matchKnownVenue<T extends MatchableVenue>(
       }
     }
   }
+
+  if (PLACES.has(searchText)) return null;
 
   for (const venue of venues) {
     if (partialMatches(searchText, norm(venue.name))) {

@@ -25,6 +25,8 @@ import { SocialProofBadge } from "@/components/SocialProofBadge";
 import { useTrackInteraction } from "@/hooks/useFeedback";
 import { useAuth } from "@/hooks/useAuth";
 import { useViewTracking } from "@/hooks/useViewTracking";
+import { useEventStatus } from "@/hooks/useEventStatuses";
+import { eventStatusLabel } from "@/lib/eventStatus";
 import { recordView } from "@/lib/recentlyViewed";
 import { markdownToPlainText } from "@/lib/aiText";
 import { Event } from "@/lib/types";
@@ -39,7 +41,7 @@ import { OptimizedImage } from "@/components/OptimizedImage";
 import { SponsoredBadge } from "@/components/SponsoredBadge";
 import { isSponsoredActive, logSponsoredClick } from "@/lib/sponsored";
 import { useSponsoredImpression } from "@/hooks/useSponsoredImpression";
-import { getEventCategoryBadgeClass } from "@/lib/categoryStyles";
+import { getEventCategoryBadgeClass, STATUS_BADGE } from "@/lib/categoryStyles";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
 
 const createSlug = (name: string): string => {
@@ -66,6 +68,7 @@ interface EventCardProps {
 function EventCardComponent({ event, onViewDetails, priority = false }: EventCardProps) {
   const { isAuthenticated } = useAuth();
   const trackInteraction = useTrackInteraction();
+  const calledOff = eventStatusLabel(useEventStatus(event));
   const { trackView } = useViewTracking(event.id);
   const [isNew, setIsNew] = useState(false);
   const [imageError, setImageError] = useState(false);
@@ -169,6 +172,7 @@ function EventCardComponent({ event, onViewDetails, priority = false }: EventCar
             {event.category}
           </Badge>
           <div className="flex items-center gap-2">
+            {calledOff && <Badge className={`${STATUS_BADGE.calledOff} border-0`}>{calledOff}</Badge>}
             {event.is_enhanced && (
               <AIDisclosureBadge
                 label="AI-enhanced"
@@ -231,6 +235,8 @@ function EventCardComponent({ event, onViewDetails, priority = false }: EventCar
             <ShareDialog
               title={event.title}
               itemName={event.title}
+              itemId={event.id}
+              shareTarget={{ type: "event", id: event.id }}
               description={markdownToPlainText(event.enhanced_description || event.original_description) || `Join us for ${event.title}`}
               url={`${window.location.origin}/events/${createEventSlugWithCentralTime(event.title, event)}`}
             />

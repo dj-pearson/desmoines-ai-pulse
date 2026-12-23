@@ -27,21 +27,31 @@
  * schedules were written against functions that do not exist", and confirm
  * against cron.job before concluding a specific job is live and firing blanks.
  *
- * A REPORT, NOT A GATE, for the same reason: the fix is a deploy, which is
- * outside the repo, so failing a build on it would block every PR on somebody
- * else's action.
+ * A RATCHET (WEB-OPS-036). It printed 35 dead targets and exited 0 until every
+ * function was deployed on 2026-12-20. A dead target now fails unless it is in
+ * cron-targets-baseline.json, and --update can only take names out of that file.
+ * A target is dead when edge-deploy-baseline.json lists it as undeployed, or
+ * when no supabase/functions/<name>/index.ts exists to deploy.
  *
  *   node scripts/check-cron-targets.mjs
+ *   node scripts/check-cron-targets.mjs --update   # drop entries that now exist
  */
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATIONS = join(ROOT, 'supabase', 'migrations');
+const FUNCTIONS = join(ROOT, 'supabase', 'functions');
 const DEPLOY_BASELINE = join(ROOT, 'edge-deploy-baseline.json');
+const BASELINE = join(ROOT, 'cron-targets-baseline.json');
 
-for (const [label, path] of [['migrations', MIGRATIONS], ['edge-deploy-baseline.json', DEPLOY_BASELINE]]) {
+for (const [label, path] of [
+  ['migrations', MIGRATIONS],
+  ['supabase/functions', FUNCTIONS],
+  ['edge-deploy-baseline.json', DEPLOY_BASELINE],
+  ['cron-targets-baseline.json', BASELINE],
+]) {
   if (!existsSync(path)) {
     console.error(`[cron-targets] ${label} not found - refusing to pass.`);
     process.exit(1);
@@ -49,16 +59,15 @@ for (const [label, path] of [['migrations', MIGRATIONS], ['edge-deploy-baseline.
 }
 
 const undeployed = new Set(JSON.parse(readFileSync(DEPLOY_BASELINE, 'utf8')).undeployed ?? []);
-if (undeployed.size === 0) {
-  console.log('[cron-targets] the deploy baseline lists nothing undeployed; nothing to cross-reference.');
-  process.exit(0);
-}
+const baseline = JSON.parse(readFileSync(BASELINE, 'utf8')).dead ?? [];
 
 /** function name -> the migration files that post to it. */
 const targets = new Map();
 for (const file of readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql'))) {
   const sql = readFileSync(join(MIGRATIONS, file), 'utf8');
   for (const m of sql.matchAll(/\/functions\/v1\/([a-z0-9-]+)/g)) {
+    // '/functions/v1/agent-' || name: the SQL builds the name at run time.
+    if (m[1].endsWith('-')) continue;
     if (!targets.has(m[1])) targets.set(m[1], []);
     if (!targets.get(m[1]).includes(file)) targets.get(m[1]).push(file);
   }
@@ -71,40 +80,42 @@ if (targets.size === 0) {
   process.exit(1);
 }
 
-const missing = [...targets.entries()].filter(([name]) => undeployed.has(name)).sort();
-
-console.log(
-  `[cron-targets] ${targets.size} function(s) are posted to from migrations; ${missing.length} have never been deployed.`,
-);
-
-if (missing.length === 0) {
-  console.log('OK Every scheduled target exists.');
-  process.exit(0);
+const dead = new Map();
+for (const [name, files] of targets) {
+  if (!existsSync(join(FUNCTIONS, name, 'index.ts'))) dead.set(name, { why: 'no such function in supabase/functions', files });
+  else if (undeployed.has(name)) dead.set(name, { why: 'never deployed', files });
 }
 
-// Grouped, because 29 of them are one fleet and listing them flat reads as 29
-// separate problems rather than one undeployed subsystem.
-const fleet = missing.filter(([n]) => n.startsWith('agent-'));
-const rest = missing.filter(([n]) => !n.startsWith('agent-'));
+const known = new Set(baseline);
+const added = [...dead.keys()].filter((name) => !known.has(name)).sort();
+const resolved = baseline.filter((name) => !dead.has(name));
 
-if (fleet.length) {
-  console.log(`\n  the agent fleet (${fleet.length}) - one subsystem, not ${fleet.length} problems:`);
-  console.log(`    ${fleet.map(([n]) => n).join(', ')}`);
-}
-for (const [name, files] of rest) {
-  console.log(`\n  ${name}`);
-  console.log(`    scheduled by ${files.join(', ')}`);
+if (process.argv.includes('--update')) {
+  const kept = baseline.filter((name) => dead.has(name));
+  writeFileSync(BASELINE, `${JSON.stringify({ dead: kept }, null, 2)}\n`);
+  console.log(`[cron-targets] baseline: ${resolved.length} removed, ${kept.length} kept. New dead targets are never added.`);
 }
 
-console.log(
-  '\n  Each of these is a POST to an endpoint that answers 404. The job still\n' +
-    '  reports success, because net.http_post succeeds when the request is\n' +
-    '  ENQUEUED - so cron_health shows healthy and no automation_job_runs row is\n' +
-    '  written either. The work has never happened and nothing says so.\n' +
-    '\n' +
-    '  A migration URL means the job was scheduled at some point, not that it is\n' +
-    '  scheduled now; confirm against cron.job before acting on a single entry.\n' +
-    '  The fix is a deploy: Deploy Edge Functions has never run successfully\n' +
-    '  because SUPABASE_ACCESS_TOKEN is unset on the Scrape environment.\n',
-);
-process.exit(0);
+console.log(`[cron-targets] ${targets.size} function(s) are posted to from migrations; ${dead.size} dead, ${baseline.length} in the baseline.`);
+
+if (resolved.length) {
+  console.log(`\nNo longer dead (${resolved.length}) - drop them with --update: ${resolved.join(', ')}`);
+}
+
+if (added.length) {
+  console.error(`\nX ${added.length} scheduled target(s) that cannot answer and are not in the baseline:`);
+  for (const name of added) {
+    const { why, files } = dead.get(name);
+    console.error(`  ${name} - ${why}`);
+    console.error(`    scheduled by ${files.join(', ')}`);
+  }
+  console.error(
+    '\n  The job still reports success, because net.http_post succeeds when the\n' +
+      '  request is ENQUEUED: cron_health shows healthy and no automation_job_runs\n' +
+      '  row is written. Deploy the function, or unschedule the job. A migration URL\n' +
+      '  means it was scheduled at some point; confirm against cron.job.\n',
+  );
+  process.exit(1);
+}
+
+console.log('\nOK No new scheduled target is dead.');

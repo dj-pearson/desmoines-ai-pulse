@@ -558,9 +558,10 @@ export default function HotelManager() {
                     <AlertDialogDescription>
                       Calls the generate-hotel-affiliate-urls edge function for{" "}
                       {selectedIds.length} hotel
-                      {selectedIds.length === 1 ? "" : "s"}. Hotels without a{" "}
-                      <code>brand_parent</code> or a website are skipped. A
-                      results dialog will list per-hotel outcomes.
+                      {selectedIds.length === 1 ? "" : "s"}. Only Choice, Hilton, Hyatt, IHG and Marriott hotels
+                      whose website is on the brand&apos;s own site get a tracked
+                      link; the rest keep their website link. The results list
+                      says why each one was skipped.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -858,7 +859,7 @@ export default function HotelManager() {
           {regenResult?.unconfigured_brands &&
             regenResult.unconfigured_brands.length > 0 && (
               <div className="text-xs bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 rounded p-2 mb-2">
-                Unconfigured brands (env vars missing):{" "}
+                No impact.com tracking link saved for:{" "}
                 <span className="font-medium">
                   {regenResult.unconfigured_brands.join(", ")}
                 </span>

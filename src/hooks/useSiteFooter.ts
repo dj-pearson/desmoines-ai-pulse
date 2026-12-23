@@ -11,12 +11,13 @@ import { SiteFooterContext, type SiteFooterOptions } from "@/contexts/SiteFooter
  */
 export function useSiteFooter({
   preferredSource,
+  newsletter,
   clearanceClassName,
   className,
 }: SiteFooterOptions): void {
   const setOptions = useContext(SiteFooterContext);
   useLayoutEffect(() => {
-    setOptions({ preferredSource, clearanceClassName, className });
+    setOptions({ preferredSource, newsletter, clearanceClassName, className });
     return () => setOptions(null);
-  }, [setOptions, preferredSource, clearanceClassName, className]);
+  }, [setOptions, preferredSource, newsletter, clearanceClassName, className]);
 }

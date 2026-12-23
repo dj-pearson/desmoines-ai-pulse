@@ -7,8 +7,9 @@ crawl4ai>=0.7.7
 # HTTP client for Supabase
 httpx>=0.25.0
 
-# Supabase Python client
-supabase>=2.0.0
+# Supabase Python client. 2.15 and older reject a key that is not a JWT with
+# "Invalid API key", which an sb_secret_ key is not (WEB-SEC-112).
+supabase>=2.16.0
 
 # Date parsing
 python-dateutil>=2.8.2

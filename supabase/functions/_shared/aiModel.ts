@@ -17,17 +17,23 @@
  * longer read for the model. scripts/check-edge-model-pins.mjs fails the build
  * on a Claude model id literal anywhere else under supabase/functions.
  *
- * REQUEST SHAPE. Decided per RESOLVED model, never per call site. Production
- * runs DEFAULT_AI_MODEL=claude-sonnet-5-5 and LIGHTWEIGHT_AI_MODEL=
- * claude-haiku-5-5; both reject parameters older models accepted, and the
- * rejection is an HTTP 400. shapeClaudeRequest() is the single place that
+ * REQUEST SHAPE. Decided per RESOLVED model, never per call site. The code
+ * targets DEFAULT_AI_MODEL=claude-sonnet-5-6 and LIGHTWEIGHT_AI_MODEL=
+ * claude-haiku-5-5 (production ran claude-sonnet-5-5 until the secret moves);
+ * all of them reject parameters older models accepted, and the rejection is an
+ * HTTP 400. shapeClaudeRequest() is the single place that
  * knows which model takes what:
  *   - temperature / top_p / top_k: kept only for LEGACY models (below). Opus
- *     4.7+, Opus 5/5.5, Sonnet 5/5.5, Haiku 5.5 and Fable 5.x reject them
- *     (Sonnet 5.5 and Haiku 5.5 reject any non-default value).
+ *     4.7+, Opus 5/5.5/5.6, Sonnet 5/5.5/5.6, Haiku 5.5 and Fable 5.x reject
+ *     them (Sonnet 5.5 and Haiku 5.5 reject any non-default value; Sonnet 5.6
+ *     and Opus 5.6 reject the keys even at their default values).
  *   - thinking {type:"enabled", budget_tokens} or {type:"disabled"}: always
  *     dropped. Both are 400s on the current models; omitting `thinking` runs
- *     the model's default (adaptive on Sonnet 5.5 / Opus 5.5).
+ *     the model's default (adaptive). On a current model anything other than
+ *     {type:"adaptive"} is dropped: Sonnet 5.6 and Opus 5.6 cannot turn
+ *     thinking off at all, and "disabled" and "between_tools" are both 400s
+ *     there. (Haiku 5.5 does accept "disabled"; dropping it there only means
+ *     the call thinks briefly at the effort it asked for.)
  *   - output_config.effort: dropped for legacy models that error on it
  *     (Haiku 4.5, Sonnet 4.5 and older); kept for Opus 4.5/4.6, Sonnet 4.6
  *     and every current model.
@@ -55,7 +61,7 @@
  * Used only when DEFAULT_AI_MODEL is unset. No date suffix: the alias tracks
  * the current snapshot.
  */
-export const FALLBACK_MODEL = "claude-sonnet-5-5";
+export const FALLBACK_MODEL = "claude-sonnet-5-6";
 
 /**
  * Models that still accept sampling parameters and forced tool_choice: the
@@ -166,6 +172,7 @@ export function shapeClaudeRequest(
 
   const thinkingType = out.thinking?.type;
   if (thinkingType === "enabled" || thinkingType === "disabled") delete out.thinking;
+  else if (!legacy && out.thinking !== undefined && thinkingType !== "adaptive") delete out.thinking;
 
   const messages = Array.isArray(out.messages) ? out.messages : [];
   const prefillRejected = !legacy || PREFILL_REJECTED_LEGACY_RE.test(model);
