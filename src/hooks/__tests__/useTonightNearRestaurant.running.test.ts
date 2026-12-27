@@ -105,3 +105,61 @@ describe("fetchTonightNearRestaurantRows", () => {
     ]);
   });
 });
+
+/**
+ * One Monday comedy night, stored as a dated row per week with the series end on
+ * each, filled all four slots on a Saturday (web audit 2026-12-27).
+ */
+describe("a run entered more than once", () => {
+  // 6:30 PM CDT. Mondays 8/31, 9/7, 9/14 and 9/21, doors 7 PM CDT (00:00Z next day).
+  const SATURDAY = new Date("2026-09-26T23:30:00Z");
+  const MONDAY = new Date("2026-09-28T23:30:00Z");
+  const END = "2026-12-29T01:00:00Z";
+  const mondays = ["2026-09-01", "2026-09-08", "2026-09-15", "2026-09-22"].map((day, i) =>
+    row(`mon-${i}`, `${day}T00:00:00Z`, {
+      title: i % 2 ? "Comedy  Night!" : "comedy night",
+      venue: "Teehee's",
+      end_date: END,
+    }),
+  );
+  type Rows = Parameters<typeof pickTonightNear>[0];
+  const pick = (events: Row[], now: Date) =>
+    pickTonightNear(events as unknown as Rows, ORIGIN, now).map((p) => p.event.id);
+
+  it("drops a weekly show on another weekday and keeps one row on its own", () => {
+    expect(pick(mondays, SATURDAY)).toEqual([]);
+    expect(pick(mondays, MONDAY)).toEqual(["mon-3"]);
+  });
+
+  it("does not repeat a show already listed with tonight's start", () => {
+    const tonight = row("tonight", "2026-09-29T00:00:00Z", {
+      title: "Comedy Night",
+      venue: "Teehee's",
+      end_date: END,
+    });
+    expect(pick([tonight, ...mondays], MONDAY)).toEqual(["tonight"]);
+  });
+
+  it("keeps one row, the latest, for an exhibit entered daily", () => {
+    const daily = ["2026-09-22", "2026-09-23", "2026-09-24"].map((day, i) =>
+      row(`day-${i}`, `${day}T15:00:00Z`, { title: "Monet", venue: "Art Center", end_date: END }),
+    );
+    expect(pick(daily, SATURDAY)).toEqual(["day-2"]);
+  });
+
+  it("leaves a single multi-week run and a different venue alone", () => {
+    const single = row("run", "2026-09-01T15:00:00Z", { title: "Monet", venue: "Art Center", end_date: END });
+    const other = row("other", "2026-09-02T15:00:00Z", { title: "Monet", venue: "Library", end_date: END });
+    expect(pick([single, other], SATURDAY).sort()).toEqual(["other", "run"]);
+  });
+
+  it("counts weeks in Central time across the November clock change", () => {
+    // 7 PM Mondays: 00:00Z in October, 01:00Z in November.
+    const rowsAcross = [
+      row("oct", "2026-10-27T00:00:00Z", { title: "Trivia", venue: "Bar", end_date: END }),
+      row("nov", "2026-11-03T01:00:00Z", { title: "Trivia", venue: "Bar", end_date: END }),
+    ];
+    expect(pick(rowsAcross, new Date("2026-11-07T23:30:00Z"))).toEqual([]);
+    expect(pick(rowsAcross, new Date("2026-11-10T00:30:00Z"))).toEqual(["nov"]);
+  });
+});
