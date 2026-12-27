@@ -1,18 +1,20 @@
 /**
- * Which event changes are worth an email, and what it says. Pure: no reads, no
+ * Which event changes are worth telling someone, and what the email and push say. Pure: no reads, no
  * clock, no sends. notify.ts does those.
  */
 import { CENTRAL_TZ, centralWallClockFromUtc } from "../_shared/centralTime.ts";
 import { escapeHtml, escapeHtmlAttr } from "../_shared/escapeHtml.ts";
 import { type EventStatus, eventStatusOf } from "../_shared/eventStatus.ts";
+import type { PushMessage } from "../_shared/push.ts";
 import { eventPath } from "../_shared/savedSearchMatch.ts";
 
 /** How far back a run reads changes. */
 export const WINDOW_MS = 48 * 60 * 60 * 1000;
 /** An event is left alone this long after its last change, so a slip and its correction send nothing. */
 export const SETTLE_MS = 30 * 60 * 1000;
-/** More events than this changing at once is a data fix, not news. */
+/** More events than this changing within BURST_MS is a data fix, not news. */
 export const MAX_CHANGED_EVENTS = 50;
+export const BURST_MS = 60 * 60 * 1000;
 /** A start moved by less than this is not worth a mail. */
 const MIN_SHIFT_MS = 30 * 60 * 1000;
 /** An event with no end_date counts as over this long after it starts, as on /events. */
@@ -78,6 +80,78 @@ export function netChange(changes: readonly EventChange[]): { before: Standing; 
     before: standing(first.old_status, first.old_start),
     after: standing(last.new_status, last.new_start),
   };
+}
+
+/** More than MAX_CHANGED_EVENTS events changing within an hour of each other. */
+export interface Burst {
+  start: string;
+  end: string;
+  events: number;
+}
+
+/**
+ * The bursts in a run's changes. A sliding hour, not a clock hour: a correction
+ * that straddles 11:00 would otherwise be two halves, each small enough to mail.
+ * Only changes worth telling count, so a job that nudges a thousand rows by a
+ * minute is not one.
+ */
+export function findBursts(changes: readonly EventChange[]): Burst[] {
+  const news = [...changes].sort(byTime).filter((c) => {
+    const { before, after } = netChange([c]);
+    return describeChange(before, after) !== null;
+  });
+  const at = news.map((c) => Date.parse(c.changed_at));
+  const inWindow = new Map<string, number>();
+  const spans: [number, number][] = [];
+  for (let first = 0, last = 0; last < news.length; last++) {
+    inWindow.set(news[last].event_id, (inWindow.get(news[last].event_id) ?? 0) + 1);
+    for (; at[last] - at[first] > BURST_MS; first++) {
+      const left = inWindow.get(news[first].event_id)! - 1;
+      if (left > 0) inWindow.set(news[first].event_id, left);
+      else inWindow.delete(news[first].event_id);
+    }
+    if (inWindow.size <= MAX_CHANGED_EVENTS) continue;
+    // Within an hour of the one before it is the same job still running.
+    const open = spans[spans.length - 1];
+    if (open && at[first] - open[1] <= BURST_MS) open[1] = at[last];
+    else spans.push([at[first], at[last]]);
+  }
+  return spans.map(([start, end]) => ({
+    start: new Date(start).toISOString(),
+    end: new Date(end).toISOString(),
+    events: new Set(news.filter((_, i) => at[i] >= start && at[i] <= end).map((c) => c.event_id)).size,
+  }));
+}
+
+/**
+ * What is left to tell once bursts are out. An event whose latest change was in
+ * a burst is dropped whole: its row now holds the correction. One that changed
+ * again afterwards is kept, with its other changes, because that is news.
+ */
+export function withoutBursts(
+  byEvent: ReadonlyMap<string, EventChange[]>,
+  bursts: readonly Burst[],
+): Map<string, EventChange[]> {
+  const inBurst = (c: EventChange) => {
+    const at = Date.parse(c.changed_at);
+    return bursts.some((b) => at >= Date.parse(b.start) && at <= Date.parse(b.end));
+  };
+  const out = new Map<string, EventChange[]>();
+  for (const [id, changes] of byEvent) {
+    if (inBurst(changes[changes.length - 1])) continue;
+    out.set(id, changes.filter((c) => !inBurst(c)));
+  }
+  return out;
+}
+
+/** The failed run's error, which is also the admin's alert. */
+export function burstMessage(bursts: readonly Burst[]): string {
+  return bursts
+    .map((b) =>
+      `${b.events} events changed between ${b.start} and ${b.end}, more than ${MAX_CHANGED_EVENTS} within an hour. ` +
+      `That looks like a data correction, so nobody was told about those changes. Any others were handled as usual.`
+    )
+    .join(" ");
 }
 
 export function isSettled(changes: readonly EventChange[], now: Date): boolean {
@@ -208,6 +282,23 @@ export function subjectFor(items: readonly MailItem[]): string {
   return items.length === 1
     ? `Change to an event you saved: ${items[0].event.title}`
     : `Changes to ${items.length} events you saved`;
+}
+
+/** Longest title or line a notification carries; phones show less than this. */
+const PUSH_TEXT_MAX = 180;
+const cut = (s: string) => (s.length <= PUSH_TEXT_MAX ? s : `${s.slice(0, PUSH_TEXT_MAX - 3).trimEnd()}...`);
+
+/** One notification for everything in the email. A tap opens the event, or Saved when there are several. */
+export function buildChangePush(items: readonly MailItem[]): PushMessage {
+  if (items.length === 1) {
+    const { event, text } = items[0];
+    return { title: cut(event.title), body: cut(text), data: { type: "event", id: event.id } };
+  }
+  return {
+    title: subjectFor(items),
+    body: cut(items.map((item) => item.event.title).join(", ")),
+    data: { url: "com.desmoines.aipulse://favorites" },
+  };
 }
 
 /** The body. renderEmail() adds the footer and the opt-out. */

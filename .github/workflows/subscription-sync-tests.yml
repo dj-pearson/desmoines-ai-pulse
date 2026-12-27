@@ -909,6 +909,8 @@ jobs:
       # publish_submission, or the listing leaves /events two hours after it starts.
       - run: deno test --allow-read supabase/functions/_tests/publish-submission-end-date.test.ts
       # People are told once when an event they saved moves or is called off, and
-      # nobody is when a bulk correction changes more than 50.
+      # nobody is when a bulk correction changes more than 50 within an hour. A
+      # push goes to their devices on the same claim.
+      - run: deno test supabase/functions/_shared/push.test.ts
       - run: deno test supabase/functions/notify-event-changes/notify.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/event-changes-migration.test.ts

@@ -1,8 +1,8 @@
 // Run with:
 //   deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/event-changes-migration.test.ts
 //
-// Migration 20261228001110 in PGlite: which event updates are recorded, who can
-// read the two tables, and the opt-out link in the mail.
+// Migrations 20261228001110 and 20261228002010 in PGlite: which event updates are
+// recorded, who can read the tables, and the opt-out link in the mail.
 
 import { strict as assert } from "node:assert";
 import * as pglite from "npm:@electric-sql/pglite@0.3.15";
@@ -41,6 +41,11 @@ await pg.exec(`
 await pg.exec(MIGRATION);
 // It has to be safe to run twice.
 await pg.exec(MIGRATION);
+const BURSTS = await Deno.readTextFile(
+  new URL("../../migrations/20261228002010_event_change_bursts.sql", import.meta.url),
+);
+await pg.exec(BURSTS);
+await pg.exec(BURSTS);
 
 /** A fresh event, one UPDATE, and what was recorded. */
 async function recorded(set: string, start = "now() + interval '3 days'", extra = "NULL, false, false, NULL") {
@@ -79,12 +84,12 @@ Deno.test("nothing is recorded for other edits, unlisted rows or finished events
   assert.equal((await recorded(move, "now() - interval '9 days'")).length, 0);
 });
 
-Deno.test("visitors and members can read neither table nor run the trigger function", async () => {
+Deno.test("visitors and members can read none of the tables nor run the trigger function", async () => {
   const { rows } = await pg.query<{ readable: boolean; rls: boolean }>(`
     SELECT has_table_privilege(r, c.oid, 'SELECT') AS readable, c.relrowsecurity AS rls
     FROM pg_class c, unnest(ARRAY['anon', 'authenticated']) r
-    WHERE c.relname IN ('event_changes', 'event_change_notices')`);
-  assert.equal(rows.length, 4);
+    WHERE c.relname IN ('event_changes', 'event_change_notices', 'event_change_bursts')`);
+  assert.equal(rows.length, 6);
   assert.ok(rows.every((r) => !r.readable && r.rls));
   const fn = await pg.query<{ ok: boolean }>(
     `SELECT has_function_privilege('authenticated', 'public.events_record_change()', 'EXECUTE') AS ok`,

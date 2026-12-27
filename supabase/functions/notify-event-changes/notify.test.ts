@@ -5,7 +5,8 @@
  */
 import { strict as assert } from "node:assert";
 import { notifyEventChanges, type OutgoingMail, type SendOutcome } from "./notify.ts";
-import { describeChange, type EventChange } from "./logic.ts";
+import { burstMessage, describeChange, type EventChange } from "./logic.ts";
+import type { PushMessage, PushOutcome } from "../_shared/push.ts";
 
 type Row = Record<string, unknown>;
 
@@ -28,7 +29,7 @@ class FakeDb {
       const rows = (db.tables[table] ??= []);
       if (action === "insert") {
         const key = ["user_id", "event_id", "change_key"];
-        if (rows.some((r) => key.every((k) => r[k] === payload[k]))) {
+        if (table === "event_change_notices" && rows.some((r) => key.every((k) => r[k] === payload[k]))) {
           return { data: null, error: { code: "23505", message: "duplicate key" } };
         }
         const row = { id: `n${++db.seq}`, sent_at: null, ...payload };
@@ -47,6 +48,8 @@ class FakeDb {
       delete: () => (action = "delete", q),
       eq: (c: string, v: unknown) => (filters.push((r) => r[c] === v), q),
       gte: (c: string, v: string) => (filters.push((r) => String(r[c]) >= v), q),
+      lte: (c: string, v: string) => (filters.push((r) => String(r[c]) <= v), q),
+      limit: () => q,
       in: (c: string, v: unknown[]) => (filters.push((r) => v.includes(r[c])), q),
       order: () => q,
       range: (a: number, b: number) => (range = [a, b], q),
@@ -107,10 +110,14 @@ function world(over: Record<string, Row[]> = {}, missing: string[] = []) {
     ...over,
   }, missing);
   const mail: OutgoingMail[] = [];
+  const pushes: { token: string; message: PushMessage }[] = [];
   let outcome: SendOutcome | "throw" = "sent";
+  let pushOutcome: PushOutcome = "sent";
   return {
     db,
     mail,
+    pushes,
+    pushWith: (o: PushOutcome) => (pushOutcome = o),
     failWith: (o: typeof outcome) => (outcome = o),
     run: (now = NOW, canSend = true) =>
       notifyEventChanges({
@@ -118,6 +125,13 @@ function world(over: Record<string, Row[]> = {}, missing: string[] = []) {
         canSend,
         siteUrl: "https://site.test",
         now,
+        push: {
+          canReach: (platform) => platform !== "web",
+          send: (device, message) => {
+            if (pushOutcome === "sent") pushes.push({ token: device.device_token, message });
+            return Promise.resolve(pushOutcome);
+          },
+        },
         send: (m) => {
           if (outcome === "throw") return Promise.reject(new Error("socket closed"));
           if (outcome === "sent") mail.push(m);
@@ -249,20 +263,168 @@ Deno.test("hidden, merged, archived and finished events are not mailed about", a
   }
 });
 
-Deno.test("more than 50 changed events stop the run and say how many; 50 do not", async () => {
-  const many = (n: number) =>
-    world({
-      events: Array.from({ length: n }, (_, i) => event({ id: `e${i}` })),
-      // The last is minutes old: the count includes what has not settled.
-      event_changes: Array.from({ length: n }, (_, i) =>
-        change({ event_id: `e${i}`, changed_at: hoursAgo(i === n - 1 ? 0.1 : 1) })),
-      user_event_interactions: [save("ann", hoursAgo(100), "e0")],
+const HOUR = 3_600_000;
+const later = (hours: number) => new Date(NOW.getTime() + hours * HOUR);
+const CORRECTED = { old_start: "2026-01-11T01:00:00.000Z", new_start: "2026-01-12T01:00:00.000Z" };
+
+/** `n` events moved a day within an hour, one every 40 seconds; Ann saved the first. */
+function correction(n: number, over: Record<string, Row[]> = {}) {
+  return world({
+    events: Array.from({ length: n }, (_, i) =>
+      event({ id: `e${i}`, date: CORRECTED.new_start, event_start_utc: CORRECTED.new_start })),
+    event_changes: Array.from({ length: n }, (_, i) =>
+      change({ event_id: `e${i}`, ...CORRECTED, changed_at: new Date(NOW.getTime() - HOUR + i * 40_000).toISOString() })),
+    user_event_interactions: [save("ann", hoursAgo(100), "e0")],
+    ...over,
+  });
+}
+
+Deno.test("more than 50 events changed in an hour tell nobody and are reported once; 50 are mailed", async () => {
+  const w = correction(51);
+  assert.deepEqual((await w.run()).newBursts, [], "not until it has settled, so the number is final");
+  const first = await w.run(later(1));
+  assert.deepEqual(first.newBursts.map((b) => b.events), [51]);
+  assert.match(burstMessage(first.newBursts), /^51 events changed .* nobody was told/);
+  for (let h = 2; h < 60; h++) assert.deepEqual((await w.run(later(h))).newBursts, [], `hour ${h}`);
+  assert.equal(w.mail.length, 0, "nor as the burst slides out of the 48 hours");
+  assert.equal(w.db.tables.event_change_notices.length, 0);
+
+  const small = correction(50);
+  assert.equal((await small.run(later(1))).emailsSent, 1);
+  assert.deepEqual((await small.run(later(1))).newBursts, []);
+});
+
+Deno.test("a correction that straddles the clock hour is one burst", async () => {
+  // 30 before 18:00 and 30 after: neither half is over 50.
+  const w = correction(60);
+  assert.deepEqual((await w.run(later(2))).newBursts.map((b) => b.events), [60]);
+  assert.equal(w.mail.length, 0);
+});
+
+Deno.test("a show cancelled the day after a correction is still told, with its corrected time", async () => {
+  const w = correction(60);
+  await w.run(later(1));
+  Object.assign(w.db.tables.events[0], { event_status: "cancelled" });
+  w.db.tables.event_changes.push(change({
+    event_id: "e0",
+    old_start: CORRECTED.new_start,
+    new_start: CORRECTED.new_start,
+    new_status: "cancelled",
+    changed_at: later(20).toISOString(),
+  }));
+  const run = await w.run(later(21));
+  assert.deepEqual([run.emailsSent, run.newBursts.length], [1, 0]);
+  assert.match(w.mail[0].text, /Cancelled.*planned for Sun, Jan 11 at 7:00 PM/);
+});
+
+Deno.test("another event's change on the day of a correction is told", async () => {
+  const w = correction(60);
+  w.db.tables.events.push(event({ id: "real" }));
+  w.db.tables.event_changes.push(change({ event_id: "real", changed_at: hoursAgo(10) }));
+  w.db.tables.user_event_interactions.push(save("bob", hoursAgo(100), "real"));
+  const run = await w.run(later(1));
+  assert.deepEqual(w.mail.map((m) => m.email), ["bob@example.com"]);
+  assert.equal(run.newBursts.length, 1);
+});
+
+Deno.test("a small time nudge across thousands of rows is not a burst", async () => {
+  const w = correction(200);
+  for (const c of w.db.tables.event_changes) c.new_start = "2026-01-11T01:01:00.000Z";
+  assert.deepEqual((await w.run(later(1))).newBursts, []);
+});
+
+Deno.test("before its migration a burst is reported by every run, and the rest is still told", async () => {
+  const w = correction(51);
+  w.db.missing.push("event_change_bursts");
+  assert.equal((await w.run(later(1))).newBursts.length, 1);
+  assert.equal((await w.run(later(2))).newBursts.length, 1);
+});
+
+const phone = (user_id: string, device_token: string, platform = "android"): Row => ({ user_id, device_token, platform });
+
+Deno.test("a push follows the email once, to every device of theirs", async () => {
+  const w = world({ device_tokens: [phone("ann", "a1"), phone("ann", "a2", "ios"), phone("ann", "w", "web"), phone("bob", "b1")] });
+  const first = await w.run();
+  assert.deepEqual([first.emailsSent, first.pushesSent, first.pushFailures], [1, 2, 0]);
+  assert.deepEqual(w.pushes.map((p) => p.token), ["a1", "a2"]);
+  assert.equal(w.pushes[0].message.title, "Jazz Night");
+  assert.match(w.pushes[0].message.body, /^Moved from Fri, Jan 9 at 7:00 PM to Sat, Jan 10/);
+  assert.deepEqual(w.pushes[0].message.data, { type: "event", id: "e1" });
+  await w.run();
+  assert.equal(w.pushes.length, 2);
+});
+
+Deno.test("two changed events are one push, which opens Saved", async () => {
+  const w = world({
+    events: [event(), event({ id: "e2", title: "Opera", ...cancelled })],
+    event_changes: [change(), { ...cancel(2), event_id: "e2" }],
+    user_event_interactions: [save("ann"), save("ann", hoursAgo(90), "e2")],
+    device_tokens: [phone("ann", "a1")],
+  });
+  await w.run();
+  assert.equal(w.pushes.length, 1);
+  assert.deepEqual(w.pushes[0].message, {
+    title: "Changes to 2 events you saved",
+    body: "Jazz Night, Opera",
+    data: { url: "com.desmoines.aipulse://favorites" },
+  });
+});
+
+Deno.test("opted out of event alerts: no push either", async () => {
+  const w = world({
+    device_tokens: [phone("ann", "a1")],
+    user_email_preferences: [{ user_id: "ann", event_alerts_enabled: false }],
+  });
+  await w.run();
+  assert.equal(w.pushes.length, 0);
+});
+
+Deno.test("a failed push leaves the email alone, and a failed email holds the push for the retry", async () => {
+  const w = world({ device_tokens: [phone("ann", "a1")] });
+  w.pushWith("failed");
+  const first = await w.run();
+  assert.deepEqual([first.emailsSent, first.sendFailures, first.pushFailures], [1, 0, 1]);
+  assert.ok(w.db.tables.event_change_notices[0].sent_at);
+  w.pushWith("sent");
+  await w.run();
+  assert.deepEqual([w.mail.length, w.pushes.length], [1, 0]);
+
+  const m = world({ device_tokens: [phone("ann", "a1")] });
+  m.failWith("failed");
+  await m.run();
+  assert.equal(m.pushes.length, 0);
+  m.failWith("sent");
+  await m.run();
+  assert.deepEqual([m.mail.length, m.pushes.length], [1, 1]);
+});
+
+Deno.test("someone email can't reach is told by push, and only them is a failed push retried for", async () => {
+  for (const how of ["suppressed", "no address"] as const) {
+    const w = world({
+      device_tokens: [phone("ann", "a1")],
+      ...(how === "no address" ? { profiles: [{ user_id: "ann", email: null }] } : {}),
     });
-  const over = many(51);
-  await assert.rejects(() => over.run(), /51 events changed .* nobody was emailed/);
-  assert.equal(over.mail.length, 0);
-  assert.equal(over.db.tables.event_change_notices.length, 0);
-  assert.equal((await many(50).run()).emailsSent, 1);
+    w.failWith(how === "suppressed" ? "suppressed" : "sent");
+    w.pushWith("failed");
+    await w.run();
+    assert.equal(w.db.tables.event_change_notices.length, 0, "released: nothing reached them");
+    w.pushWith("sent");
+    await w.run();
+    await w.run();
+    assert.deepEqual([w.mail.length, w.pushes.length], [0, 1], how);
+    assert.ok(w.db.tables.event_change_notices[0].sent_at, "so what they were told last is known");
+  }
+});
+
+Deno.test("a dead token is removed and is not a failure; an unreadable token table costs only the pushes", async () => {
+  const w = world({ device_tokens: [phone("ann", "a1"), phone("bob", "b1")] });
+  w.pushWith("gone");
+  assert.equal((await w.run()).pushFailures, 0);
+  assert.deepEqual(w.db.tables.device_tokens.map((d) => d.device_token), ["b1"]);
+
+  const m = world({}, ["device_tokens"]);
+  const run = await m.run();
+  assert.deepEqual([run.emailsSent, run.pushFailures, run.skipped], [1, 1, undefined]);
 });
 
 Deno.test("a failed or thrown send is retried by the next run; a suppressed one is not", async () => {

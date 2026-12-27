@@ -1,24 +1,31 @@
 /**
  * One run: read recent changes, work out who should hear about them, claim a
- * notice for each and send one email per person. The database and the mailer
- * are passed in, so notify.test.ts runs it whole.
+ * notice for each and send one email per person, then one push to each of their
+ * devices. The database and both senders are passed in, so notify.test.ts runs
+ * it whole.
  */
+import type { PushDevice, PushSender } from "../_shared/push.ts";
 import {
+  type Burst,
+  BURST_MS,
   buildChangeEmail,
+  buildChangePush,
   changeKey,
   changesByEvent,
   type CurrentEvent,
   currentStanding,
   describeChange,
   type EventChange,
+  findBursts,
   isMailable,
   isSettled,
   lastKnown,
   type MailItem,
-  MAX_CHANGED_EVENTS,
   netChange,
+  SETTLE_MS,
   subjectFor,
   WINDOW_MS,
+  withoutBursts,
 } from "./logic.ts";
 
 export type SendOutcome = "sent" | "suppressed" | "failed";
@@ -39,6 +46,8 @@ export interface NotifyDeps {
   /** False when no provider is configured; claiming then would lose the mail. */
   canSend: boolean;
   send: (mail: OutgoingMail) => Promise<SendOutcome>;
+  /** Null when no push service is configured. */
+  push: PushSender | null;
   siteUrl: string;
   now: Date;
 }
@@ -50,9 +59,22 @@ export interface NotifyResult {
   emailsSent: number;
   suppressed: number;
   sendFailures: number;
+  /** Devices reached, and devices that should have been and were not. */
+  pushesSent: number;
+  pushFailures: number;
+  /** Bulk corrections nobody was told about, not reported by an earlier run. */
+  newBursts: Burst[];
 }
 
-const NOTHING = { changedEvents: 0, emailsSent: 0, suppressed: 0, sendFailures: 0 };
+const NOTHING = {
+  changedEvents: 0,
+  emailsSent: 0,
+  suppressed: 0,
+  sendFailures: 0,
+  pushesSent: 0,
+  pushFailures: 0,
+  newBursts: [] as Burst[],
+};
 const PAGE = 1000;
 const IDS_PER_REQUEST = 100;
 
@@ -143,36 +165,98 @@ async function reclaim(
   return data?.[0]?.id ?? null;
 }
 
+/**
+ * The bursts to report now: settled, so the number is final, and not reported
+ * before. Matched by overlap, because the start of an old burst moves as its
+ * first changes leave the window. When the record can't be read or written the
+ * burst is reported anyway; twice is better than never.
+ */
+// deno-lint-ignore no-explicit-any
+async function claimBursts(supabase: any, bursts: readonly Burst[], now: Date): Promise<Burst[]> {
+  const fresh: Burst[] = [];
+  for (const burst of bursts) {
+    if (now.getTime() - Date.parse(burst.end) < SETTLE_MS) continue;
+    const { data, error } = await supabase
+      .from("event_change_bursts")
+      .select("id")
+      .gte("last_change_at", burst.start)
+      .lte("first_change_at", burst.end)
+      .limit(1);
+    if (!error && (data ?? []).length > 0) continue;
+    fresh.push(burst);
+    const { error: writeError } = await supabase
+      .from("event_change_bursts")
+      .insert({ first_change_at: burst.start, last_change_at: burst.end, event_count: burst.events });
+    const failed = error ?? writeError;
+    if (failed) console.error(`[notify-event-changes] burst not recorded: ${failed.message}`);
+  }
+  return fresh;
+}
+
+/**
+ * Each person's devices we can send to. A failed read costs the pushes and not
+ * the emails.
+ */
+async function readDevices(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  push: PushSender | null,
+  userIds: readonly string[],
+): Promise<{ devices: Map<string, PushDevice[]>; failed: boolean }> {
+  const devices = new Map<string, PushDevice[]>();
+  if (!push) return { devices, failed: false };
+  try {
+    for (
+      const row of await readByIds<PushDevice & { user_id: string }>("device_tokens", userIds, (ids) =>
+        supabase
+          .from("device_tokens")
+          .select("user_id, device_token, platform")
+          .in("user_id", ids)
+          .order("id", { ascending: true }))
+    ) {
+      if (push.canReach(row.platform)) devices.set(row.user_id, [...(devices.get(row.user_id) ?? []), row]);
+    }
+    return { devices, failed: false };
+  } catch (err) {
+    console.error(`[notify-event-changes] ${err instanceof Error ? err.message : String(err)}; emailing only`);
+    return { devices: new Map(), failed: true };
+  }
+}
+
 interface Saved {
   user_id: string;
   event_id: string;
   created_at: string | null;
 }
 
-async function run({ supabase, canSend, send, siteUrl, now }: NotifyDeps): Promise<NotifyResult> {
-  const since = new Date(now.getTime() - WINDOW_MS).toISOString();
-  const byEvent = changesByEvent(
-    await readAll<EventChange>("event_changes", () =>
+async function run(deps: NotifyDeps): Promise<NotifyResult> {
+  const { supabase, now } = deps;
+  const windowStart = now.getTime() - WINDOW_MS;
+  // An hour more than is told about, so a burst half out of the window is still
+  // seen whole. Otherwise its last 50 events would be mailed two days late.
+  const since = new Date(windowStart - BURST_MS).toISOString();
+  const changes = await readAll<EventChange>("event_changes", () =>
       supabase
         .from("event_changes")
         .select("event_id, old_start, new_start, old_status, new_status, changed_at")
         .gte("changed_at", since)
         .order("changed_at", { ascending: true })
-        .order("id", { ascending: true })),
-  );
+        .order("id", { ascending: true }));
+  const bursts = findBursts(changes);
+  const recent = changes.filter((c) => Date.parse(c.changed_at) >= windowStart);
+  const result = await tell(deps, withoutBursts(changesByEvent(recent), bursts));
+  // Last, so a run that fails above leaves the burst for the next one to report.
+  return { ...result, newBursts: await claimBursts(supabase, bursts, now) };
+}
 
-  // Counted before anything is filtered: a bulk time correction must stop the
-  // whole run, including the part of it that has already settled.
+async function tell(
+  { supabase, canSend, send, push, siteUrl, now }: NotifyDeps,
+  byEvent: ReadonlyMap<string, EventChange[]>,
+): Promise<NotifyResult> {
   const worthTelling = [...byEvent.values()].filter((changes) => {
     const { before, after } = netChange(changes);
     return describeChange(before, after) !== null;
   }).length;
-  if (worthTelling > MAX_CHANGED_EVENTS) {
-    throw new Error(
-      `${worthTelling} events changed in the last 48 hours, more than ${MAX_CHANGED_EVENTS}. ` +
-        `That looks like a data correction, so nobody was emailed.`,
-    );
-  }
 
   const settled = [...byEvent.entries()].filter(([, changes]) => isSettled(changes, now)).map(([id]) => id);
   if (settled.length === 0) return { ...NOTHING, changedEvents: worthTelling };
@@ -274,12 +358,16 @@ async function run({ supabase, canSend, send, siteUrl, now }: NotifyDeps): Promi
     )).filter((p) => p.event_alerts_enabled === false).map((p) => p.user_id),
   );
 
-  const result: NotifyResult = { ...NOTHING, changedEvents: worthTelling };
+  const { devices: devicesOf, failed: devicesUnread } = await readDevices(supabase, push, userIds);
+
+  const result: NotifyResult = { ...NOTHING, changedEvents: worthTelling, pushFailures: devicesUnread ? 1 : 0 };
   for (const userId of userIds) {
     const email = emails.get(userId);
-    if (!email || optedOut.has(userId)) continue;
+    const devices = devicesOf.get(userId) ?? [];
+    if (optedOut.has(userId) || (!email && devices.length === 0)) continue;
 
     // Claimed before sending, so an overlapping run can't tell someone twice.
+    // The email and the push go out on the same claim.
     const claimed: { id: string; item: MailItem }[] = [];
     for (const item of perUser.get(userId)!) {
       const { data, error } = await supabase
@@ -303,36 +391,65 @@ async function run({ supabase, canSend, send, siteUrl, now }: NotifyDeps): Promi
 
     const items = claimed.map((c) => c.item);
     const ids = claimed.map((c) => c.id);
-    let outcome: SendOutcome;
-    try {
-      outcome = await send({
-        userId,
-        email,
-        subject: subjectFor(items),
-        ...buildChangeEmail(items, siteUrl),
-        alertsToken: ids[0],
-      });
-    } catch (err) {
-      console.error(`[notify-event-changes] send threw for ${userId}:`, err);
-      outcome = "failed";
-    }
-
-    if (outcome === "sent") {
-      result.emailsSent++;
+    const markTold = async () => {
       const { error } = await supabase
         .from("event_change_notices")
         .update({ sent_at: now.toISOString() })
         .in("id", ids);
       // The claim still stands, so this can't cause a second mail.
       if (error) console.error(`[notify-event-changes] sent_at not written for ${userId}: ${error.message}`);
-    } else if (outcome === "suppressed") {
-      // Bounced, complained or unsubscribed. The claim stays: nothing to retry.
-      result.suppressed++;
-    } else {
-      result.sendFailures++;
+    };
+    const release = async () => {
       const { error } = await supabase.from("event_change_notices").delete().in("id", ids);
       if (error) console.error(`[notify-event-changes] claim not released for ${userId}: ${error.message}`);
+    };
+
+    let outcome: SendOutcome | "no address" = "no address";
+    if (email) {
+      try {
+        outcome = await send({
+          userId,
+          email,
+          subject: subjectFor(items),
+          ...buildChangeEmail(items, siteUrl),
+          alertsToken: ids[0],
+        });
+      } catch (err) {
+        console.error(`[notify-event-changes] send threw for ${userId}:`, err);
+        outcome = "failed";
+      }
     }
+    if (outcome === "failed") {
+      // The next run tries both. Pushing now would either push again then, or
+      // give up on the email for a notification the phone may never show.
+      result.sendFailures++;
+      await release();
+      continue;
+    }
+    if (outcome === "sent") {
+      result.emailsSent++;
+      await markTold();
+    } else if (outcome === "suppressed") {
+      // Bounced, complained or unsubscribed: no email will ever go.
+      result.suppressed++;
+    }
+
+    if (!push || devices.length === 0) continue;
+    const message = buildChangePush(items);
+    const pushed = await Promise.all(devices.map((device) => push.send(device, message)));
+    const sent = pushed.filter((o) => o === "sent").length;
+    const failed = pushed.filter((o) => o === "failed").length;
+    result.pushesSent += sent;
+    result.pushFailures += failed;
+    for (const { device_token } of devices.filter((_, i) => pushed[i] === "gone")) {
+      const { error } = await supabase.from("device_tokens").delete().eq("device_token", device_token);
+      if (error) console.error(`[notify-event-changes] dead device token not removed: ${error.message}`);
+    }
+    // A failed push never undoes an email that went. Only someone the email
+    // could not reach gets another try, and only if no device had it either.
+    if (outcome === "sent") continue;
+    if (sent > 0) await markTold();
+    else if (failed > 0) await release();
   }
   return result;
 }

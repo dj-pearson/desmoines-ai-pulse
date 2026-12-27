@@ -112,6 +112,21 @@
       "trigger": "Apple accepting a PQ signature for API keys"
     },
     {
+      "id": "APNS-PROVIDER-JWT",
+      "primitives": [
+        "ECDSA",
+        "P-256",
+        "SHA-256"
+      ],
+      "files": [
+        "supabase/functions/_shared/push.ts"
+      ],
+      "purpose": "Sign the ES256 provider token for Apple Push Notification service with our .p8 key; used by notify-event-changes",
+      "controller": "vendor: Apple chooses ES256; the key is ours",
+      "quantum": "Vulnerable",
+      "trigger": "Apple accepting a PQ signature for APNs provider tokens"
+    },
+    {
       "id": "GOOGLE-SA-JWT",
       "primitives": [
         "RSASSA-PKCS1-v1_5",
@@ -120,7 +135,7 @@
       "files": [
         "supabase/functions/_shared/googleServiceAccount.ts"
       ],
-      "purpose": "Sign RS256 service-account JWT assertions for Google APIs; used by google-indexing-api, regenerate-sitemaps, validate-android-receipt and play-rtdn-webhook",
+      "purpose": "Sign RS256 service-account JWT assertions for Google APIs; used by google-indexing-api, regenerate-sitemaps, validate-android-receipt, play-rtdn-webhook and push.ts (FCM)",
       "controller": "vendor: Google chooses RS256; the service-account key is ours",
       "quantum": "Vulnerable",
       "trigger": "Google offering a PQ key type for service accounts: change GOOGLE_ASSERTION_ALG and the key import in this one file"

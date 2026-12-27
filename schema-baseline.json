@@ -28,7 +28,6 @@
     "table|supabase/functions/generate-invoice-pdf/index.ts|payments",
     "table|supabase/functions/generate-itinerary/index.ts|trip_plan_items",
     "table|supabase/functions/generate-itinerary/index.ts|trip_plans",
-    "table|supabase/functions/register-device-token/index.ts|device_tokens",
     "table|supabase/functions/run-scheduled-audit/index.ts|seo_alert_rules",
     "table|supabase/functions/run-scheduled-audit/index.ts|seo_alerts",
     "table|supabase/functions/run-scheduled-audit/index.ts|seo_monitoring_log",
