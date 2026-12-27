@@ -268,7 +268,9 @@ export default function Auth() {
     setMfaDone(true);
     setLockoutUntil(null);
     toast({ title: "Signed in", description: "Welcome back." });
-    navigate(redirectTo, { replace: true });
+    // No navigate here. The effect above leaves once AuthContext has seen the
+    // aal2 session; going now would reach a ProtectedRoute that still reads the
+    // person as signed out and bounce them back.
   };
 
   const handleMFACancel = async () => {

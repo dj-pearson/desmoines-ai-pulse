@@ -63,7 +63,7 @@ interface AuthActions {
   signInWithGoogle: (redirectTo?: string) => Promise<{ success: boolean; error?: string }>;
   signInWithApple: (redirectTo?: string) => Promise<{ success: boolean; error?: string }>;
   resetPassword: (email: string, captchaToken?: string) => Promise<{ success: boolean; error?: string }>;
-  updatePassword: (newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  updatePassword: (newPassword: string) => Promise<{ success: boolean; error?: string; errorCode?: string }>;
   /** Starts a double-confirmation email change and alerts the current address (WEB-AUTH-012). */
   updateEmail: (newEmail: string) => Promise<{ success: boolean; error?: string }>;
   /** captchaToken optional for the same reason as login's (WEB-SEC-029). */
@@ -204,13 +204,60 @@ async function withAuthActions<R>(scope: string, run: (m: AuthActionsModule) => 
   return run(mod);
 }
 
+/**
+ * Does this session still owe a second factor (WEB-SEC-026)?
+ *
+ * signInWithPassword, an OAuth return, a recovery link and a plain reload all
+ * produce an aal1 session that supabase-js announces like any other. This is
+ * the one place that question is asked; no branch may set isAuthenticated true
+ * or requiresMFA false without it.
+ *
+ * getAuthenticatorAssuranceLevel() reads the stored session locally, so it
+ * costs no round trip. The rule is narrow on purpose: only a session that is
+ * positively aal1 with a positively pending aal2 is held back, and an
+ * unreadable level fails OPEN with a log line, because this runs on every auth
+ * event and failing closed would sign people out on a hiccup. The control that
+ * stops an attacker is server-side (_shared/mfaAssurance.ts).
+ */
+async function isMfaPending(session: Session | null): Promise<boolean> {
+  if (!session) return false;
+  try {
+    const { data: aal, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (error) {
+      log.warn('isMfaPending', 'assurance-level read failed', { error });
+    }
+    return aal?.currentLevel === 'aal1' && aal?.nextLevel === 'aal2';
+  } catch (err) {
+    log.warn('isMfaPending', 'assurance-level read failed', { error: String(err) });
+    return false;
+  }
+}
+
+/**
+ * What consumers see. While a code is owed there is no user, session or role to
+ * read: ProtectedRoute and some hundred `if (user)` checks then treat the person
+ * as signed out, instead of each having to know about requiresMFA.
+ */
+function withoutPendingSession(state: AuthState): AuthState {
+  if (!state.requiresMFA) return state;
+  return {
+    ...state,
+    user: null,
+    session: null,
+    isAuthenticated: false,
+    isAdmin: false,
+    userRole: DEFAULT_ROLE,
+    isAdminLoading: false,
+  };
+}
+
 const loadFailure = { success: false, error: AUTH_ACTIONS_LOAD_ERROR } as const;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   // WEB-SEC-031. AuthProvider is mounted INSIDE QueryClientProvider
   // (main.tsx wraps App), so this resolves.
   const queryClient = useQueryClient();
-  const [authState, setAuthState] = useState<AuthState>({
+  const [rawState, setAuthState] = useState<AuthState>({
     user: null,
     session: null,
     isLoading: true,
@@ -222,6 +269,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     mfaFactorId: null,
     isPasswordRecovery: false,
   });
+  const authState = useMemo(() => withoutPendingSession(rawState), [rawState]);
 
   // Id of the signed-in user, readable from callbacks whose closures predate
   // the sign-in. Logout needs it to remove that account's scoped preferences
@@ -239,6 +287,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // real sign-in apart from supabase-js re-emitting SIGNED_IN for the session we
   // already hold. (WEB-UX-008 — see handleAuthChange.)
   const resolvedAdminForUserRef = useRef<string | null>(null);
+  // Every session event takes a number, because reading the assurance level is
+  // async: an older event must not write its answer over a newer one, and none
+  // may write after a sign-out.
+  const authSeqRef = useRef(0);
 
   /**
    * The user's strongest role, cached. Returns null when the read FAILED, which
@@ -447,6 +499,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Handle specific events
     if (event === 'SIGNED_OUT') {
       log.info('handleAuthChange', 'User signed out via event');
+      authSeqRef.current++;
       clearQueryCache();
       clearPersonalStorage(currentUserIdRef.current);
       currentUserIdRef.current = null;
@@ -474,13 +527,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // homepage, and so nothing else mistakes it for a deliberate sign-in.
     if (event === 'PASSWORD_RECOVERY') {
       log.debug('handleAuthChange', 'Password recovery session');
+      // The flag first: the assurance read below is async, and a SIGNED_IN that
+      // overtakes it must not lose the fact that this is a recovery.
+      setAuthState(prev => ({ ...prev, isPasswordRecovery: true }));
+      const seq = ++authSeqRef.current;
+      const mfaPending = await isMfaPending(session);
+      if (seq !== authSeqRef.current || isLoggingOutRef.current) return;
       setAuthState(prev => ({
         ...prev,
         user: session?.user ?? prev.user,
         session: session ?? prev.session,
         isLoading: false,
-        isAuthenticated: !!session,
-        isPasswordRecovery: true,
+        isAuthenticated: !!session && !mfaPending,
+        requiresMFA: mfaPending,
       }));
       return;
     }
@@ -514,8 +573,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    // For SIGNED_IN, INITIAL_SESSION, or USER_UPDATED events
+    // For SIGNED_IN, INITIAL_SESSION and MFA_CHALLENGE_VERIFIED events
     const nextUser = session?.user || null;
+    const seq = ++authSeqRef.current;
+    const mfaPending = await isMfaPending(session);
+    if (seq !== authSeqRef.current || isLoggingOutRef.current) return;
+
+    // WEB-SEC-026: a session that still owes a second factor is not signed in.
+    // No role lookup either; it runs when the code is accepted, because
+    // MFA_CHALLENGE_VERIFIED then finds no resolved user and takes the full path.
+    if (mfaPending) {
+      resolvedAdminForUserRef.current = null;
+      setAuthState(prev => ({
+        ...prev,
+        user: stableUser(prev.user, nextUser),
+        session,
+        isLoading: false,
+        isAuthenticated: false,
+        requiresMFA: true,
+        isAdmin: false,
+        userRole: DEFAULT_ROLE,
+        isAdminLoading: false,
+      }));
+      return;
+    }
 
     // supabase-js re-emits SIGNED_IN for the session we ALREADY hold every time
     // the browser tab regains visibility: its visibilitychange handler calls
@@ -531,7 +612,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthState(prev => {
         // Keep object identity when nothing actually changed so effects keyed on
         // `session`/`user` don't re-run on every tab focus.
-        if (prev.isAuthenticated && prev.session?.access_token === session?.access_token) {
+        if (prev.isAuthenticated && !prev.requiresMFA && prev.session?.access_token === session?.access_token) {
           return prev;
         }
         return {
@@ -540,6 +621,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           session,
           isLoading: false,
           isAuthenticated: true,
+          requiresMFA: false,
+          mfaFactorId: null,
         };
       });
       // Still re-validate the role, just without a visible loading state. A
@@ -557,38 +640,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    // WEB-SEC-026. signInWithPassword stores an aal1 session before the TOTP
-    // dialog can open, so SIGNED_IN fires, isAuthenticated went true, and
-    // Auth.tsx navigated away before the second factor was ever asked for.
-    // Anyone holding the password of an MFA-enrolled admin got a working admin
-    // session out of it.
-    //
-    // getAuthenticatorAssuranceLevel() decodes the stored session locally, so
-    // this costs no round trip. The rule is narrow on purpose: only a session
-    // that is positively aal1 with a positively pending aal2 is held back, so a
-    // user with no second factor can never be locked out by it.
-    //
-    // This is the UX half of the fix. The half that actually stops an attacker
-    // is in supabase/functions/_shared/mfaAssurance.ts: the aal1 token works
-    // against the API whether or not our app agrees to render a dashboard.
-    let mfaPending = false;
-    if (session) {
-      try {
-        // The catch below only fires on a thrown error, and this call resolves
-        // with { error } instead, so the failure branch was unreachable. It
-        // still fails OPEN deliberately - a user with no second factor must
-        // never be locked out by an assurance-level read - but a failure now
-        // says so rather than looking like a clean aal2 session.
-        const { data: aal, error: aalError } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-        if (aalError) {
-          log.warn('handleAuthChange', 'assurance-level read failed', { error: aalError });
-        }
-        mfaPending = aal?.currentLevel === 'aal1' && aal?.nextLevel === 'aal2';
-      } catch (err) {
-        log.warn('handleAuthChange', 'assurance-level read failed', { error: String(err) });
-      }
-    }
-
     // A fresh admin answer already in cache resolves synchronously — no loading
     // state, so a returning user never sees the page blink.
     const cachedRole = nextUser ? readCachedRole(nextUser.id) : null;
@@ -596,24 +647,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // INITIAL_SESSION or TOKEN_REFRESHED, and at most once per user per tab. A
     // cached role other than 'user' already came from a role row, which the
     // link would only echo back.
+    // A sign-in that owed a code did none of this at SIGNED_IN, so the accepted
+    // code counts as the sign-in here.
+    const isSignIn = event === 'SIGNED_IN' || event === 'MFA_CHALLENGE_VERIFIED';
     const linkOAuth =
       !!nextUser &&
-      event === 'SIGNED_IN' &&
+      isSignIn &&
       !oauthLinkAttempted(nextUser.id) &&
       (cachedRole === null || cachedRole === DEFAULT_ROLE);
     const needsAdminCheck =
       !!nextUser &&
       (cachedRole === null || linkOAuth) &&
-      (event === 'SIGNED_IN' || event === 'INITIAL_SESSION');
+      (isSignIn || event === 'INITIAL_SESSION');
 
     setAuthState(prev => ({
       ...prev,
       user: nextUser,
       session,
       isLoading: false,
-      // WEB-SEC-026: a session that still owes a second factor is not signed in.
-      isAuthenticated: !!session && !mfaPending,
-      requiresMFA: mfaPending,
+      isAuthenticated: !!session,
+      requiresMFA: false,
+      mfaFactorId: null,
       // Keep the previous answer while checking.
       isAdmin: cachedRole !== null ? isFullAdmin(cachedRole) : prev.isAdmin,
       userRole: cachedRole ?? prev.userRole,
@@ -626,12 +680,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // Check admin status for new sessions
     if (needsAdminCheck) {
-      const seq = ++roleSeqRef.current;
+      const roleSeq = ++roleSeqRef.current;
       const role = await resolveRole(nextUser, { linkOAuth });
       if (isMounted && !isLoggingOutRef.current) {
         log.debug('handleAuthChange', 'Role check result', { role });
         resolvedAdminForUserRef.current = nextUser.id;
-        applyRole(nextUser, role, seq);
+        applyRole(nextUser, role, roleSeq);
       }
     }
   }, [resolveRole, revalidateAdminSilently, clearQueryCache, applyRole]);
@@ -656,34 +710,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!isMounted) return;
         log.debug('init', 'Initial session', { hasSession: !!session, email: session?.user?.email });
 
-        const cachedRole = session?.user ? readCachedRole(session.user.id) : null;
+        const seq = ++authSeqRef.current;
+        const mfaPending = await isMfaPending(session);
+        // A newer event (or a sign-out) has already written this state.
+        if (!isMounted || seq !== authSeqRef.current) return;
+
+        const cachedRole = session?.user && !mfaPending ? readCachedRole(session.user.id) : null;
 
         setAuthState(prev => ({
           user: session?.user || null,
           session,
           isLoading: false,
-          isAuthenticated: !!session,
+          isAuthenticated: !!session && !mfaPending,
           isAdmin: cachedRole !== null && isFullAdmin(cachedRole),
           userRole: cachedRole ?? DEFAULT_ROLE,
-          isAdminLoading: !!session?.user && cachedRole === null, // Set to true if we have a user to check
-          requiresMFA: false,
+          isAdminLoading: !!session?.user && !mfaPending && cachedRole === null, // Set to true if we have a user to check
+          requiresMFA: mfaPending,
           mfaFactorId: null,
           // PASSWORD_RECOVERY and INITIAL_SESSION can arrive in either order on
           // a recovery link, so this must not clobber the flag.
           isPasswordRecovery: prev.isPasswordRecovery,
         }));
 
-        if (session?.user) {
+        if (session?.user && !mfaPending) {
           if (cachedRole !== null) {
             resolvedAdminForUserRef.current = session.user.id;
           } else {
             // Read-only: the OAuth link is a SIGNED_IN concern (WEB-PERF-051).
-            const seq = ++roleSeqRef.current;
+            const roleSeq = ++roleSeqRef.current;
             const role = await resolveRole(session.user);
             if (isMounted) {
               log.debug('init', 'Initial role check', { role });
               resolvedAdminForUserRef.current = session.user.id;
-              applyRole(session.user, role, seq);
+              applyRole(session.user, role, roleSeq);
             }
           }
         }
@@ -737,6 +796,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     log.info('logout', 'Starting logout');
     isLoggingOutRef.current = true;
+    authSeqRef.current++;
 
     // Before the await below, not after: signOut can time out (there is a 3s
     // race here) and the cached rows must be gone either way.
@@ -867,7 +927,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Update password (for logged-in users or after reset); alerts the account email.
-  const updatePassword = useCallback(async (newPassword: string): Promise<{ success: boolean; error?: string }> => {
+  const updatePassword = useCallback(async (newPassword: string): Promise<{ success: boolean; error?: string; errorCode?: string }> => {
     return withAuthActions('updatePassword', (m) => m.changePassword(newPassword), { ...loadFailure });
   }, []);
 

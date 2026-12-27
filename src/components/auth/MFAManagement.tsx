@@ -116,7 +116,7 @@ export function MFAManagement() {
           {mfaEnabled && verified.length === 1 && (
             <p className="text-sm text-muted-foreground">
               Add a second authenticator on another device as your backup. Without one, losing this
-              phone locks you out until you reset your password by email.
+              phone locks you out, and only support can remove it.
             </p>
           )}
 

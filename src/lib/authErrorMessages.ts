@@ -72,6 +72,13 @@ const BY_CODE: Record<string, AuthErrorCopy> = {
     title: 'Pick a different password',
     description: 'The new password has to differ from your current one.',
   },
+  // GoTrue refuses a password or email change from an aal1 session when the
+  // account has two-step sign-in on.
+  insufficient_aal: {
+    title: 'Enter your two-step code first',
+    description:
+      'This account has two-step sign-in on. Sign out, sign in with the code from your authenticator app, then try again.',
+  },
   // WP1 item 7. GoTrue answers a missing, expired or replayed Turnstile token
   // with this code once captcha protection is switched on. The fix on our side
   // is a fresh token, which /auth requests after every submit; the person only

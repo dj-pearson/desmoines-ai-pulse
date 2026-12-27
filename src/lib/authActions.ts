@@ -42,6 +42,8 @@ export interface SignUpResult {
 export interface ActionResult {
   success: boolean;
   error?: string;
+  /** GoTrue's stable code, for authErrorCopy. */
+  errorCode?: string;
 }
 
 // Login attempt throttling: max 5 failed attempts per email per 15 minutes.
@@ -322,8 +324,8 @@ export async function changePassword(newPassword: string): Promise<ActionResult>
     const { error } = await supabase.auth.updateUser({ password: newPassword });
 
     if (error) {
-      log.error('updatePassword', 'Password update error', { message: error.message });
-      return { success: false, error: error.message };
+      log.error('updatePassword', 'Password update error', { message: error.message, code: error.code });
+      return { success: false, error: error.message, errorCode: error.code };
     }
 
     // The account holder hears about the change even if the session that made
