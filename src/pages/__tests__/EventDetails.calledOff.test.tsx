@@ -25,7 +25,10 @@ vi.mock("@/hooks/useRelatedEvents", () => ({
 vi.mock("@/hooks/useDinnerBeforeShow", () => ({
   useDinnerBeforeShow: (event: unknown) => {
     h.dinner(event);
-    return { picks: event ? [{ dinnerAt: new Date("2026-01-10T23:30:00Z") }] : [] };
+    return {
+      picks: event ? [{ dinnerAt: new Date("2026-01-10T23:30:00Z") }] : [],
+      after: event ? { end: { at: new Date("2026-01-11T04:00:00Z"), assumed: true }, picks: [] } : null,
+    };
   },
 }));
 vi.mock("@/hooks/useContentTracking", () => ({ useContentTracking: () => ({ trackShare: vi.fn(), trackClick: vi.fn() }) }));
@@ -43,7 +46,7 @@ vi.mock("@/components/AskWhosInButton", () => ({ AskWhosInButton: stub("Who's in
 vi.mock("@/components/FavoriteButton", () => ({ FavoriteButton: stub("Save") }));
 vi.mock("@/components/ShareDialog", () => ({ default: stub("Share") }));
 vi.mock("@/components/EventHotelCallout", () => ({ default: stub("Hotels") }));
-vi.mock("@/components/NearbyContent", () => ({ DinnerBeforeShow: stub("Dinner before"), NearbyContent: () => null }));
+vi.mock("@/components/NearbyContent", () => ({ DinnerBeforeShow: stub("Dinner before"), OpenAfterShow: stub("Open after"), NearbyContent: () => null }));
 vi.mock("@/components/DeferredWidget", () => ({ DeferredWidget: ({ label }: { label: string }) => <div>{label}</div> }));
 vi.mock("@/components/LazySection", () => ({ LazySection: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
@@ -74,6 +77,7 @@ const FOR_GOING = [
   "Event reminders",
   "Hotels",
   "Dinner before",
+  "Open after",
 ];
 
 function show(over: Record<string, unknown> = {}) {

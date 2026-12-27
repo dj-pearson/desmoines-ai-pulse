@@ -39,7 +39,7 @@ import { useContentTracking } from "@/hooks/useContentTracking";
 import { useRecordRecentView } from "@/hooks/useRecentlyViewedFeed";
 import { StickyMobileCTA } from "@/components/StickyMobileCTA";
 import { LastUpdatedBadge } from "@/components/LastUpdatedBadge";
-import { DinnerBeforeShow, NearbyContent } from "@/components/NearbyContent";
+import { DinnerBeforeShow, NearbyContent, OpenAfterShow } from "@/components/NearbyContent";
 import { LazyLocationMap } from "@/components/LazyLocationMap";
 import { eventSummary } from "@/lib/eventMeta";
 import { matchVenue, formatMiles } from "@/lib/venuePages";
@@ -227,6 +227,7 @@ export default function EventDetails() {
             date: event.date,
             event_start_utc: event.event_start_utc,
             event_start_local: event.event_start_local,
+            end_date: event.end_date,
             time_tbd: (event as { time_tbd?: boolean | null }).time_tbd ?? null,
             latitude,
             longitude,
@@ -234,7 +235,7 @@ export default function EventDetails() {
         : null,
     [event, calledOff, latitude, longitude]
   );
-  const { picks: dinnerPicks } = useDinnerBeforeShow(dinnerEvent);
+  const { picks: dinnerPicks, after } = useDinnerBeforeShow(dinnerEvent);
 
   // Record into the unified recently-viewed feed (WEB-FEAT-007).
   useRecordRecentView(
@@ -381,6 +382,8 @@ export default function EventDetails() {
   const freshDinnerPicks = canAttend && isEvening
     ? dinnerPicks.filter((pick) => pick.dinnerAt.getTime() > now.getTime())
     : [];
+  // Still advice during the show, and gone once it lets out.
+  const openAfter = canAttend && isEvening && after && after.end.at > now ? after : null;
   // Hotels when someone would book one (events-pass2 WP4 item 17): a run over
   // more than one Central day, a Friday or Saturday night, or a venue with a
   // recorded capacity. Anything else gets a single link.
@@ -718,6 +721,7 @@ export default function EventDetails() {
                     {freshDinnerPicks.length > 0 && (
                       <DinnerBeforeShow picks={freshDinnerPicks} startsAt={timing?.start ?? null} />
                     )}
+                    {openAfter && <OpenAfterShow after={openAfter} startsAt={timing?.start ?? null} />}
                   </div>
                 </article>
 

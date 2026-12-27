@@ -11,7 +11,9 @@ import {
   formatCentralTime,
   formatMiles,
 } from "@/lib/tonightTime";
-import type { TonightDinner } from "@/lib/tonightPairings";
+import { DEFAULT_EVENT_HOURS } from "@/lib/eventTiming";
+import type { OpenAfterShow as OpenAfterShowData } from "@/lib/openAfterShow";
+import type { TonightDinner, TonightRestaurant } from "@/lib/tonightPairings";
 import { createEventSlugWithCentralTime } from "@/lib/timezone";
 import { runsUntilLabel, type TonightNearbyEvent } from "@/hooks/useTonightNearRestaurant";
 
@@ -216,8 +218,58 @@ export function DinnerBeforeShow({ picks, startsAt }: DinnerBeforeShowProps) {
         Open at {formatCentralTime(dinnerAt)} CT, {DINNER_LEAD_MINUTES} minutes before the
         {startsAt ? ` ${formatCentralTime(startsAt)}` : ""} start. Straight-line distance from the venue.
       </p>
-      <ul className="mt-3 divide-y rounded-xl border">
-        {picks.map(({ restaurant, distanceMiles }) => (
+      <ShowRestaurantList picks={picks} />
+    </section>
+  );
+}
+
+interface OpenAfterShowProps {
+  /** From useDinnerBeforeShow. */
+  after: OpenAfterShowData;
+  startsAt: Date | null;
+}
+
+/**
+ * The other half of the evening: what is still open near the venue when the
+ * event ends. When the listing gives no end time, the text says so.
+ */
+export function OpenAfterShow({ after: { end, picks }, startsAt }: OpenAfterShowProps) {
+  const endsAt = formatCentralTime(end.at);
+  return (
+    <section aria-labelledby="open-after-show" className="mt-6 border-t pt-5">
+      <h2 id="open-after-show" className="text-base font-semibold text-foreground">
+        Open after the show
+      </h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {end.assumed
+          ? `No end time is listed, so this assumes ${DEFAULT_EVENT_HOURS} hours${
+              startsAt ? ` from the ${formatCentralTime(startsAt)} start` : ""
+            }, to ${endsAt} CT.`
+          : `The listing ends at ${endsAt} CT.`}{" "}
+        These stay open more than an hour past that. Straight-line distance from the venue.
+      </p>
+      <ShowRestaurantList
+        picks={picks.map((pick) => ({
+          ...pick,
+          note: pick.closesAt ? `Open until ${pick.closesAt}` : "Open 24 hours",
+        }))}
+      />
+    </section>
+  );
+}
+
+/** The rows both halves of the evening share. */
+function ShowRestaurantList({
+  picks,
+}: {
+  picks: { restaurant: TonightRestaurant; distanceMiles: number; note?: string }[];
+}) {
+  return (
+    <ul className="mt-3 divide-y rounded-xl border">
+      {picks.map(({ restaurant, distanceMiles, note }) => {
+        // The hours take the price's place, so they fit beside the cuisine on a phone.
+        const details = [note, restaurant.cuisine, note ? null : restaurant.price_range].filter(Boolean).join(" - ");
+        return (
           <li key={restaurant.id}>
             <Link
               to={`/restaurants/${restaurant.slug || restaurant.id}`}
@@ -225,18 +277,14 @@ export function DinnerBeforeShow({ picks, startsAt }: DinnerBeforeShowProps) {
             >
               <span className="min-w-0">
                 <span className="block truncate font-medium text-foreground">{restaurant.name}</span>
-                {(restaurant.cuisine || restaurant.price_range) && (
-                  <span className="block truncate text-muted-foreground">
-                    {[restaurant.cuisine, restaurant.price_range].filter(Boolean).join(" - ")}
-                  </span>
-                )}
+                {details && <span className="block truncate text-muted-foreground">{details}</span>}
               </span>
               <span className="shrink-0 tabular-nums text-muted-foreground">{formatMiles(distanceMiles)}</span>
             </Link>
           </li>
-        ))}
-      </ul>
-    </section>
+        );
+      })}
+    </ul>
   );
 }
 

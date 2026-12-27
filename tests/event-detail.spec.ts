@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { installFixtureBackend } from './support/fixtureBackend';
+import { fixtureRestaurants, installFixtureBackend } from './support/fixtureBackend';
 import { expectStickyBarUncovered, skipCookieBanner } from './support/floatingControls';
 
 /**
@@ -467,6 +467,34 @@ test.describe('event detail', () => {
     const blocks = await page.locator('script[type="application/ld+json"]').allTextContents();
     expect(blocks.join('\n')).not.toContain('FAQPage');
     expect(blocks.join('\n')).not.toContain('Do I need to bring a lantern?');
+  });
+
+  test('the evening goes on after the show, and an assumed end says so', async ({ page }) => {
+    await openAt(page, '/events/jazz-night-2026-10-01');
+    // 11 AM to `close` every day; past 23 it is the small hours of the next.
+    const periods = (close: number) =>
+      Array.from({ length: 7 }, (_, day) => ({
+        open: { day, hour: 11 },
+        close: { day: close > 23 ? (day + 1) % 7 : day, hour: close % 24 },
+      }));
+    const places = fixtureRestaurants().slice(0, 3).map((place, i) => ({
+      ...place,
+      name: ['Late Counter', 'Early Bistro', 'Corner Tap with a Name Long Enough to Truncate on a Phone'][i],
+      latitude: 41.5868 + i * 0.003,
+      longitude: -93.625,
+      hours_json: { version: 1, timeZone: 'America/Chicago', periods: periods([26, 21, 24][i]) },
+    }));
+    await page.route('**/rest/v1/restaurants?**', (route) => answer(route, places));
+    await page.reload();
+
+    const after = page.getByRole('region', { name: 'Open after the show' });
+    await expect(after).toBeVisible({ timeout: 30_000 });
+    await expect(after).toContainText('No end time is listed, so this assumes 3 hours from the 7:00 PM start, to 10:00 PM CT.');
+    await expect(after.getByRole('link')).toHaveText([/Late Counter.*Open until 2 AM/, /Corner Tap.*Open until midnight/]);
+    await expect(page.getByRole('region', { name: 'Dinner before the show' }).getByRole('link')).toHaveCount(3);
+    for (const link of await after.getByRole('link').all()) {
+      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
   });
 
   test('the article passes axe', async ({ page }) => {
