@@ -56,6 +56,7 @@ class EventDetailReminderTest {
         notifications = mockk(relaxed = true)
         every { authRepository.currentUserId } returns null
         coEvery { eventsRepository.fetchRelatedEvents(any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { eventsRepository.fetchOtherDates(any()) } returns Result.success(emptyList())
     }
 
     @AfterEach

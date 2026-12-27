@@ -38,6 +38,7 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
         val state by viewModel.state.collectAsStateWithLifecycle()
         val isConnected by viewModel.isConnected.collectAsStateWithLifecycle()
         val relatedEvents by viewModel.relatedEvents.collectAsStateWithLifecycle()
+        val otherDates by viewModel.otherDates.collectAsStateWithLifecycle()
         val isFavorited by viewModel.isFavorited.collectAsStateWithLifecycle()
         val calendarAdded by viewModel.calendarAdded.collectAsStateWithLifecycle()
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -71,6 +72,7 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
         EventDetailScreen(
             state = state,
             relatedEvents = relatedEvents,
+            otherDates = otherDates,
             isFavorited = isFavorited,
             calendarAdded = calendarAdded,
             distanceText = viewModel.formattedDistance(),

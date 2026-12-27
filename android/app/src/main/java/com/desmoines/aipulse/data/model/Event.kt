@@ -42,6 +42,9 @@ data class Event(
     @SerialName("source_url_broken") val sourceUrlBroken: Boolean? = null,
     @SerialName("affiliate_url") val affiliateUrl: String? = null,
     @SerialName("is_featured") val isFeatured: Boolean? = null,
+    /** A paid listing, running until [sponsoredUntil] or with no end. */
+    @SerialName("is_sponsored") val isSponsored: Boolean? = null,
+    @SerialName("sponsored_until") val sponsoredUntil: String? = null,
     @SerialName("is_enhanced") val isEnhanced: Boolean? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,

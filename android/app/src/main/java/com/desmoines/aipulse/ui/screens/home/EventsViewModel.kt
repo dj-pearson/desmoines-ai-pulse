@@ -16,6 +16,7 @@ import com.desmoines.aipulse.data.model.PaywallContext
 import com.desmoines.aipulse.data.repository.EventsRepository
 import com.desmoines.aipulse.data.repository.RestaurantsRepository
 import com.desmoines.aipulse.util.Config
+import com.desmoines.aipulse.util.EventRepeats
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.FetchGeneration
 import com.desmoines.aipulse.util.LocationService
@@ -55,6 +56,7 @@ class EventsViewModel @Inject constructor(
 
     // region State
 
+    /** Every row loaded; [uiState] folds the repeats among them. */
     private val _events = MutableStateFlow<List<Event>>(emptyList())
     val events: StateFlow<List<Event>> = _events.asStateFlow()
 
@@ -85,7 +87,7 @@ class EventsViewModel @Inject constructor(
     /** The next page failed; the list ends with a row that asks for it again. */
     private val _loadMoreFailed = MutableStateFlow(false)
 
-    /** Five pages running added nothing the distance filter keeps; the user decides whether to go on. */
+    /** Five pages running added no card to the list; the user decides whether to go on. */
     private val _loadMorePaused = MutableStateFlow(false)
 
     /** A first page is on its way, from the filter change until its answer lands. */
@@ -140,8 +142,12 @@ class EventsViewModel @Inject constructor(
         _loadMoreFailed, _loadMorePaused, _isResetting, _shownFilters, _resultsVersion,
     ) { values: Array<Any?> ->
         val shown = values[12] as FeedFilters?
+        val rows = values[0] as List<Event>
+        val folded = if (shown?.foldsRepeats == true) EventRepeats.fold(rows) else null
         val state = HomeScreenState(
-            events = values[0] as List<Event>,
+            events = folded?.events ?: rows,
+            laterDays = folded?.laterDays.orEmpty(),
+            foldedCount = folded?.foldedCount ?: 0,
             featuredEvents = values[1] as List<Event>,
             restaurants = values[2] as List<Restaurant>,
             isLoading = values[3] as Boolean,
@@ -342,7 +348,7 @@ class EventsViewModel @Inject constructor(
         val filters = _shownFilters.value ?: currentFilters()
 
         viewModelScope.launch {
-            val pages = fetchPages(filters, currentOffset, seenEventIds, forceRefresh = false)
+            val pages = fetchPages(filters, currentOffset, seenEventIds, _events.value, forceRefresh = false)
             if (!eventsFetch.isCurrent(token)) return@launch
             seenEventIds.addAll(pages.ids)
             _events.update { it + pages.visible }
@@ -356,7 +362,7 @@ class EventsViewModel @Inject constructor(
                 }
                 Stop.DONE -> {
                     _hasMore.value = pages.hasMore
-                    _loadMorePaused.value = pages.hasMore && pages.visible.isEmpty()
+                    _loadMorePaused.value = pages.hasMore && !pages.addsCards
                 }
             }
             _isLoadingMore.value = false
@@ -390,7 +396,7 @@ class EventsViewModel @Inject constructor(
     private suspend fun fetchFirstPage(forceRefresh: Boolean = false) {
         val token = beginReset()
         val filters = currentFilters()
-        val pages = fetchPages(filters, startOffset = 0, seen = emptySet(), forceRefresh)
+        val pages = fetchPages(filters, startOffset = 0, seen = emptySet(), loaded = emptyList(), forceRefresh)
         if (!eventsFetch.isCurrent(token)) return // superseded: the newer fetch owns the state
 
         val shown = _shownFilters.value
@@ -400,7 +406,7 @@ class EventsViewModel @Inject constructor(
             _events.value = pages.visible
             pages.total?.let { _totalCount.value = it }
             _hasMore.value = pages.hasMore
-            _loadMorePaused.value = pages.hasMore && pages.visible.isEmpty()
+            _loadMorePaused.value = pages.hasMore && !pages.addsCards
             currentOffset = pages.nextOffset
             _shownFilters.value = filters
             if (shown != null && shown != filters) _resultsVersion.update { it + 1 }
@@ -420,6 +426,8 @@ class EventsViewModel @Inject constructor(
     /** What a run of pages added; [nextOffset] is past the pages that arrived. */
     private class Pages(
         val visible: List<Event>,
+        /** False when the rows were all filtered out or folded into cards already listed. */
+        val addsCards: Boolean,
         val ids: Set<String>,
         val total: Int?,
         val hasMore: Boolean,
@@ -428,26 +436,31 @@ class EventsViewModel @Inject constructor(
     )
 
     /**
-     * Fetches a page, and up to [MAX_PAGES_PER_TRIGGER] while the distance
-     * filter leaves nothing of them to show.
+     * Fetches a page, and up to [MAX_PAGES_PER_TRIGGER] while they add no card
+     * to [loaded]: the distance filter dropped their rows, or every row is a
+     * later date of an event already listed.
      */
     private suspend fun fetchPages(
         filters: FeedFilters,
         startOffset: Int,
         seen: Set<String>,
+        loaded: List<Event>,
         forceRefresh: Boolean,
     ): Pages {
         // Central midnights with an offset: a bare local timestamp is read as UTC (AND-AUDIT-031).
         val bounds = filters.datePreset?.let { EventTimeText.presetBounds(it) }
         val ids = LinkedHashSet<String>()
         var visible = emptyList<Event>()
+        fun cards(rows: List<Event>) = if (filters.foldsRepeats) EventRepeats.fold(rows).events.size else rows.size
+        val cardsBefore = cards(loaded)
+        var addsCards = false
         var total: Int? = null
         var hasMore = true
         var offset = startOffset
         var stop = Stop.DONE
         var fetched = 0
 
-        while (hasMore && visible.isEmpty() && fetched < MAX_PAGES_PER_TRIGGER) {
+        while (hasMore && !addsCards && fetched < MAX_PAGES_PER_TRIGGER) {
             val query = EventsQuery(
                 searchText = filters.searchText.ifEmpty { null },
                 category = filters.category?.dbValue,
@@ -473,7 +486,8 @@ class EventsViewModel @Inject constructor(
                 break
             }
             ids += response.events.map { it.id }
-            visible = withinDistance(response.events, filters.maxDistance)
+            visible = visible + withinDistance(response.events, filters.maxDistance)
+            addsCards = cards(loaded + visible) > cardsBefore
             total = response.totalCount
             hasMore = response.hasMore
             // By the page asked for, not the rows returned: a short page used
@@ -481,7 +495,7 @@ class EventsViewModel @Inject constructor(
             offset += pageSize
             fetched++
         }
-        return Pages(visible, ids, total, hasMore, offset, stop)
+        return Pages(visible, addsCards, ids, total, hasMore, offset, stop)
     }
 
     /**
@@ -561,6 +575,13 @@ private data class FeedFilters(
     val freeOnly: Boolean = false,
     val maxDistance: Double? = null,
 ) {
+    /**
+     * The web's rule: a date window, a search and a distance ask about
+     * particular dates, so those list every one.
+     */
+    val foldsRepeats: Boolean
+        get() = datePreset == null && searchText.isBlank() && maxDistance == null
+
     val activeCount: Int
         get() = listOf(
             category != null, datePreset != null, featuredOnly, searchText.isNotEmpty(), freeOnly, maxDistance != null,

@@ -131,6 +131,7 @@ fun EventDetailScreen(
     onRetry: () -> Unit = {},
     onBrowseEvents: () -> Unit = {},
     onOpenOnWeb: () -> Unit = {},
+    otherDates: List<Event> = emptyList(),
 ) {
     val event = (state as? EventDetailState.Loaded)?.event
     var showImageViewer by remember { mutableStateOf(false) }
@@ -273,6 +274,12 @@ fun EventDetailScreen(
                 onAddToCalendar = onAddToCalendar,
                 onToggleReminder = onToggleReminder,
                 onOpenSourceUrl = onOpenSourceUrl,
+            )
+
+            EventDetailOtherDates(
+                dates = otherDates,
+                isPast = isPast,
+                onNavigateToEventDetail = onNavigateToEventDetail
             )
 
             // Annual series: the page with every year's dates

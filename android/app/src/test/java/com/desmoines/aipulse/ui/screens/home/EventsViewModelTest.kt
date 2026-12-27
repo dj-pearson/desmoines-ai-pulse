@@ -293,4 +293,60 @@ class EventsViewModelTest {
         assertEquals("1 within 5 miles so far", vm.uiState.value.countLabel)
         assertTrue(vm.uiState.value.loadsMoreOnScroll)
     }
+
+    /** Every row the same weekly night; row n is n days after November 1. */
+    private fun nightly(event: Event) = event.copy(
+        title = "Trivia Night",
+        venue = "The Hall",
+        date = java.time.OffsetDateTime.parse(event.date).plusDays(event.id.drop(1).toLong()).toString(),
+    )
+
+    @Test
+    fun `a repeating event is one card with its other dates`() = runTest(dispatcher) {
+        answer = { page(it, total = 5) { row -> if (row.id == "e2") row else nightly(row) } }
+        val state = watched().uiState.value
+        assertEquals(listOf("e0", "e2"), state.events.map { it.id })
+        assertEquals(listOf(2, 4, 5), state.laterDays["e0"]?.map { it.dayOfMonth })
+        assertEquals("5 upcoming dates", state.countLabel)
+        assertEquals("That's everything: 2 events on 5 dates", state.endLabel)
+    }
+
+    @Test
+    fun `a next page that only repeats what is listed is passed over`() = runTest(dispatcher) {
+        answer = { page(it, total = 900) { row -> if (row.id == "e95") row else nightly(row) } }
+        val vm = watched()
+        assertEquals(1, vm.uiState.value.events.size)
+
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 30, 60, 90), requests.map { it.query.offset })
+        assertEquals(listOf("e0", "e95"), vm.uiState.value.events.map { it.id })
+        assertEquals(118, vm.uiState.value.laterDays["e0"]?.size, "every page read is counted, not only the last")
+        assertTrue(vm.uiState.value.loadsMoreOnScroll)
+
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(9, requests.size)
+        assertTrue(vm.uiState.value.loadMorePaused, "five more pages of the same night wait for a tap")
+    }
+
+    @Test
+    fun `a date, a search or a distance lists every date, and a category does not`() = runTest(dispatcher) {
+        answer = { page(it, total = 5, ::nightly) }
+        every { locationService.haversineDistanceMiles(any(), any(), any(), any()) } returns 1.0
+        val vm = watched()
+        suspend fun cards(change: () -> Unit): Int {
+            vm.clearFilters()
+            change()
+            advanceUntilIdle()
+            return vm.uiState.value.events.size
+        }
+        assertEquals(1, cards { vm.setSelectedCategory(EventCategory.MUSIC) })
+        assertEquals(1, cards { vm.setShowFreeOnly(true) })
+        assertEquals(5, cards { vm.setSearchText("trivia") })
+        assertEquals("5 upcoming events", vm.uiState.value.countLabel)
+        assertEquals(5, cards { vm.setSelectedDatePreset(com.desmoines.aipulse.data.model.DateFilterPreset.TODAY) })
+        answer = { page(it, total = 5) { row -> nightly(row).copy(latitude = 41.59, longitude = -93.62) } }
+        assertEquals(5, cards { vm.setMaxDistance(5.0) })
+    }
 }

@@ -44,6 +44,7 @@ class EventDetailLoadTest {
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         coEvery { repository.fetchEvent(any()) } coAnswers { answer() }
+        coEvery { repository.fetchOtherDates(any()) } returns Result.success(emptyList())
     }
 
     @AfterEach
@@ -140,5 +141,16 @@ class EventDetailLoadTest {
         val vm = loaded()
         assertEquals(EventDetailState.Loaded(moved), vm.state.value)
         assertEquals("Moved to Mon, Nov 2 at 1:00 PM. Reminder updated.", vm.reminderMessage.value)
+    }
+
+    @Test
+    fun `other dates come with the event, and a failure only leaves them out`() = runTest(dispatcher) {
+        coEvery { repository.fetchOtherDates(event) } returns Result.success(listOf(event.copy(id = "e2")))
+        assertEquals(listOf("e2"), loaded().otherDates.value.map { it.id })
+
+        coEvery { repository.fetchOtherDates(event) } returns Result.failure(IOException("timeout"))
+        val vm = loaded()
+        assertEquals(emptyList<Event>(), vm.otherDates.value)
+        assertEquals(EventDetailState.Loaded(event), vm.state.value)
     }
 }

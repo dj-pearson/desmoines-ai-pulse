@@ -94,6 +94,35 @@ class EventFiltersRequestTest {
     }
 
     @Test
+    fun `other dates ask by title and keep the same event at the same place`() = runTest {
+        fun row(id: String, title: String, venue: String, status: String? = null) =
+            """{"id":"$id","title":"$title","venue":"$venue","date":"2026-07-15T00:00:00Z","event_status":${status?.let { "\"$it\"" }}}"""
+        val answering = RecordingSupabase {
+            Reply(
+                listOf(
+                    row("e2", "TRIVIA Night!", "The Hall"),
+                    row("e3", "Trivia Night Finals", "The Hall"),
+                    row("e4", "Trivia Night", "Elsewhere"),
+                    row("e5", "Trivia Night", "The Hall", "cancelled"),
+                    row("e6", "Trivia Night", "The Hall"),
+                ).joinToString(",", "[", "]"),
+            )
+        }
+        val other = EventsRemoteDataSource(answering.client).apply { now = { this@EventFiltersRequestTest.now } }
+        val event = Event(id = "e1", title = "Trivia Night (Postponed)", date = "2026-07-08T00:00:00Z", venue = "The Hall")
+
+        assertEquals(listOf("e2", "e6"), other.fetchOtherDates(event).map { it.id })
+        val params = answering.params()
+        assertVisible(params)
+        assertEquals(listOf("ilike.%trivia%night%"), params["title"])
+        assertEquals(listOf("neq.e1"), params["id"])
+        assertEquals(listOf("60"), params["limit"])
+
+        assertEquals(emptyList<Event>(), other.fetchOtherDates(event.copy(venue = null)))
+        assertEquals(1, answering.urls.size, "nothing to match on, nothing asked")
+    }
+
+    @Test
     fun `the nearby table fallback sends them too`() = runTest {
         source.fetchNearbyEvents(41.58, -93.62)
         assertEquals(2, supabase.urls.size)

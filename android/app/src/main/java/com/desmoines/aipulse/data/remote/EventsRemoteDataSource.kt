@@ -6,6 +6,7 @@ import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.data.model.Event
 import com.desmoines.aipulse.util.Config
+import com.desmoines.aipulse.util.EventRepeats
 import com.desmoines.aipulse.util.EventSeries
 import com.desmoines.aipulse.util.EventSeriesDef
 import com.desmoines.aipulse.util.EventPrice
@@ -444,6 +445,33 @@ class EventsRemoteDataSource @Inject constructor(
 
     // endregion
 
+    // region Other Dates
+
+    /**
+     * The other upcoming dates of [event], soonest first: the rows the feed
+     * folds into its card ([EventRepeats.key]). The title narrows the read, as
+     * the web's useEventSeries does, and the key settles it. A called-off date
+     * is left out; it is no date to go on.
+     */
+    suspend fun fetchOtherDates(event: Event, limit: Int = OTHER_DATES_LIMIT): List<Event> {
+        val key = EventRepeats.key(event) ?: return emptyList()
+        // A slug holds only a-z, 0-9 and hyphens, so nothing in it needs escaping.
+        val pattern = EventRepeats.titleSlug(event).split("-").joinToString("%", prefix = "%", postfix = "%")
+        return db().from("events").select {
+            filter {
+                ilike("title", pattern)
+                neq("id", event.id)
+                upcoming(now())
+            }
+            soonestFirst()
+            limit(OTHER_DATES_SCAN)
+        }.decodeList<Event>()
+            .filter { EventRepeats.key(it) == key && !it.status.isCalledOff }
+            .take(limit)
+    }
+
+    // endregion
+
     // region Fuzzy Search
 
     @Serializable
@@ -554,6 +582,10 @@ class EventsRemoteDataSource @Inject constructor(
 
         /** Ids in one request; more would make too long a URL. */
         private const val ID_CHUNK = 100
+
+        /** The web's SERIES_LIMIT and SERIES_SCAN: dates listed, and rows read to find them. */
+        private const val OTHER_DATES_LIMIT = 12
+        private const val OTHER_DATES_SCAN = 60L
 
         /**
          * Rows a series read asks for: the web's SERIES_ROW_LIMIT and iOS

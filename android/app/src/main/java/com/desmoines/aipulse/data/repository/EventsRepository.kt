@@ -37,6 +37,9 @@ interface EventsRepository {
     /** Fetch events related to a given event (same category, excluding self). */
     suspend fun fetchRelatedEvents(eventId: String, category: String, limit: Int = 6): Result<List<Event>>
 
+    /** The other upcoming dates of the same event at the same place, soonest first. */
+    suspend fun fetchOtherDates(event: Event): Result<List<Event>>
+
     /**
      * Every row of one annual series, hidden and archived ones included, for
      * the series screen (AND-AUDIT-042). Not cached: the screen is opened

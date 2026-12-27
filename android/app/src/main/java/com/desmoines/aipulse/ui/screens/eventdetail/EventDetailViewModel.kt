@@ -57,6 +57,10 @@ class EventDetailViewModel @Inject constructor(
     private val _relatedEvents = MutableStateFlow<List<Event>>(emptyList())
     val relatedEvents: StateFlow<List<Event>> = _relatedEvents.asStateFlow()
 
+    private val _otherDates = MutableStateFlow<List<Event>>(emptyList())
+    /** The same event on other days, which the feed shows as one card. */
+    val otherDates: StateFlow<List<Event>> = _otherDates.asStateFlow()
+
     private val _calendarAdded = MutableStateFlow(false)
     val calendarAdded: StateFlow<Boolean> = _calendarAdded.asStateFlow()
 
@@ -94,6 +98,7 @@ class EventDetailViewModel @Inject constructor(
                     refreshFavoriteState(event.id)
                     refreshReminderState(event)
                     launch { checkReminder(event.id, token) }
+                    launch { loadOtherDates(event, token) }
                     loadRelatedEvents(event.id, event.category)
                 }
                 .onFailure { error ->
@@ -114,6 +119,12 @@ class EventDetailViewModel @Inject constructor(
 
     /** The event's page on the site, which can open a link the app can't. */
     fun webUrl(): String? = requestedId?.let { EventShareText.url(it) }
+
+    /** A failure leaves the section out; the rest of the screen doesn't need it. */
+    private suspend fun loadOtherDates(event: Event, token: Int) {
+        val dates = eventsRepository.fetchOtherDates(event).getOrDefault(emptyList())
+        if (eventFetch.isCurrent(token)) _otherDates.value = dates
+    }
 
     private suspend fun loadRelatedEvents(eventId: String, category: String?) {
         if (category == null) return

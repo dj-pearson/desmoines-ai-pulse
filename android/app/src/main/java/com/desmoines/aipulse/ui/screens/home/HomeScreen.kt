@@ -97,13 +97,18 @@ import com.desmoines.aipulse.ui.theme.BrandOrange
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
 import com.desmoines.aipulse.ui.theme.Dimens
 import com.desmoines.aipulse.util.rememberHapticPerformer
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /**
  * Home screen UI state. Produced by [EventsViewModel.uiState].
  */
 data class HomeScreenState(
+    /** One card each; the later dates of a repeating event are in [laterDays]. */
     val events: List<Event> = emptyList(),
+    /** Card id -> the later days folded into it (EventRepeats). */
+    val laterDays: Map<String, List<LocalDate>> = emptyMap(),
+    val foldedCount: Int = 0,
     val featuredEvents: List<Event> = emptyList(),
     val restaurants: List<Restaurant> = emptyList(),
     val isLoading: Boolean = false,
@@ -133,12 +138,13 @@ data class HomeScreenState(
      * The line under the heading, or null with nothing to count. The distance
      * filter runs on the phone, so the server's total doesn't describe its list:
      * it counts what has been found, and says so while there is more to load.
+     * With repeats folded the total is rows and not cards, so it says "dates".
      */
     val countLabel: String?
         get() = when {
             events.isEmpty() -> null
             shownMaxDistance != null -> withinLabel(shownMaxDistance) + if (hasMore) " so far" else ""
-            totalCount > 0 -> "$totalCount upcoming ${if (totalCount == 1) "event" else "events"}"
+            totalCount > 0 -> "$totalCount upcoming ${unit(totalCount, if (foldedCount > 0) "date" else "event")}"
             else -> null
         }
 
@@ -151,8 +157,14 @@ data class HomeScreenState(
         get() = when {
             events.isEmpty() || hasMore || isRefiltering || errorMessage != null -> null
             shownMaxDistance != null -> "That's everything: ${withinLabel(shownMaxDistance)}"
-            else -> "That's everything: ${events.size} ${if (events.size == 1) "event" else "events"}"
+            foldedCount > 0 -> {
+                val dates = events.size + foldedCount
+                "That's everything: ${events.size} ${unit(events.size, "event")} on $dates ${unit(dates, "date")}"
+            }
+            else -> "That's everything: ${events.size} ${unit(events.size, "event")}"
         }
+
+    private fun unit(count: Int, one: String): String = if (count == 1) one else "${one}s"
 
     private fun withinLabel(distance: Double): String {
         val miles = distance.roundToInt()
@@ -457,6 +469,7 @@ fun HomeScreen(
                     events(state.events) { event ->
                         EventCardView(
                             event = event,
+                            laterDays = state.laterDays[event.id].orEmpty(),
                             onFavoriteClick = onFavoriteClick,
                             modifier = Modifier
                                 .alpha(if (state.isRefiltering) 0.5f else 1f)

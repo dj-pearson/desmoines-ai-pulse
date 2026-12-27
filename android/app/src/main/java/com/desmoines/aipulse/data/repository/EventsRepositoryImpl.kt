@@ -111,6 +111,10 @@ class EventsRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun fetchOtherDates(event: Event): Result<List<Event>> =
+        suspendRunCatching { remoteDataSource.fetchOtherDates(event) }
+            .onFailure { error -> AppLogger.network.error("fetchOtherDates failed: ${error.message}", error) }
+
     override suspend fun fetchSeriesRows(def: EventSeriesDef): Result<List<SeriesEventRow>> =
         suspendRunCatching { remoteDataSource.fetchSeriesRows(def) }
             .onFailure { error ->

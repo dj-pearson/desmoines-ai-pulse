@@ -2,6 +2,7 @@ package com.desmoines.aipulse.ui.screens.home
 
 import com.desmoines.aipulse.ui.components.EventStatusLabel
 import com.desmoines.aipulse.util.EventPrice
+import com.desmoines.aipulse.util.EventRepeats
 import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.UiFormatLocale
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocationOn
@@ -77,8 +79,11 @@ fun EventCardView(
     event: Event,
     isFavorited: Boolean = false,
     onFavoriteClick: ((String) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The other days this event is on, when the list shows it once (EventRepeats). */
+    laterDays: List<LocalDate> = emptyList(),
 ) {
+    val moreDates = if (laterDays.isEmpty()) null else EventRepeats.moreDatesLabel(laterDays)
     val category = event.eventCategory
 
     // Accessibility label
@@ -89,6 +94,7 @@ fun EventCardView(
             append(". ")
             append(it)
         }
+        moreDates?.let { append(". ${it.removePrefix("+")}") }
         append(". ${event.displayLocation}")
         append(if (event.isFree) ". Free event" else ". ${event.priceLabel}")
         if (event.isFeatured == true) append(". Featured event")
@@ -239,6 +245,27 @@ fun EventCardView(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                moreDates?.let { label ->
+                    Row(modifier = Modifier.clearAndSetSemantics { }) {
+                        Icon(
+                            imageVector = Icons.Filled.CalendarMonth,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
