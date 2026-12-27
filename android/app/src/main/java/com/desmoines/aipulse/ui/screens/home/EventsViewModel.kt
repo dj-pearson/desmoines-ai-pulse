@@ -350,7 +350,7 @@ class EventsViewModel @Inject constructor(
 
         val query = EventsQuery(
             searchText = _searchText.value.ifEmpty { null },
-            category = _selectedCategory.value?.displayName,
+            category = _selectedCategory.value?.dbValue,
             dateStart = bounds?.first,
             dateEnd = bounds?.second,
             isFeatured = if (_showFeaturedOnly.value) true else null,

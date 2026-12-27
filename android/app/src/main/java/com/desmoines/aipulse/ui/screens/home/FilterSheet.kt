@@ -6,12 +6,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -45,6 +43,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -426,59 +426,16 @@ private fun CategoryGrid(
     selected: EventCategory?,
     onSelect: (EventCategory) -> Unit,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
-        verticalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
-        modifier = Modifier.height(288.dp), // ~6 rows × 48dp
-        userScrollEnabled = false
-    ) {
-        items(EventCategory.entries.toList()) { category ->
-            val isSelected = selected == category
-            Surface(
-                onClick = { onSelect(category) },
-                shape = RoundedCornerShape(10.dp),
-                color = if (isSelected) category.color.copy(alpha = 0.15f)
-                else MaterialTheme.colorScheme.surfaceVariant,
-                border = if (isSelected) androidx.compose.foundation.BorderStroke(
-                    2.dp, category.color
-                ) else null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics {
-                        contentDescription = "${category.displayName}${if (isSelected) ", selected" else ""}"
-                    }
-            ) {
-                Row(
-                    modifier = Modifier.padding(
-                        horizontal = Dimens.SpacingMd,
-                        vertical = Dimens.SpacingSm
-                    ),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = category.icon,
-                        contentDescription = null,
-                        tint = category.color,
-                        modifier = Modifier.size(Dimens.IconSizeSmall)
-                    )
-                    Spacer(modifier = Modifier.width(Dimens.SpacingSm))
-                    Text(
-                        text = category.displayName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = category.color,
-                            modifier = Modifier.size(Dimens.IconSizeSmall)
-                        )
-                    }
-                }
-            }
-        }
+    TwoColumns(EventCategory.entries) { category, modifier ->
+        OptionTile(
+            label = category.displayName,
+            isSelected = selected == category,
+            selectedColor = category.color,
+            onSelectedColor = Color.White,
+            icon = category.icon,
+            onClick = { onSelect(category) },
+            modifier = modifier,
+        )
     }
 }
 
@@ -487,53 +444,64 @@ private fun DatePresetGrid(
     selected: DateFilterPreset?,
     onSelect: (DateFilterPreset) -> Unit,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
-        verticalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
-        modifier = Modifier.height(144.dp), // 3 rows × 48dp
-        userScrollEnabled = false
+    TwoColumns(DateFilterPreset.entries) { preset, modifier ->
+        OptionTile(
+            label = preset.displayName,
+            isSelected = selected == preset,
+            selectedColor = MaterialTheme.colorScheme.primary,
+            onSelectedColor = MaterialTheme.colorScheme.onPrimary,
+            icon = null,
+            onClick = { onSelect(preset) },
+            modifier = modifier,
+        )
+    }
+}
+
+/**
+ * Rows of two, sized by their content. The lazy grids these replace had a fixed
+ * height, which cut off the last rows at a large font size.
+ */
+@Composable
+private fun <T> TwoColumns(options: List<T>, tile: @Composable (T, Modifier) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Dimens.SpacingSm)) {
+        options.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm)) {
+                pair.forEach { tile(it, Modifier.weight(1f)) }
+                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun OptionTile(
+    label: String,
+    isSelected: Boolean,
+    selectedColor: Color,
+    onSelectedColor: Color,
+    icon: ImageVector?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        selected = isSelected,
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (isSelected) selectedColor else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (isSelected) onSelectedColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.heightIn(min = 48.dp),
     ) {
-        items(DateFilterPreset.entries.toList()) { preset ->
-            val isSelected = selected == preset
-            Surface(
-                onClick = { onSelect(preset) },
-                shape = RoundedCornerShape(10.dp),
-                color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                else MaterialTheme.colorScheme.surfaceVariant,
-                border = if (isSelected) androidx.compose.foundation.BorderStroke(
-                    2.dp, MaterialTheme.colorScheme.primary
-                ) else null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics {
-                        contentDescription = "${preset.displayName}${if (isSelected) ", selected" else ""}"
-                    }
-            ) {
-                Row(
-                    modifier = Modifier.padding(
-                        horizontal = Dimens.SpacingMd,
-                        vertical = Dimens.SpacingSm
-                    ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = preset.displayName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (isSelected) {
-                        Spacer(modifier = Modifier.width(Dimens.SpacingXs))
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(Dimens.IconSizeSmall)
-                        )
-                    }
-                }
+        Row(
+            modifier = Modifier.padding(horizontal = Dimens.SpacingMd, vertical = Dimens.SpacingSm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(Dimens.IconSizeSmall))
+            }
+            Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            if (isSelected) {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(Dimens.IconSizeSmall))
             }
         }
     }

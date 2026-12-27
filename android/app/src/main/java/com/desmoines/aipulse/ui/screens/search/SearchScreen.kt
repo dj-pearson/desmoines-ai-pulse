@@ -32,24 +32,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.FamilyRestroom
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Nightlife
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Restaurant
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsTennis
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,6 +80,7 @@ import com.desmoines.aipulse.data.model.AttractionType
 import com.desmoines.aipulse.data.model.Event
 import com.desmoines.aipulse.data.model.EventCategory
 import com.desmoines.aipulse.data.model.Restaurant
+import com.desmoines.aipulse.ui.components.icon
 import com.desmoines.aipulse.ui.components.CachedAsyncImage
 import com.desmoines.aipulse.ui.components.EmptyStateView
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
@@ -429,7 +424,7 @@ private fun SearchSuggestions(
     onOpenRecent: (RecentItem) -> Unit = {},
 ) {
     val haptics = rememberHapticPerformer()
-    val categories = remember { EventCategory.entries.take(8) }
+    val categories = remember { EventCategory.LEADING }
     val suggestions = remember {
         listOf(
             "Live music tonight",
@@ -551,7 +546,7 @@ private fun SearchSuggestions(
                     Surface(
                         onClick = {
                             haptics.light()
-                            onSuggestionSelected(category.displayName)
+                            onSuggestionSelected(category.dbValue)
                         },
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
@@ -567,7 +562,7 @@ private fun SearchSuggestions(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Icon(
-                                imageVector = categoryIcon(category),
+                                imageVector = category.icon,
                                 contentDescription = null,
                                 modifier = Modifier.size(24.dp),
                                 tint = category.color,
@@ -630,24 +625,6 @@ private fun SearchSuggestions(
             }
         }
     }
-}
-
-/**
- * Map EventCategory to a Material Icon. Matches CategoryBadge icon mapping.
- */
-private fun categoryIcon(category: EventCategory): ImageVector = when (category) {
-    EventCategory.MUSIC -> Icons.Filled.MusicNote
-    EventCategory.FOOD -> Icons.Filled.Restaurant
-    EventCategory.ART -> Icons.Filled.Palette
-    EventCategory.OUTDOOR -> Icons.Filled.Eco
-    EventCategory.FAMILY -> Icons.Filled.FamilyRestroom
-    EventCategory.SPORTS -> Icons.Filled.SportsTennis
-    EventCategory.NIGHTLIFE -> Icons.Filled.Nightlife
-    EventCategory.BUSINESS -> Icons.Filled.Work
-    EventCategory.EDUCATION -> Icons.Filled.School
-    EventCategory.CHARITY -> Icons.Filled.Favorite
-    EventCategory.HOLIDAY -> Icons.Filled.CardGiftcard
-    EventCategory.GENERAL -> Icons.Filled.CalendarToday
 }
 
 @Composable

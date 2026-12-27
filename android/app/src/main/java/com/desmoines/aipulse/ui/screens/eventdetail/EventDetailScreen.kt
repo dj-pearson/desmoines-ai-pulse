@@ -996,7 +996,7 @@ private fun generateInsiderTip(event: Event): String {
         EventCategory.FOOD -> tips.add("Come hungry! Many food events offer sample-size portions so you can try everything.")
         EventCategory.OUTDOOR -> tips.add("Check the weather forecast and dress in layers. Iowa weather can change quickly!")
         EventCategory.FAMILY -> tips.add("Most family events have activities for all ages. Strollers are usually welcome.")
-        EventCategory.ART -> tips.add("Many art events feature local Des Moines artists. Ask about pieces — they love to talk about their work!")
+        EventCategory.ARTS -> tips.add("Many art events feature local Des Moines artists. Ask about pieces — they love to talk about their work!")
         else -> tips.add("Get there a bit early to find your spot and enjoy the full experience.")
     }
 

@@ -2,6 +2,7 @@ package com.desmoines.aipulse.ui.screens.discover
 
 import androidx.compose.runtime.Immutable
 import com.desmoines.aipulse.data.model.DateFilterPreset
+import com.desmoines.aipulse.data.model.EventCategory
 
 /** Discover deck scope. Mirrors iOS DiscoverMode. */
 enum class DiscoverMode(val title: String) {
@@ -48,7 +49,7 @@ data class DiscoverFilterContext(
 
     /** Human-readable chips for the filter tag strip. */
     fun tags(): List<String> = buildList {
-        eventCategory?.let { add(it) }
+        eventCategory?.let { add(EventCategory.from(it).displayName) }
         addAll(cuisines)
         addAll(locations)
         addAll(priceRanges)

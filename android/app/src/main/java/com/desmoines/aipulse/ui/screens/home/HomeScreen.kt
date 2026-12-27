@@ -36,11 +36,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
@@ -67,7 +70,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected as semanticSelected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -283,7 +285,11 @@ fun HomeScreen(
                             onSelectCategory(
                                 if (state.selectedCategory == category) null else category
                             )
-                        }
+                        },
+                        onShowAll = {
+                            haptic.light()
+                            onShowFilters()
+                        },
                     )
                 }
                 section("forYou") {
@@ -499,24 +505,19 @@ private fun DatePresetsRow(
     ) {
         items(DateFilterPreset.entries.toList()) { preset ->
             val isSelected = selected == preset
-            Text(
-                text = preset.displayName,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    .clickable { onSelect(preset) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .semantics {
-                        contentDescription = "Filter by ${preset.displayName}" +
-                                if (isSelected) ", selected" else ""
-                        semanticSelected = isSelected
-                    }
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelect(preset) },
+                label = { Text(preset.displayName) },
+                shape = CircleShape,
+                border = null,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    labelColor = MaterialTheme.colorScheme.onSurface,
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier.semantics { contentDescription = "Filter by ${preset.displayName}" },
             )
         }
     }
@@ -525,54 +526,68 @@ private fun DatePresetsRow(
 @Composable
 private fun CategoryChipsRow(
     selected: EventCategory?,
-    onSelect: (EventCategory) -> Unit
+    onSelect: (EventCategory) -> Unit,
+    onShowAll: () -> Unit,
 ) {
-    // Show first 8 categories matching iOS
-    val categories = EventCategory.entries.take(8)
-
     LazyRow(
         contentPadding = PaddingValues(horizontal = Dimens.SpacingLg),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.padding(bottom = 8.dp)
     ) {
-        items(categories) { category ->
-            val isSelected = selected == category
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (isSelected) category.color.copy(alpha = 0.2f)
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    .then(
-                        if (isSelected) Modifier.background(Color.Transparent)
-                        else Modifier
-                    )
-                    .clickable { onSelect(category) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
-                    .semantics {
-                        contentDescription = "Filter by ${category.displayName}" +
-                                if (isSelected) ", selected" else ""
-                        semanticSelected = isSelected
-                    }
-            ) {
-                Icon(
-                    imageVector = category.icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = if (isSelected) category.color else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = category.displayName,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isSelected) category.color else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        items(EventCategory.LEADING) { category ->
+            CategoryChip(
+                category = category,
+                label = category.displayName,
+                spoken = "Filter by ${category.displayName}",
+                isSelected = selected == category,
+                onClick = { onSelect(category) },
+            )
+        }
+        item(key = "more") {
+            // A category picked in the sheet that isn't one of the eight shows
+            // here, so a filtered list never has every chip looking off.
+            val other = selected?.takeIf { it !in EventCategory.LEADING }
+            CategoryChip(
+                category = other,
+                label = other?.displayName ?: "More",
+                spoken = if (other != null) "Filter by ${other.displayName}, show all categories" else "More categories",
+                isSelected = other != null,
+                onClick = onShowAll,
+            )
         }
     }
+}
+
+@Composable
+private fun CategoryChip(
+    category: EventCategory?,
+    label: String,
+    spoken: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = isSelected,
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon = {
+            Icon(
+                imageVector = category?.icon ?: Icons.Filled.MoreHoriz,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        shape = CircleShape,
+        border = null,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = category?.color ?: MaterialTheme.colorScheme.primary,
+            selectedLabelColor = Color.White,
+            selectedLeadingIconColor = Color.White,
+        ),
+        modifier = Modifier.semantics { contentDescription = spoken },
+    )
 }
 
 @Composable

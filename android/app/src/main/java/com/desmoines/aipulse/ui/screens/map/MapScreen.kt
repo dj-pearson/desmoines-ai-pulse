@@ -28,26 +28,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Eco
-import androidx.compose.material.icons.filled.FamilyRestroom
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Nightlife
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SportsTennis
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +70,7 @@ import com.desmoines.aipulse.data.model.AttractionType
 import com.desmoines.aipulse.data.model.Event
 import com.desmoines.aipulse.data.model.EventCategory
 import com.desmoines.aipulse.data.model.Restaurant
+import com.desmoines.aipulse.ui.components.icon
 import com.desmoines.aipulse.ui.components.CachedAsyncImage
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.minHitTarget
@@ -908,7 +899,7 @@ private fun EventMapPin(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = categoryIcon(category),
+            imageVector = category.icon,
             contentDescription = category.displayName,
             tint = Color.White,
             modifier = Modifier.size(iconSize),
@@ -984,22 +975,6 @@ private fun AttractionMapPin(isSelected: Boolean) {
             modifier = Modifier.size(iconSize),
         )
     }
-}
-
-/** Map EventCategory to Material Icon (Extended). */
-private fun categoryIcon(category: EventCategory): ImageVector = when (category) {
-    EventCategory.GENERAL -> Icons.Filled.CalendarMonth
-    EventCategory.MUSIC -> Icons.Filled.MusicNote
-    EventCategory.FOOD -> Icons.Filled.Restaurant
-    EventCategory.ART -> Icons.Filled.Palette
-    EventCategory.OUTDOOR -> Icons.Filled.Eco
-    EventCategory.FAMILY -> Icons.Filled.FamilyRestroom
-    EventCategory.SPORTS -> Icons.Filled.SportsTennis
-    EventCategory.NIGHTLIFE -> Icons.Filled.Nightlife
-    EventCategory.BUSINESS -> Icons.Filled.Work
-    EventCategory.EDUCATION -> Icons.Filled.School
-    EventCategory.CHARITY -> Icons.Filled.Favorite
-    EventCategory.HOLIDAY -> Icons.Filled.CardGiftcard
 }
 
 // endregion

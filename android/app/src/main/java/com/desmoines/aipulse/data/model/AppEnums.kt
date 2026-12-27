@@ -5,37 +5,75 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
 // region Event Category
 
-enum class EventCategory(val displayName: String, val iconName: String, val color: Color) {
-    GENERAL("General", "calendar", Color(0xFF2196F3)),           // blue
-    MUSIC("Music", "music_note", Color(0xFF9C27B0)),             // purple
-    FOOD("Food & Drink", "restaurant", Color(0xFFFF9800)),       // orange
-    ART("Art & Culture", "palette", Color(0xFFE91E63)),          // pink
-    OUTDOOR("Outdoor", "eco", Color(0xFF4CAF50)),                // green
-    FAMILY("Family", "family_restroom", Color(0xFF2196F3)),      // blue (PRD spec)
-    SPORTS("Sports", "sports_tennis", Color(0xFFF44336)),        // red (PRD spec)
-    NIGHTLIFE("Nightlife", "nightlife", Color(0xFF3F51B5)),      // indigo
-    BUSINESS("Business", "business_center", Color(0xFF9E9E9E)),  // gray
-    EDUCATION("Education", "school", Color(0xFF009688)),         // teal
-    CHARITY("Charity", "favorite", Color(0xFFE91E63)),           // rose (PRD spec)
-    HOLIDAY("Holiday", "card_giftcard", Color(0xFFFFB300));      // amber (PRD spec)
+/**
+ * The canonical event categories, in the order of
+ * supabase/functions/_shared/eventCategories.json. [dbValue] is exactly the
+ * string `events.category` holds and is what a query sends; [displayName] is
+ * only for the screen. EventCategoryTest reads that file and fails when the two
+ * lists differ. Names, order and hues are iOS's; the shades are darker so white
+ * text on [color] keeps 4.5:1.
+ */
+enum class EventCategory(val dbValue: String, val displayName: String, val color: Color) {
+    MUSIC("Music", "Music", Color(0xFF7B1FA2)),                         // purple
+    SPORTS("Sports", "Sports", Color(0xFF047857)),                      // mint
+    ARTS("Arts", "Arts & Culture", Color(0xFFC2185B)),                  // pink
+    COMEDY("Comedy", "Comedy", Color(0xFF856404)),                      // yellow
+    ENTERTAINMENT("Entertainment", "Entertainment", Color(0xFF3F51B5)), // indigo
+    FAMILY("Family", "Family", Color(0xFF00728A)),                      // cyan
+    FOOD("Food", "Food & Drink", Color(0xFFC2410C)),                    // orange
+    MARKETS("Markets", "Markets", Color(0xFF795548)),                   // brown
+    FESTIVAL("Festival", "Festival", Color(0xFFB45309)),                // orange
+    OUTDOOR("Outdoor", "Outdoor", Color(0xFF2E7D32)),                   // green
+    HEALTH("Health", "Health", Color(0xFFC62828)),                      // red
+    COMMUNITY("Community", "Community", Color(0xFF1565C0)),             // blue
+    BUSINESS("Business", "Business", Color(0xFF616161)),                // gray
+    EDUCATION("Education", "Education", Color(0xFF00796B)),             // teal
+    OTHER("Other", "Other", Color(0xFF5F6368));                         // gray
 
     companion object {
+        /** The eight Home and Search lead with; the filter sheet has all fifteen. */
+        val LEADING: List<EventCategory> =
+            listOf(MUSIC, FOOD, FAMILY, ARTS, SPORTS, FESTIVAL, COMEDY, OUTDOOR)
+
         /**
-         * Initialize from a database string, falling back to GENERAL.
-         * Mirrors iOS EventCategory.init(from:)
+         * Older and free-text spellings, checked in order after an exact match
+         * fails; the first hit wins. iOS EventCategory.legacyAliases. This also
+         * decodes a value an earlier build stored, such as "Art & Culture".
+         */
+        private val LEGACY_ALIASES: List<Pair<String, EventCategory>> = listOf(
+            "food & drink" to FOOD, "food" to FOOD, "drink" to FOOD,
+            "art & culture" to ARTS, "art" to ARTS, "culture" to ARTS, "theat" to ARTS,
+            "nightlife" to ENTERTAINMENT,
+            "charity" to COMMUNITY,
+            "holiday" to FESTIVAL, "fair" to FESTIVAL, "parade" to FESTIVAL,
+            "market" to MARKETS,
+            "music" to MUSIC, "concert" to MUSIC,
+            "sport" to SPORTS,
+            "famil" to FAMILY, "kid" to FAMILY,
+            "outdoor" to OUTDOOR,
+            "comedy" to COMEDY,
+            "general" to OTHER,
+        )
+
+        private val NOT_A_WORD = Regex("[^\\p{L}\\p{N}]+")
+
+        /**
+         * From a stored string: exact, then ignoring case, then a legacy alias
+         * at the start of a word, so "Halloween Party" is not Arts for holding
+         * "art". An alias with a space is matched as a phrase. Else [OTHER].
          */
         fun from(rawString: String?): EventCategory {
-            if (rawString == null) return GENERAL
-            // Try exact match on displayName
-            entries.firstOrNull { it.displayName == rawString }?.let { return it }
-            // Try case-insensitive match
-            val lowered = rawString.lowercase()
-            return entries.firstOrNull {
-                it.displayName.lowercase() == lowered || lowered.contains(it.displayName.lowercase())
-            } ?: GENERAL
+            val lowered = rawString?.trim()?.lowercase(Locale.ROOT)
+            if (lowered.isNullOrEmpty()) return OTHER
+            entries.firstOrNull { it.dbValue.lowercase(Locale.ROOT) == lowered }?.let { return it }
+            val words = lowered.split(NOT_A_WORD)
+            return LEGACY_ALIASES.firstOrNull { (needle, _) ->
+                if (' ' in needle) needle in lowered else words.any { it.startsWith(needle) }
+            }?.second ?: OTHER
         }
     }
 }

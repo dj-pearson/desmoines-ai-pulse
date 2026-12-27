@@ -1,26 +1,26 @@
 package com.desmoines.aipulse.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.FamilyRestroom
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Nightlife
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.ShoppingBasket
 import androidx.compose.material.icons.filled.SportsTennis
+import androidx.compose.material.icons.filled.TheaterComedy
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -77,22 +77,9 @@ fun CategoryBadge(
 
     Row(
         modifier = modifier
-            .shadow(
-                elevation = 4.dp,
-                shape = CircleShape,
-                ambientColor = category.color.copy(alpha = 0.4f),
-                spotColor = category.color.copy(alpha = 0.5f),
-            )
             .clip(CircleShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        category.color.copy(alpha = 0.95f),
-                        category.color.copy(alpha = 0.7f),
-                    )
-                )
-            )
-            .border(0.5.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+            // Solid: a fade to 70% took white text below 4.5:1.
+            .background(category.color)
             .padding(horizontal = horizontalPadding + 2.dp, vertical = verticalPadding + 1.dp)
             .semantics { contentDescription = category.displayName },
         verticalAlignment = Alignment.CenterVertically,
@@ -119,18 +106,21 @@ fun CategoryBadge(
  */
 val EventCategory.icon: ImageVector
     get() = when (this) {
-        EventCategory.GENERAL -> Icons.Filled.CalendarToday
         EventCategory.MUSIC -> Icons.Filled.MusicNote
-        EventCategory.FOOD -> Icons.Filled.Restaurant
-        EventCategory.ART -> Icons.Filled.Palette
-        EventCategory.OUTDOOR -> Icons.Filled.Eco
-        EventCategory.FAMILY -> Icons.Filled.FamilyRestroom
         EventCategory.SPORTS -> Icons.Filled.SportsTennis
-        EventCategory.NIGHTLIFE -> Icons.Filled.Nightlife
+        EventCategory.ARTS -> Icons.Filled.Palette
+        EventCategory.COMEDY -> Icons.Filled.TheaterComedy
+        EventCategory.ENTERTAINMENT -> Icons.Filled.AutoAwesome
+        EventCategory.FAMILY -> Icons.Filled.FamilyRestroom
+        EventCategory.FOOD -> Icons.Filled.Restaurant
+        EventCategory.MARKETS -> Icons.Filled.ShoppingBasket
+        EventCategory.FESTIVAL -> Icons.Filled.Celebration
+        EventCategory.OUTDOOR -> Icons.Filled.Eco
+        EventCategory.HEALTH -> Icons.Filled.MonitorHeart
+        EventCategory.COMMUNITY -> Icons.Filled.Groups
         EventCategory.BUSINESS -> Icons.Filled.Work
         EventCategory.EDUCATION -> Icons.Filled.School
-        EventCategory.CHARITY -> Icons.Filled.Favorite
-        EventCategory.HOLIDAY -> Icons.Filled.CardGiftcard
+        EventCategory.OTHER -> Icons.Filled.CalendarToday
     }
 
 @Preview(showBackground = true)
