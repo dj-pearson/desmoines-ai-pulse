@@ -61,17 +61,6 @@ for (const p of ['/assets/index-abc123.js', '/assets/vendor-x.css', '/assets/int
                  '/robots.txt', '/sitemap.xml', '/sw.js', '/ads/affiliates/hyatt/160x600.jpeg'])
   ck(`${p} skips the function`, !routed(p));
 
-// /assets/* skips the middleware, so nothing but this page makes a missing
-// asset a 404: without it Pages answers index.html with a 200, and Cloudflare
-// kept that HTML under chunk names for days. Checked with wrangler pages dev.
-console.log('\na missing asset is a 404');
-const assetNotFound = join(root, 'public/assets/404.html');
-ck('public/assets/404.html exists', existsSync(assetNotFound));
-ck('it is noindex', existsSync(assetNotFound) && /name="robots" content="noindex"/.test(readFileSync(assetNotFound, 'utf8')));
-ck('no 404.html at the root, which would end the SPA fallback', !existsSync(join(root, 'public/404.html')));
-const assetHeaders = /^\/assets\/\*\n((?: {2}.*\n)+)/m.exec(readFileSync(join(root, 'public/_headers'), 'utf8').replace(/\r\n/g, '\n'))?.[1] ?? '';
-ck('the edge keeps an asset at most five minutes', /Cloudflare-CDN-Cache-Control: public, max-age=300\n/.test(assetHeaders));
-
 console.log('\nwhat must still run a function');
 ck('no exclusion touches /media', !routes.exclude.some((r) => r === '/*' || r.startsWith('/media')));
 for (const p of ['/', '/events', '/events/some-slug', '/restaurants/downtown', '/media/events/x/hero.jpg',

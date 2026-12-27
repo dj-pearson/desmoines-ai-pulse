@@ -507,9 +507,9 @@ export default defineConfig(({ command, mode }) => {
           // Don't bundle anything else - let Vite's automatic code splitting handle it
           return undefined;
         },
-        assetFileNames: "assets/[name]-v2-[hash][extname]",
-        chunkFileNames: "assets/[name]-v2-[hash].js",
-        entryFileNames: "assets/[name]-v2-[hash].js",
+        assetFileNames: "assets/[name]-[hash][extname]",
+        chunkFileNames: "assets/[name]-[hash].js",
+        entryFileNames: "assets/[name]-[hash].js",
         // No chunk merging (WEB-PERF-065). 1 is Rollup's default: it folds
         // away only chunks with no code at all. Any larger value merges small
         // chunks into a chunk their importers share, and every route that

@@ -67,14 +67,8 @@
   Content-Type: application/javascript; charset=utf-8
 
 # Static Assets - Long-term caching for performance (1 year)
-# The year is for browsers. Cloudflare's edge gets five minutes: an edge that
-# stored a wrong body once (index.html under a .js name, before
-# public/assets/404.html made a missing file a real 404) served it for days, and
-# nothing in a deploy evicts it. A missing file answers 404 with Cache-Control:
-# no-store, so a browser never keeps it; the edge may repeat it for five minutes.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
-  Cloudflare-CDN-Cache-Control: public, max-age=300
   
 # JavaScript Files - Long-term cache with immutable
 /assets/*.js
