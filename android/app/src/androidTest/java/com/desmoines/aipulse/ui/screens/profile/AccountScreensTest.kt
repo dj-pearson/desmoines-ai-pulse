@@ -121,7 +121,8 @@ class AccountScreensTest {
     fun contactSupportWithNoMailAppOffersTheFormInsteadOfCrashing() {
         var opened: String? = null
         compose.setContent {
-            val noHandlers = object : ContextWrapper(LocalContext.current) {
+            val context = LocalContext.current
+            val noHandlers = object : ContextWrapper(context) {
                 override fun startActivity(intent: Intent) {
                     throw ActivityNotFoundException()
                 }
