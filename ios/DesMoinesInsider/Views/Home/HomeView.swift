@@ -241,6 +241,9 @@ struct HomeView: View {
                     WeekendView(ownsNavigationStack: false)
                 }
             }
+            // The weather ribbon used to take this fix as a side effect; the
+            // distance filter and labels still need it, on the phone only.
+            .task { await LocationService.shared.warmUp() }
             .task {
                 railOrder = HomeRailOrdering.current()
                 // The rail VMs start on their own windows (init), so they load

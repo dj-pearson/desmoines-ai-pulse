@@ -234,6 +234,8 @@ struct SettingsView: View {
                     Text("Help improve the app with anonymous usage and ad-performance analytics. You can turn this off anytime.")
                 }
 
+                locationSection
+
                 // Data & Privacy section (authenticated users only)
                 if auth.isAuthenticated {
                     signedInPrivacySections
@@ -344,21 +346,23 @@ struct SettingsView: View {
         }
     }
 
+    /// Shown signed out too: Surprise Me works for guests, and the switch has
+    /// to be findable before someone signs in to use the assistant.
+    private var locationSection: some View {
+        Section {
+            Toggle(isOn: $consent.locationConsent) {
+                Label("Location Data", systemImage: "location")
+            }
+        } footer: {
+            Text("When on, your approximate location goes with questions to the assistant and with Surprise Me picks, so they can answer \"near me\". The map is separate: when iOS allows location, it asks our server for places around a position rounded to about half a mile. Change that in iOS Settings.")
+        }
+    }
+
     // MARK: - Signed-in sections
 
     /// Split out of `body` to keep its type-check time down.
     @ViewBuilder
     private var signedInPrivacySections: some View {
-        Section {
-            Toggle(isOn: $consent.locationConsent) {
-                Label("Location Data", systemImage: "location")
-            }
-        } header: {
-            Text("Privacy & Data")
-        } footer: {
-            Text("Controls whether your location is sent to our weather provider. Location access itself is set in iOS Settings.")
-        }
-
         // The digest preference the server actually reads
         // (user_email_preferences), replacing a device-only
         // "Email Communications" switch (IOS-DD-ACCOUNT-10).

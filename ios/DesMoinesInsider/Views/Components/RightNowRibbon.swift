@@ -1,16 +1,15 @@
 import SwiftUI
-import CoreLocation
 
 /// "Right Now" contextual ribbon shown at the top of the Home tab. Composes
-/// a single sentence from { temperature, conditions, time-of-day, location }
+/// a single sentence from { downtown temperature, conditions, time-of-day }
 /// and tapping opens DiscoverView pre-filtered to the matching slice.
 ///
-/// Hidden when location is denied or weather fetches fail (no broken state).
+/// Hidden when the weather can't be fetched (no broken state). It never reads
+/// the user's location: the weather is downtown's, the same for everyone.
 ///
 /// IOS-DISCOVER-2026-005.
 struct RightNowRibbon: View {
     @State private var weather = WeatherService.shared
-    @State private var location = LocationService.shared
     @State private var template: Template?
     /// Bumped when the app returns to the foreground so the copy is chosen
     /// again; it used to be picked only when the latitude changed, so "Lunch
@@ -62,13 +61,9 @@ struct RightNowRibbon: View {
                 EmptyView()
             }
         }
-        // Re-run when the location bucket, the hour or the foreground token
-        // changes. task(id:) cancels the previous run, which is the only
-        // de-duplication needed: the old `guard !isLoading` made the re-fire
-        // that carried the first location fix exit immediately while the
-        // cancelled first run returned nothing, so the ribbon stayed hidden.
+        // Re-run when the hour or the foreground token changes. task(id:)
+        // cancels the previous run, which is the only de-duplication needed.
         .task(id: RibbonKey(
-            latBucket: Int(((location.userLocation?.coordinate.latitude) ?? 0) * 10),
             hour: Calendar.current.component(.hour, from: Date()),
             token: refreshToken
         )) {
@@ -81,7 +76,6 @@ struct RightNowRibbon: View {
 
     /// What the ribbon's content depends on.
     private struct RibbonKey: Hashable {
-        let latBucket: Int
         let hour: Int
         let token: Int
     }
@@ -89,41 +83,7 @@ struct RightNowRibbon: View {
     // MARK: - Refresh
 
     private func refresh() async {
-        // The in-app location toggle gates the THIRD-PARTY call, on top of the OS
-        // permission checked below (IOS-AUDIT-SEC-010 AC3). This is the only
-        // request that leaves coordinates with a host that is not ours -
-        // api.open-meteo.com - so a user who turned the toggle off in Settings
-        // should stop it even while iOS permission remains granted.
-        //
-        // `hasCompletedConsent` is load-bearing, not belt-and-braces.
-        // UserDefaults.bool returns false for "never asked" exactly as it does
-        // for "declined", so gating on locationConsent alone would silently kill
-        // the ribbon for every user who installed before the consent flow existed
-        // or has not reached it yet. Only an explicit decline blocks.
-        if ConsentService.shared.hasCompletedConsent && !ConsentService.shared.locationConsent {
-            return
-        }
-
-        // Bail silently if the user denied location — we don't want a broken
-        // ribbon that says "78° in cupertino" when the user is in Iowa.
-        guard location.authorizationStatus == .authorizedWhenInUse
-            || location.authorizationStatus == .authorizedAlways
-            || location.userLocation != nil
-        else { return }
-
-        // Use cached location if we have one, otherwise request once.
-        let loc: CLLocation
-        if let existing = location.userLocation {
-            loc = existing
-        } else {
-            do {
-                loc = try await location.getCurrentLocation()
-            } catch {
-                return
-            }
-        }
-
-        guard let snap = await weather.refresh(for: loc) else { return }
+        guard let snap = await weather.refresh() else { return }
         guard !Task.isCancelled else { return }
 
         // Pick a template based on the weather + time of day.

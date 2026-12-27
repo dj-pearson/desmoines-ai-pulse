@@ -25,7 +25,7 @@ struct ConsentView: View {
                         Text("Your Privacy Matters")
                             .font(.title2.bold())
 
-                        Text("We need your consent to collect certain data to provide the best experience. You can change these settings anytime in Settings > Privacy & Data.")
+                        Text("We need your consent to collect certain data to provide the best experience. You can change these settings anytime in Settings > Privacy.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -36,7 +36,7 @@ struct ConsentView: View {
                         consentToggle(
                             icon: "location.fill",
                             title: "Location",
-                            description: "Show nearby events, restaurants, and distances. Your location is never shared with third parties.",
+                            description: "Your approximate location is sent to our assistant when you ask it something, and with Surprise Me picks, so they can suggest places near you. It is not used for advertising.",
                             isOn: $locationEnabled
                         )
 

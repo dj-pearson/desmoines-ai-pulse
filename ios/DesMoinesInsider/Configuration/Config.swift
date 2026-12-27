@@ -83,6 +83,10 @@ enum Config {
     /// Des Moines, Iowa center coordinates
     static let defaultLatitude = 41.5868
     static let defaultLongitude = -93.625
+    /// Where the Home ribbon's weather is for: downtown, for everyone. Fixed,
+    /// so the third-party weather host never learns where a user is.
+    static let weatherLatitude = 41.59
+    static let weatherLongitude = -93.62
     static let defaultSearchRadiusMiles = 30.0
 
     // MARK: - Pagination

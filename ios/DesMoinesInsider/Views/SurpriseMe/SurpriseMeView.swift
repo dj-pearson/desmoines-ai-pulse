@@ -363,7 +363,7 @@ struct SurpriseMeView: View {
 
         do {
             guard let next = try await service.surprise(
-                at: LocationService.shared.userLocation,
+                at: LocationPrivacy.currentOutgoing,
                 excluding: recentIds
             ) else {
                 isLoading = false

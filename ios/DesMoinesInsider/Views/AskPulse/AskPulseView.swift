@@ -15,6 +15,8 @@ struct AskPulseView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var service = AskPulseService.shared
     @State private var auth = AuthService.shared
+    @State private var location = LocationService.shared
+    @State private var consent = ConsentService.shared
     @State private var input: String = ""
     /// Each assistant turn carries its own picks, so earlier cards stay put
     /// when a follow-up is sent (IOS-DD-DISCOVER-16).
@@ -60,6 +62,7 @@ struct AskPulseView: View {
                 if auth.isAuthenticated { inputFocused = true }
             }
             .task { await runInitialQuery() }
+            .task { if consent.locationConsent { await location.warmUp() } }
             // A 401 with a session present (an expired token) sets
             // .signInRequired, which swaps the composer for the sign-in card.
             // isAuthenticated does not change on re-sign-in, so clear the block
@@ -261,11 +264,30 @@ struct AskPulseView: View {
         if auth.isAuthenticated && limit != .signInRequired {
             VStack(spacing: 4) {
                 quotaLabel
+                if offersLocation { locationOffer }
                 composer
             }
         } else {
             signInCard
         }
+    }
+
+    private var locationOffer: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button {
+                useMyLocation()
+            } label: {
+                Label("Use my location", systemImage: "location")
+                    .font(.footnote.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .minHitTarget()
+            Text("Turns on Location Data. Your approximate location goes with your questions; turn it off in Settings.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal)
     }
 
     /// discover-chat needs an account, and a guest used to get the raw
@@ -394,13 +416,34 @@ struct AskPulseView: View {
         inputFocused = true
     }
 
-    /// Where the user is, when they have allowed it. It was always nil, so
-    /// "near me" meant nothing (IOS-DD-DISCOVER-16).
+    /// Where the user is, rounded, when iOS and the "Location Data" switch
+    /// both allow it. The switch was never read here, so turning it off
+    /// changed nothing.
     private var currentLocation: (Double, Double)? {
-        let location = LocationService.shared
-        guard LocationService.isAuthorized(location.authorizationStatus),
-              let here = location.userLocation else { return nil }
-        return (here.coordinate.latitude, here.coordinate.longitude)
+        LocationPrivacy.currentOutgoing.map { ($0.coordinate.latitude, $0.coordinate.longitude) }
+    }
+
+    /// The question the location offer is about: what is being typed, or the
+    /// last one asked once the composer is empty again.
+    private var locationOfferQuestion: String {
+        input.isEmpty ? (conversation.last { $0.role == .user }?.content ?? "") : input
+    }
+
+    private var offersLocation: Bool {
+        LocationPrivacy.offersLocation(
+            for: locationOfferQuestion,
+            authorized: LocationService.isAuthorized(location.authorizationStatus),
+            switchedOn: consent.locationConsent
+        )
+    }
+
+    /// Only ever from a tap. An already answered question goes back in the
+    /// composer, to be sent again by the user.
+    private func useMyLocation() {
+        let question = locationOfferQuestion
+        consent.locationConsent = true
+        if input.isEmpty { input = question }
+        Task { await LocationService.shared.warmUp() }
     }
 
     private func send() async {
@@ -418,6 +461,12 @@ struct AskPulseView: View {
         errorMessage = nil
         sponsoredPick = nil
         crisisResources = nil
+
+        // "Near me" is worth waiting a moment for a fix. Other questions go
+        // with whatever fix there already is.
+        if consent.locationConsent, LocationPrivacy.asksNearMe(trimmed) {
+            await location.warmUp()
+        }
 
         do {
             let response = try await AskPulseService.shared.ask(

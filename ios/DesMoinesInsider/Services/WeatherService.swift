@@ -70,29 +70,33 @@ final class WeatherService {
         }
     }
 
-    /// Fetch the current weather for a coordinate. Falls back to cached value
+    /// The one request this app makes to Open-Meteo. It takes no coordinate, so
+    /// no caller can put a user's position in it.
+    nonisolated static func requestURL() -> URL? {
+        URL(string: "https://api.open-meteo.com/v1/forecast"
+            + "?latitude=\(Config.weatherLatitude)&longitude=\(Config.weatherLongitude)"
+            + "&current=temperature_2m,weather_code&temperature_unit=fahrenheit")
+    }
+
+    /// Fetch the current weather for downtown Des Moines. Falls back to cached value
     /// on network failure, returns nil only if there's nothing usable at all.
     @discardableResult
-    func refresh(for location: CLLocation) async -> Snapshot? {
-        // Cheap dedupe: if we already have a fresh snapshot for roughly this
-        // location, skip the network call.
-        if let snap = current, !snap.isStale, snap.isNear(location.coordinate) {
+    func refresh() async -> Snapshot? {
+        let downtown = CLLocationCoordinate2D(
+            latitude: Config.weatherLatitude,
+            longitude: Config.weatherLongitude
+        )
+        // Cheap dedupe. The proximity check matters only for a snapshot an
+        // older build cached for wherever the user was.
+        if let snap = current, !snap.isStale, snap.isNear(downtown) {
             return snap
         }
 
         // Everything below can fall back to the cache. It is only a valid
         // fallback for the place it was taken.
-        let fallback = current.flatMap { $0.isNear(location.coordinate) ? $0 : nil }
+        let fallback = current.flatMap { $0.isNear(downtown) ? $0 : nil }
 
-        // Round to ~1km (2 decimal places) before sending to the third-party
-        // Open-Meteo host — city-level weather doesn't need exact coordinates and
-        // we shouldn't transmit precise location off-device (IOS-AUDIT-SEC-010).
-        let lat = (location.coordinate.latitude * 100).rounded() / 100
-        let lon = (location.coordinate.longitude * 100).rounded() / 100
-        let urlString =
-            "https://api.open-meteo.com/v1/forecast?latitude=\(lat)&longitude=\(lon)" +
-            "&current=temperature_2m,weather_code&temperature_unit=fahrenheit"
-        guard let url = URL(string: urlString) else { return fallback }
+        guard let url = Self.requestURL() else { return fallback }
 
         do {
             var req = URLRequest(url: url)
@@ -115,8 +119,8 @@ final class WeatherService {
                 temperatureF: parsed.current.temperature_2m,
                 conditionsRaw: bucketWeatherCode(parsed.current.weather_code).rawValue,
                 fetchedAt: Date(),
-                latitude: lat,
-                longitude: lon,
+                latitude: downtown.latitude,
+                longitude: downtown.longitude,
             )
 
             current = snapshot

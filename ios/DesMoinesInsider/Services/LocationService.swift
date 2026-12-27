@@ -86,6 +86,13 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     // MARK: - Get Current Location
 
+    /// Takes a fix for on-device use (distance labels, the distance filter)
+    /// when iOS already allows it. Never prompts, never sends anything.
+    func warmUp() async {
+        guard !Config.isUITesting, Self.isAuthorized(authorizationStatus) else { return }
+        _ = try? await getCurrentLocation()
+    }
+
     func getCurrentLocation() async throws -> CLLocation {
         locationError = nil
 
