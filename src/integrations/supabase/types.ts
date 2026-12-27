@@ -12326,6 +12326,27 @@ export type Database = {
         }
         Relationships: []
       }
+      user_taste_exclusions: {
+        Row: {
+          category: string
+          created_at: string
+          excluded_at: string
+          user_id: string
+        }
+        Insert: {
+          category: string
+          created_at?: string
+          excluded_at?: string
+          user_id: string
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          excluded_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       user_subscriptions: {
         Row: {
           apple_original_transaction_id: string | null
@@ -14111,12 +14132,30 @@ export type Database = {
         Args: { p_days?: number; p_listing_id: string; p_listing_type: string }
         Returns: Json
       }
+      forget_taste_signal: {
+        Args: { p_category?: string }
+        Returns: undefined
+      }
       get_my_referral_stats: {
         Args: never
         Returns: {
           referral_code: string
           signed_up: number
           subscribed: number
+        }[]
+      }
+      get_my_taste_signals: {
+        Args: never
+        Returns: {
+          boosts: number
+          category: string
+          direction: string
+          last_signal_at: string | null
+          likes: number
+          opens: number
+          saves: number
+          skips: number
+          views: number
         }[]
       }
       get_next_optimal_posting_time: {

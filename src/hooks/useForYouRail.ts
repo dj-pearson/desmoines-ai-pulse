@@ -237,9 +237,12 @@ export function useForYouRail(limit = 12): UseForYouRailResult {
     queryKey: [...FOR_YOU_RAIL_KEY, userId, limit, source],
     queryFn: async (): Promise<{ rows: ForYouRecommendation[]; source: ForYouSource }> => {
       if (source === "for-you") {
-        return { rows: await fetchPersonalRows(limit), source };
+        const rows = await fetchPersonalRows(limit);
+        // No rows means nothing is left to rank by, which is what somebody who
+        // removed every signal in Settings has. An empty rail is not the answer.
+        if (rows.length > 0) return { rows, source };
       }
-      return { rows: await fetchTrendingRows(limit), source };
+      return { rows: await fetchTrendingRows(limit), source: "trending" };
     },
     enabled: probeDone,
     staleTime: 5 * 60 * 1000,

@@ -36,6 +36,7 @@ export const PURGE_TABLES: readonly string[] = [
   "user_journeys",
   "recently_viewed",
   "swipe_interactions",
+  "user_taste_exclusions",
   "swipe_session_participants",
   "surprise_pick_outcomes",
   "discover_chat_usage",

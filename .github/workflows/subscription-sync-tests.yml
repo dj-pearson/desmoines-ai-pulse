@@ -823,6 +823,8 @@ jobs:
       # Support replies are emailed, a failed email is reported, a signed-out
       # person is asked for an address, and the thread policies hold.
       - run: deno test --allow-read --allow-env supabase/functions/_tests/support-replies.test.ts
+      # "What shapes your picks" lists exactly what the For You ranking uses.
+      - run: deno test --allow-read supabase/functions/_tests/taste-signals-contract.test.ts
       # The Ticketmaster scraper keeps source_url the real page and puts the
       # affiliate redirect in affiliate_url (plan WP6).
       - run: deno test supabase/functions/scrape-ticketmaster-events/links.test.ts
