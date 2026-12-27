@@ -53,4 +53,32 @@ describe("SupportChat", () => {
     await waitFor(() => expect(screen.getByText("Here is how.")).toBeTruthy());
     expect(screen.queryByText("Open the contact form")).toBeNull();
   });
+
+  it("asks a signed-out person for an address, then resends with it", async () => {
+    invoke
+      .mockResolvedValueOnce({ data: { reply: "Leave your email and a person will answer.", needsEmail: true }, error: null })
+      .mockResolvedValueOnce({ data: { reply: "A person on our team will answer.", escalated: true, ticketId: "t1" }, error: null });
+    const onTicketOpened = vi.fn();
+    render(
+      <MemoryRouter>
+        <SupportChat onTicketOpened={onTicketOpened} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /talk to a human/i }));
+    const field = await screen.findByLabelText(/your email/i);
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(onTicketOpened).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "nope" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/name@example.com/);
+    expect(invoke).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(field, { target: { value: "me@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onTicketOpened).toHaveBeenCalled());
+    expect(invoke.mock.calls[1][1].body).toMatchObject({ contactEmail: "me@example.com", talkToHuman: true });
+    expect(screen.queryByLabelText(/your email/i)).toBeNull();
+    expect(screen.getByText(/We'll email you the answer/)).toBeTruthy();
+  });
 });

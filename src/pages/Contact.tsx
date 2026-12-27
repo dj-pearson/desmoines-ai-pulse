@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -44,19 +44,38 @@ const inquiryTypes: { value: InquiryType; label: string; icon: React.ReactNode; 
   },
 ];
 
+/** Google and Apple send full_name; email sign-up stores the two parts. */
+function accountName(user: { user_metadata?: Record<string, unknown> } | null | undefined): string {
+  const meta = user?.user_metadata ?? {};
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  return text(meta.full_name) || [text(meta.first_name), text(meta.last_name)].filter(Boolean).join(' ');
+}
+
 export default function Contact() {
   const { user } = useAuth();
   const { submitContactForm, loading } = useContactForm();
   const [submitted, setSubmitted] = useState(false);
 
   const [formData, setFormData] = useState({
-    name: user?.user_metadata?.full_name || '',
+    name: accountName(user),
     email: user?.email || '',
     phone: '',
     subject: '',
     message: '',
     inquiry_type: 'general' as InquiryType
   });
+
+  // The session usually resolves after the first render. Fill in what it knows
+  // then, but never over something the person has typed or cleared.
+  const touched = useRef(new Set<string>());
+  useEffect(() => {
+    if (!user) return;
+    setFormData(prev => ({
+      ...prev,
+      name: touched.current.has('name') ? prev.name : accountName(user),
+      email: touched.current.has('email') ? prev.email : user.email || '',
+    }));
+  }, [user]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,8 +85,9 @@ export default function Contact() {
 
     if (success) {
       setSubmitted(true);
+      touched.current.clear();
       setFormData({
-        name: user?.user_metadata?.full_name || '',
+        name: accountName(user),
         email: user?.email || '',
         phone: '',
         subject: '',
@@ -78,6 +98,7 @@ export default function Contact() {
   };
 
   const handleChange = (field: string, value: string) => {
+    touched.current.add(field);
     setFormData(prev => ({ ...prev, [field]: value }));
   };
 

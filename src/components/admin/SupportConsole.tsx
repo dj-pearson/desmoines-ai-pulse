@@ -26,7 +26,7 @@ import { handleError } from "@/lib/errorHandler";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 
-const STATUSES = ["new", "ai_handling", "awaiting_user", "escalated", "assigned", "resolved", "closed"];
+const STATUSES = ["new", "ai_handling", "awaiting_user", "escalated", "resolved", "closed"];
 
 function TicketList({
   selectedId,
@@ -100,6 +100,23 @@ function TicketDetail({ id, onBack }: { id: string; onBack: () => void }) {
     }
   }
 
+  // The draft goes only once the reply is saved, and an admin is told when the
+  // person was not emailed: the reply is then waiting where they may never look.
+  async function sendReply(status: "awaiting_user" | "resolved", ok: string) {
+    if (!reply.trim()) return;
+    try {
+      const res = await action.mutateAsync({ action: "send_reply", id, body: reply, status, actorId: user?.id });
+      setReply("");
+      if (res.statusError) toast.error(`Reply saved, but the ticket status did not change: ${res.statusError}`);
+      // undefined comes from a function deployed before it sent email at all.
+      if (res.emailed === false) toast.error(`Reply saved, but the email did not send: ${res.emailError}`);
+      else if (!res.statusError) toast.success(ok);
+    } catch (e) {
+      handleError(e, { component: "SupportConsole", action: "send_reply" });
+      toast.error(`The reply was not saved, and your draft is still here. ${e instanceof Error ? e.message : ""}`.trim());
+    }
+  }
+
   async function onSuggest() {
     try {
       const res = await suggest.mutateAsync(id);
@@ -153,7 +170,9 @@ function TicketDetail({ id, onBack }: { id: string; onBack: () => void }) {
           return (
             <div key={m.id} className={cn("rounded-md border p-2 text-sm", m.sender === "user" ? "bg-background" : internal ? "border-amber-400 bg-amber-50 dark:bg-amber-950/20" : "bg-muted/50")}>
               <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
-                <span className="font-medium">{internal ? "internal note" : m.sender}</span>
+                <span className="font-medium">
+                  {internal ? "internal note" : (m.metadata as { draft?: boolean } | null)?.draft ? "AI draft, not sent" : m.sender}
+                </span>
                 <span>· {new Date(m.created_at).toLocaleString()}</span>
               </div>
               <p className="whitespace-pre-wrap">{m.body}</p>
@@ -179,14 +198,14 @@ function TicketDetail({ id, onBack }: { id: string; onBack: () => void }) {
         <Textarea aria-label="Reply to user" value={reply} onChange={(e) => setReply(e.target.value)} rows={4} placeholder="Type a reply (editable AI/canned text)…" />
         <div className="flex flex-wrap gap-2">
           <Button
-            onClick={async () => { if (!reply.trim()) return; await run({ action: "send_reply", id, body: reply, status: "awaiting_user" }, "Reply sent."); setReply(""); }}
+            onClick={() => void sendReply("awaiting_user", "Reply sent.")}
             disabled={action.isPending || !reply.trim()}
           >
             Send reply
           </Button>
           <Button
             variant="outline"
-            onClick={async () => { if (!reply.trim()) return; await run({ action: "send_reply", id, body: reply, status: "resolved" }, "Sent & resolved."); setReply(""); }}
+            onClick={() => void sendReply("resolved", "Sent and resolved.")}
             disabled={action.isPending || !reply.trim()}
           >
             Send &amp; resolve
