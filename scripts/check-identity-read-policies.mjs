@@ -111,7 +111,10 @@ function parsePolicies(sql, file) {
     let using = null;
     const usingIdx = body.search(/\bUSING\s*\(/i);
     if (usingIdx >= 0) using = readBalanced(body, body.indexOf('(', usingIdx)).trim().replace(/\s+/g, ' ');
-    out.push({ name, table, command, roles, using, file });
+    let withCheck = null;
+    const checkIdx = body.search(/\bWITH\s+CHECK\s*\(/i);
+    if (checkIdx >= 0) withCheck = readBalanced(body, body.indexOf('(', checkIdx)).trim().replace(/\s+/g, ' ');
+    out.push({ name, table, command, roles, using, withCheck, file });
   }
   return out;
 }
