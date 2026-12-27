@@ -37,12 +37,16 @@ const page = (path, body = '') =>
 const EVENT = '/events/jazz-night-2020-03-02';
 const landings = '<a href="/events/ankeny">Ankeny</a><a href="/events/april-2020">April</a><a href="/restaurants/ankeny">Ankeny</a>';
 const loc = (path) => `<loc>https://desmoinesinsider.com${path}</loc>`;
+const ENTRY = '<script type="module" src="/assets/index-a1.js"></script>';
 
 const HEALTHY = {
   '/': [200, page('/')],
   '/events': [200, page('/events', `${landings}<a href="/events/old-show-2020-01-01">Old</a><a href="${EVENT}">Jazz</a>`)],
   [EVENT]: [200, page(EVENT)],
-  '/restaurants': [200, page('/restaurants', `${landings}<a href="/restaurants/alba">Alba</a>`)],
+  '/restaurants': [200, page('/restaurants', `${landings}<a href="/restaurants/alba">Alba</a>${ENTRY}`)],
+  '/assets/index-a1.js': [200, 'import{r}from"./vendor-b2.js";const m=["assets/page-c3.js"];import("./page-c3.js")'],
+  '/assets/vendor-b2.js': [200, 'import"./deep-d4.js";export{r}'],
+  '/assets/page-c3.js': [200, 'export default 1'],
   '/restaurants/alba': [200, page('/restaurants/alba')],
   '/sitemap.xml': [200, loc('/sitemap-events.xml') + loc('/sitemap-restaurants.xml')],
   '/sitemap-restaurants.xml': [200, loc('/restaurants/alba')],
@@ -52,11 +56,14 @@ const HEALTHY = {
 
 let routes = HEALTHY;
 let requested = [];
+/** Origin header each path was asked with. */
+let origins = {};
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   requested.push(path);
+  origins[path] = req.headers.origin;
   const route = routes[path] ?? [404, page(path)];
-  const [status, body, headers] = typeof route === 'function' ? route() : route;
+  const [status, body, headers] = typeof route === 'function' ? route(req) : route;
   res.writeHead(status, headers);
   res.end(body);
 });
@@ -67,6 +74,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 function run(broken = {}, args = [], env = {}) {
   routes = { ...HEALTHY, ...broken };
   requested = [];
+  origins = {};
   const dir = mkdtempSync(join(tmpdir(), 'uptime-'));
   const output = join(dir, 'output');
   return new Promise((done) => {
@@ -92,12 +100,29 @@ await test('a healthy site passes, and one event and one restaurant page were op
   assert.ok(!requested.includes('/restaurants/ankeny'), 'a landing page was taken for a restaurant');
 });
 
+await test('the scripts /restaurants loads are requested as a browser does, one level deep', async () => {
+  const r = await run();
+  for (const p of ['/assets/index-a1.js', '/assets/vendor-b2.js', '/assets/page-c3.js']) {
+    assert.equal(origins[p], origin, `${p} was not requested with an Origin header`);
+  }
+  assert.ok(!requested.includes('/assets/deep-d4.js'), 'went two levels deep');
+  assert.match(r.out, /3 script chunks/);
+});
+
+// The poisoned copy is only served to a request with an Origin header, which
+// is how it stayed hidden from a plain curl.
+const poisoned = (req) => (req.headers.origin ? [200, `<!DOCTYPE html>${page('/')}`] : [200, 'export default 1']);
+
 const loop = [301, '', { location: '/events' }];
 const cases = [
   ['a 200 events page that links to no event', { '/events': [200, page('/events', landings)] }, /^\/events links to no event\.$/],
-  ['a 200 restaurants page with only landing pages', { '/restaurants': [200, page('/restaurants', landings)] }, /^\/restaurants links to no restaurant\.$/],
+  ['a 200 restaurants page with only landing pages', { '/restaurants': [200, page('/restaurants', landings + ENTRY)] }, /^\/restaurants links to no restaurant\.$/],
   ['an app shell with no heading', { '/': [200, page('/').replace(/<h1.*<\/h1>/, '<div id="root"></div>')] }, /^\/ has no heading\.$/],
   ['a page that is canonical to another page', { [EVENT]: [200, page('/events')] }, /jazz-night-2020-03-02 names .*\/events as its canonical/],
+  ['a chunk cached as the homepage', { '/assets/page-c3.js': poisoned }, /^\/restaurants loads 1 broken script\(s\): \/assets\/page-c3\.js is a web page, not a script\.$/],
+  ['an entry script cached as the homepage', { '/assets/index-a1.js': poisoned }, /\/assets\/index-a1\.js is a web page/],
+  ['a chunk that is missing', { '/assets/vendor-b2.js': [404, 'Not found'] }, /\/assets\/vendor-b2\.js returned HTTP 404/],
+  ['a page that loads no script', { '/restaurants': [200, page('/restaurants', '<a href="/restaurants/alba">Alba</a>')] }, /\/restaurants loads no script from \/assets\//],
   ['a redirect loop', { '/events': loop }, /^\/events redirected more than 1 time/],
   ['a sitemap index with no restaurants', { '/sitemap.xml': [200, loc('/sitemap-events.xml')] }, /^\/sitemap\.xml lists no restaurant sitemap\.$/],
   ['a database read that returns no rows', { '/rest/v1/events': [200, '[]'] }, /^The database API \(events\) returned no rows\.$/],

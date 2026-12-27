@@ -7,7 +7,9 @@
  *
  * The first form requests the public pages as a crawler does, one event, one
  * restaurant, the sitemaps, PostgREST and an edge function, and judges what came
- * back: a 200 around an empty list is a failure. With --retry-after a failed
+ * back: a 200 around an empty list is a failure. It also requests the script
+ * chunks /restaurants loads, because a chunk that answers with a web page is a
+ * blank site for whoever gets it (see checkChunks). With --retry-after a failed
  * pass is repeated once after that long, and only a second failure counts.
  * --also adds a path that must answer 200; give it one that does not exist to
  * prove a failure is reported.
@@ -72,6 +74,63 @@ export function eventLinks(html) {
 
 const sitemapPaths = (xml) => [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1].trim()).pathname);
 
+/** Script chunks named in a page or in another chunk, as /assets/... paths. */
+export function assetScripts(source) {
+  const found = new Set();
+  // In HTML: "/assets/x.js". In a chunk: "./x.js" for a static or dynamic
+  // import, and "assets/x.js" in vite's preload list.
+  for (const m of source.matchAll(/(?:\/?assets\/|\.\/)([\w.-]+\.js)\b/g)) found.add(`/assets/${m[1]}`);
+  return [...found];
+}
+
+const CHUNK_CONCURRENCY = 8;
+
+/** Runs fn over items, at most `limit` at a time. */
+async function eachLimited(items, limit, fn) {
+  const queue = [...items];
+  await Promise.all(
+    Array.from({ length: Math.min(limit, queue.length) }, async () => {
+      while (queue.length > 0) await fn(queue.shift());
+    }),
+  );
+}
+
+/**
+ * Every script chunk /restaurants loads, and every chunk those name, is a
+ * script. Pages used to answer a missing chunk with the homepage and a 200,
+ * under a one-year immutable cache header, so Cloudflare kept the homepage as
+ * that chunk and reloading did not help (seen live 2026-12-27).
+ *
+ * The Origin header is the point: a module script is fetched with one, and
+ * Cloudflare keeps that copy apart from the one a plain GET is served. The bad
+ * copy was only in the first.
+ */
+async function checkChunks(site, html) {
+  const headers = { origin: site };
+  const bad = [];
+  const load = async (path) => {
+    try {
+      const body = await read(`${site}${path}`, headers);
+      if (/^\s*<(?:!doctype|html)\b/i.test(body)) fail('is a web page, not a script');
+      return body;
+    } catch (err) {
+      bad.push(`${path} ${err.message}`);
+      return '';
+    }
+  };
+  const first = assetScripts(html);
+  if (first.length === 0) fail('loads no script from /assets/');
+  const next = new Set();
+  await eachLimited(first, CHUNK_CONCURRENCY, async (path) => assetScripts(await load(path)).forEach((p) => next.add(p)));
+  first.forEach((p) => next.delete(p));
+  await eachLimited(next, CHUNK_CONCURRENCY, load);
+  if (bad.length > 0) {
+    const more = bad.length > 3 ? ` and ${bad.length - 3} more` : '';
+    fail(`loads ${bad.length} broken script(s): ${bad.sort().slice(0, 3).join('; ')}${more}`);
+  }
+  console.log(`[live-site] ok    ${first.length + next.size} script chunks`);
+}
+
 const credentials = ({ api, key }) => {
   if (!api || !key) fail('Unavailable - VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY is not set');
 };
@@ -121,7 +180,9 @@ export async function checkSite(cfg) {
       (path) => path && details && check(path, () => page(path)),
     ),
     check('/restaurants', async () => {
-      const links = [...(await page('/restaurants')).matchAll(/href="(\/restaurants\/[^"?#]+)"/g)].map((m) => m[1]);
+      const html = await page('/restaurants');
+      await check('/restaurants', () => checkChunks(site, html));
+      const links = [...html.matchAll(/href="(\/restaurants\/[^"?#]+)"/g)].map((m) => m[1]);
       // Told from /restaurants/ankeny by the sitemap. If that failed it is already reported.
       const known = await restaurantPaths;
       return known && (links.find((l) => known.has(l)) ?? fail('links to no restaurant'));

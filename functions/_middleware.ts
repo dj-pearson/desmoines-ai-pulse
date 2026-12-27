@@ -1795,13 +1795,36 @@ export function trailingSlashRedirect(url: URL): string | null {
   return target.toString();
 }
 
+/**
+ * A missing build file, as an answer nothing will keep.
+ *
+ * public/_headers gives every /assets/ response a year of immutable caching and
+ * a script content type, the miss included. On 2026-12-27 Cloudflare's ORD
+ * location held the homepage as 14 of the chunks /restaurants loads, so the
+ * page failed there on every visit. public/assets/404.html makes the miss a
+ * real 404; this drops the headers it came with. Any other answer is passed
+ * through as it is.
+ */
+export function withoutCachedMiss(response: Response): Response {
+  if (response.status !== 404) return response;
+  return new Response("Not found\n", {
+    status: 404,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
 export async function onRequest(context: EventContext) {
   const url = new URL(context.request.url);
   const pathname = url.pathname;
 
-  // Serve static assets directly.
+  if (pathname.startsWith("/assets/")) return withoutCachedMiss(await context.next());
+
+  // Serve static files directly.
   if (
-    pathname.startsWith("/assets/") ||
     pathname.match(/\.(js|css|png|jpg|jpeg|gif|svg|webp|ico|woff|woff2|ttf|json|xml|txt)$/)
   ) {
     return context.next();

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <title>File not found</title>
+  </head>
+  <body>
+    <!-- Only its presence matters: Pages answers a miss under /assets/ with this
+         and a real 404, where without it the answer is the homepage and a 200.
+         functions/_middleware.ts replaces the body. There is no 404.html at the
+         root on purpose; that would turn off the app shell for every route. -->
+    <p>File not found.</p>
+  </body>
+</html>
