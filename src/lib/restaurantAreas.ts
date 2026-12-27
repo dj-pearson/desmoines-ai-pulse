@@ -1,4 +1,4 @@
-import { EVENT_AREAS, eventAreaOrFilter, eventInArea, type EventArea } from "@/lib/eventAreas";
+import { EVENT_AREAS, eventAreaOrFilter, eventInArea, type EventArea } from "./eventAreas"; // relative: the /feeds Pages Function bundles this file
 
 /**
  * Where a restaurant is, as a filter: one rule for /restaurants and

@@ -1,0 +1,23 @@
+{
+  "_comment": [
+    "What one restaurant_ledger() row is printed as (src/lib/restaurantLedger.ts), and which areas it is in.",
+    "Reader: src/lib/__tests__/restaurantLedger.test.ts. Written so the apps can read the same cases.",
+    "event_date and today are Central calendar dates."
+  ],
+  "lines": [
+    { "name": "a published day ahead", "today": "2026-12-27", "date_basis": "expected", "event_date": "2026-12-30", "expected_timeframe": null, "source_url": "https://www.businessrecord.com/a", "line": "Opening Dec 30", "source": "businessrecord.com" },
+    { "name": "a day in another year names the year", "today": "2026-12-27", "date_basis": "expected", "event_date": "2027-01-09", "expected_timeframe": null, "source_url": "https://news.example.org/a", "line": "Opening Jan 9, 2027", "source": "news.example.org" },
+    { "name": "a season with no day", "today": "2026-12-27", "date_basis": "timeframe", "event_date": null, "expected_timeframe": "Spring 2027", "source_url": "https://news.example.org/a", "line": "Opening Spring 2027", "source": "news.example.org" },
+    { "name": "the listing's opening day, with nothing to cite", "today": "2026-12-27", "date_basis": "opening_date", "event_date": "2026-09-12", "expected_timeframe": null, "source_url": null, "line": "Opened Sep 12", "source": null },
+    { "name": "Google showed it open, the opening day is not known", "today": "2026-12-27", "date_basis": "google_open", "event_date": "2026-11-20", "expected_timeframe": null, "source_url": "https://www.google.com/maps/place/?q=place_id:P1", "line": "Open by Nov 20", "source": "Google Maps" },
+    { "name": "Google says closed, on the day we read it", "today": "2026-12-27", "date_basis": "google_closed", "event_date": "2026-12-03", "expected_timeframe": null, "source_url": "https://www.google.com/maps/place/?q=place_id:P2", "line": "Marked closed Dec 3", "source": "Google Maps" },
+    { "name": "Google says closed and the listing has no place id to link", "today": "2026-12-27", "date_basis": "google_closed", "event_date": "2026-12-03", "expected_timeframe": null, "source_url": null, "line": "Marked closed Dec 3", "source": "Google Maps" },
+    { "name": "closed by a person, last year", "today": "2027-01-02", "date_basis": "marked_closed", "event_date": "2026-12-03", "expected_timeframe": null, "source_url": null, "line": "Marked closed Dec 3, 2026", "source": null }
+  ],
+  "areas": [
+    { "name": "by city", "city": "Ankeny", "location": null, "latitude": null, "longitude": null, "in": ["ankeny"] },
+    { "name": "no city, address ends in it", "city": null, "location": "12 Main St, Ankeny, IA 50023", "latitude": null, "longitude": null, "in": ["ankeny"] },
+    { "name": "a district by its box, and its city", "city": "Des Moines", "location": null, "latitude": 41.59, "longitude": -93.61, "in": ["des-moines", "east-village"] },
+    { "name": "nothing to place it by", "city": null, "location": "Opening downtown", "latitude": null, "longitude": null, "in": [] }
+  ]
+}

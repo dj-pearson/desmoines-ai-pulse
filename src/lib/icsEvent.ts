@@ -59,6 +59,8 @@ export interface IcsEventInput {
   allDay?: boolean;
   /** Cancelled or postponed (WEB-BE-082). Absent means the event is on. */
   status?: EventStatus;
+  /** The entry's page, when it is not an event page. */
+  url?: string;
 }
 
 /**
@@ -153,7 +155,7 @@ export function resolveEnd(event: IcsEventInput, start: Date): Date {
 }
 
 export function eventUrl(event: IcsEventInput): string {
-  return `${BRAND.baseUrl}/events/${event.slug || event.id}`;
+  return event.url ?? `${BRAND.baseUrl}/events/${event.slug || event.id}`;
 }
 
 /**

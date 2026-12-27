@@ -60,6 +60,8 @@ export interface NewRestaurantSelection<T> {
    * the reader knows the list is deliberately short, never listed.
    */
   setAside: number;
+  /** The rows setAside counts, so the page can leave out any the ledger lists. */
+  setAsideIds: string[];
 }
 
 const UPCOMING = new Set(["opening_soon", "announced"]);
@@ -118,7 +120,9 @@ export function selectNewRestaurants<T extends NewRestaurantRow>(
   const opened = rows.filter((r) => isRecentOpening(r, now)).sort(byDayDesc);
   const openingSoon = rows.filter((r) => isEvidencedOpeningSoon(r, now)).sort((a, b) => -byDayDesc(a, b));
   const chosen = new Set<string>([...opened, ...openingSoon].map((r) => r.id));
-  const setAside = rows.filter((r) => isListable(r) && FLAGGED.has(r.status ?? "") && !chosen.has(r.id)).length;
+  const setAsideIds = rows
+    .filter((r) => isListable(r) && FLAGGED.has(r.status ?? "") && !chosen.has(r.id))
+    .map((r) => r.id);
 
   const months: OpeningMonth<T>[] = [];
   for (const row of opened) {
@@ -136,7 +140,8 @@ export function selectNewRestaurants<T extends NewRestaurantRow>(
     months,
     range: days.length ? { first: days[days.length - 1], last: days[0] } : null,
     openingSoon,
-    setAside,
+    setAside: setAsideIds.length,
+    setAsideIds,
   };
 }
 
@@ -144,18 +149,22 @@ export function selectNewRestaurants<T extends NewRestaurantRow>(
  * The page's first sentence, from the selection alone:
  * "3 restaurants opened in the Des Moines area between October 4, 2025 and
  * April 29, 2026, going by the opening date recorded on each listing."
+ * `place` names the area when the page is filtered to one.
  */
-export function newRestaurantsLead(sel: NewRestaurantSelection<NewRestaurantRow>): string {
+export function newRestaurantsLead(
+  sel: NewRestaurantSelection<NewRestaurantRow>,
+  place = "the Des Moines area",
+): string {
   const n = sel.opened.length;
   if (n === 0 || !sel.range) {
-    return `No restaurant openings are recorded in the Des Moines area between ${longDay(sel.windowStart)} and ${longDay(sel.today)}.`;
+    return `No restaurant openings are recorded in ${place} between ${longDay(sel.windowStart)} and ${longDay(sel.today)}.`;
   }
   const what = n === 1 ? "1 restaurant opened" : `${n} restaurants opened`;
   const when =
     sel.range.first === sel.range.last
       ? `on ${longDay(sel.range.first)}`
       : `between ${longDay(sel.range.first)} and ${longDay(sel.range.last)}`;
-  return `${what} in the Des Moines area ${when}, going by the opening date recorded on each listing.`;
+  return `${what} in ${place} ${when}, going by the opening date recorded on each listing.`;
 }
 
 /** Rows that opened in one calendar month ("2026-10"), for the monthly article. Same exclusions as the page. */
