@@ -14,7 +14,11 @@ struct RestaurantInlineFilters: View {
                 HStack(spacing: 8) {
                     CuisinePill(viewModel: viewModel)
                     PricePill(viewModel: viewModel)
-                    AreaPill(viewModel: viewModel).id(Self.areaPillID)
+                    AreaFilterPill(
+                        selection: $viewModel.selectedLocations,
+                        isPresented: $viewModel.isAreaFilterPresented
+                    )
+                    .id(Self.areaPillID)
                     RatingPill(viewModel: viewModel)
                     DietaryPill(viewModel: viewModel)
                     MorePill(viewModel: viewModel)
@@ -52,12 +56,19 @@ private struct FilterPillLabel: View {
                     .background(Color.white.opacity(0.25), in: Capsule())
             }
             Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                .accessibilityHidden(true)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(isActive ? Color.accentColor : Color(.systemGray6))
         .foregroundStyle(isActive ? .white : .primary)
         .clipShape(Capsule())
+        // The capsule keeps its look; the touch area is 44pt tall.
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(badgeCount > 0 ? "\(badgeCount) selected" : (isActive ? "On" : ""))
     }
 }
 
@@ -241,37 +252,39 @@ private struct PricePill: View {
 
 // MARK: - Area Pill
 
-private struct AreaPill: View {
-    @Bindable var viewModel: RestaurantsViewModel
+/// Areas, not street addresses (IOS-DD-RESTAURANTS-05): this listed
+/// filter_values('restaurant_location'), 456 addresses matched exactly.
+/// LocationArea is the web's EVENT_AREAS. Shared with openings and closings.
+struct AreaFilterPill: View {
+    /// LocationArea raw values.
+    @Binding var selection: Set<String>
+    @Binding var isPresented: Bool
 
     var body: some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            viewModel.isAreaFilterPresented = true
+            isPresented = true
         } label: {
             FilterPillLabel(
                 title: "Area",
                 systemImage: "mappin.and.ellipse",
-                isActive: !viewModel.selectedLocations.isEmpty,
-                badgeCount: viewModel.selectedLocations.count
+                isActive: !selection.isEmpty,
+                badgeCount: selection.count
             )
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $viewModel.isAreaFilterPresented, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
-            // Areas, not street addresses (IOS-DD-RESTAURANTS-05): this listed
-            // filter_values('restaurant_location'), 456 addresses matched
-            // exactly. LocationArea is the web's EVENT_AREAS.
-            PopoverList(title: "Area", hasSelection: !viewModel.selectedLocations.isEmpty) {
-                viewModel.selectedLocations = []
+        .popover(isPresented: $isPresented, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
+            PopoverList(title: "Area", hasSelection: !selection.isEmpty) {
+                selection = []
             } content: {
                 FlowChipGrid(items: LocationArea.allCases.map(\.rawValue)) { item in
-                    viewModel.selectedLocations.contains(item)
+                    selection.contains(item)
                 } onTap: { item in
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    if viewModel.selectedLocations.contains(item) {
-                        viewModel.selectedLocations.remove(item)
+                    if selection.contains(item) {
+                        selection.remove(item)
                     } else {
-                        viewModel.selectedLocations.insert(item)
+                        selection.insert(item)
                     }
                 }
             }
@@ -522,10 +535,13 @@ private struct FlowChipGrid: View {
     let items: [String]
     let isSelected: (String) -> Bool
     let onTap: (String) -> Void
+    /// Grows with the text, so large sizes get one wide column rather than
+    /// two of cut-off names.
+    @ScaledMetric(relativeTo: .caption) private var columnWidth: CGFloat = 110
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 6)], alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: min(columnWidth, 240)), spacing: 6)], alignment: .leading, spacing: 0) {
                 ForEach(items, id: \.self) { item in
                     let selected = isSelected(item)
                     Button {
@@ -535,18 +551,23 @@ private struct FlowChipGrid: View {
                             if selected {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 9, weight: .bold))
+                                    .accessibilityHidden(true)
                             }
+                            // "Downtown / Court Ave" does not fit on one line.
                             Text(item)
                                 .font(.caption.weight(.medium))
-                                .lineLimit(1)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(selected ? Color.accentColor : Color(.systemGray6))
+                        .background(selected ? Color.accentColor : Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14))
                         .foregroundStyle(selected ? .white : .primary)
-                        .clipShape(Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
         }

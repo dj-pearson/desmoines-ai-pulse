@@ -165,11 +165,7 @@ struct RestaurantSmartPresets: View {
             HStack(spacing: 10) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10)
-                        .fill(
-                            isActive
-                                ? AnyShapeStyle(Color.white.opacity(0.22))
-                                : AnyShapeStyle(LinearGradient(colors: preset.gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
-                        )
+                        .fill(LinearGradient(colors: preset.gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
                         .frame(width: 32, height: 32)
                     Image(systemName: preset.systemImage)
                         .font(.system(size: 14, weight: .semibold))
@@ -179,28 +175,23 @@ struct RestaurantSmartPresets: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(preset.label)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isActive ? .white : .primary)
+                        .foregroundStyle(.primary)
                     Text(preset.subtitle)
                         .font(.caption2)
-                        .foregroundStyle(isActive ? .white.opacity(0.85) : .secondary)
+                        .foregroundStyle(.secondary)
                 }
                 .fixedSize()
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(
-                ZStack {
-                    if isActive {
-                        LinearGradient(colors: preset.gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
-                    } else {
-                        Color(.systemBackground)
-                    }
-                }
-            )
+            // Selected is an accent outline over a light tint. White text on
+            // the preset's gradient was 1.7:1 to 2.6:1 at its lighter end.
+            .background(isActive ? Color.accentColor.opacity(0.14) : Color.clear)
+            .background(Color(.systemBackground))
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(
                 RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(isActive ? Color.clear : Color(.separator).opacity(0.5), lineWidth: 0.5)
+                    .strokeBorder(isActive ? Color.accentColor : Color(.separator).opacity(0.5), lineWidth: isActive ? 2 : 0.5)
             )
             .shadow(color: .black.opacity(isActive ? 0.15 : 0.05), radius: isActive ? 8 : 3, x: 0, y: 2)
             .scaleEffect(isActive ? 1.02 : 1.0)
