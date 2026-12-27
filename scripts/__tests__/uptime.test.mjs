@@ -30,9 +30,10 @@ async function test(name, fn) {
   }
 }
 
+const APP = '<script type="module" src="/assets/index-AAAAAAAA.js"></script>';
 /** The shape production serves: attribute order, absolute canonical, landing pages among the links. */
 const page = (path, body = '') =>
-  `<html><head><link rel="canonical" href="https://desmoinesinsider.com${path}" data-rh="true"/></head>` +
+  `<html><head><link rel="canonical" href="https://desmoinesinsider.com${path}" data-rh="true"/>${APP}</head>` +
   `<body><h1 class="text-3xl">Heading for <span>${path}</span></h1>${body}</body></html>`;
 const EVENT = '/events/jazz-night-2020-03-02';
 const landings = '<a href="/events/ankeny">Ankeny</a><a href="/events/april-2020">April</a><a href="/restaurants/ankeny">Ankeny</a>';
@@ -40,6 +41,8 @@ const loc = (path) => `<loc>https://desmoinesinsider.com${path}</loc>`;
 
 const HEALTHY = {
   '/': [200, page('/')],
+  '/assets/index-AAAAAAAA.js': [200, 'import("./Events-BBBBBBBB.js")'],
+  '/assets/Events-BBBBBBBB.js': [200, 'export{}'],
   '/events': [200, page('/events', `${landings}<a href="/events/old-show-2020-01-01">Old</a><a href="${EVENT}">Jazz</a>`)],
   [EVENT]: [200, page(EVENT)],
   '/restaurants': [200, page('/restaurants', `${landings}<a href="/restaurants/alba">Alba</a>`)],
@@ -100,6 +103,11 @@ const cases = [
   ['a page that is canonical to another page', { [EVENT]: [200, page('/events')] }, /jazz-night-2020-03-02 names .*\/events as its canonical/],
   ['a redirect loop', { '/events': loop }, /^\/events redirected more than 1 time/],
   ['a sitemap index with no restaurants', { '/sitemap.xml': [200, loc('/sitemap-events.xml')] }, /^\/sitemap\.xml lists no restaurant sitemap\.$/],
+  [
+    'a chunk that is really the homepage',
+    { '/assets/Events-BBBBBBBB.js': [200, page('/')] },
+    /^The JavaScript and CSS files are not all served: \/assets\/Events-BBBBBBBB\.js is an HTML page/,
+  ],
   ['a database read that returns no rows', { '/rest/v1/events': [200, '[]'] }, /^The database API \(events\) returned no rows\.$/],
   ['an edge function that is down', { '/functions/v1/version-check': [503, ''] }, /^The version-check edge function returned HTTP 503\.$/],
 ];

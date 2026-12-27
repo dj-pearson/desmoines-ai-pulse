@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<!--
+  Cloudflare Pages answers a missing path with the nearest 404.html above it, as
+  a real 404 with cache-control: no-store. Without this file a missing
+  /assets/*.js came back as the homepage, status 200, and the one-year cache
+  rule in public/_headers kept it. It must stay in this folder: a 404.html at
+  the top level would turn off the single-page-app fallback for every route.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>File not found</title>
+</head>
+<body>
+<h1>File not found</h1>
+<p>This file isn't on the site any more. <a href="/">Go to the homepage</a></p>
+</body>
+</html>

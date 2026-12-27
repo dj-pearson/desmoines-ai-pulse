@@ -72,6 +72,28 @@ function injectBuildTimestamp(): Plugin {
 }
 
 /**
+ * Part of every JS chunk's name. Changing this string renames all of them.
+ *
+ * In December 2026 some browsers and Cloudflare edges held the homepage's HTML
+ * under real chunk addresses: a missing /assets file was answered with
+ * index.html at 200 and kept for a year by the immutable rule in _headers. A
+ * chunk whose content has not changed keeps its name, so a new build alone
+ * would go on asking for the bad entries. public/assets/404.html stops new
+ * ones; this walks away from the old ones. Change it again only if chunk
+ * addresses are poisoned again, since it makes every visitor re-download
+ * everything once.
+ */
+export const CHUNK_NAME_SALT = "chunk-cache-2026-12-27";
+
+export function renameEveryChunk(): Plugin {
+  return {
+    name: "rename-every-chunk",
+    apply: "build",
+    augmentChunkHash: () => CHUNK_NAME_SALT,
+  };
+}
+
+/**
  * The manual chunks every page loads before it can render (React, the router
  * and query client, Supabase). manualChunks below returns exactly these names,
  * and src/__tests__/manualChunks.test.ts pins that the two agree.
@@ -290,6 +312,7 @@ export default defineConfig(({ command, mode }) => {
     assertHtmlEnvPlaceholders(loadedEnv), // Fail clearly on missing %VAR% (WEB-CI-022)
     injectBuildTimestamp(), // Add timestamp to prevent HTML caching
     removeLazyPreloads(), // Remove vendor-maps/vendor-three from preload list
+    renameEveryChunk(), // New name for every JS chunk (see CHUNK_NAME_SALT)
     preloadTrim.plugin, // Captures the bundle for modulePreload below (WEB-PERF-066)
     react({
       babel: {

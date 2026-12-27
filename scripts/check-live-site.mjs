@@ -6,7 +6,8 @@
  *   node scripts/check-live-site.mjs --data-age <hours>
  *
  * The first form requests the public pages as a crawler does, one event, one
- * restaurant, the sitemaps, PostgREST and an edge function, and judges what came
+ * restaurant, the sitemaps, PostgREST, an edge function and every JavaScript and
+ * CSS file the homepage and /events can load, and judges what came
  * back: a 200 around an empty list is a failure. With --retry-after a failed
  * pass is repeated once after that long, and only a second failure counts.
  * --also adds a path that must answer 200; give it one that does not exist to
@@ -28,6 +29,8 @@ import { pathToFileURL } from 'node:url';
 
 const TIMEOUT_MS = 20_000;
 const MAX_REDIRECTS = 1;
+const ASSET_REQUESTS_AT_ONCE = 10;
+const ASSETS_NAMED = 5;
 
 const fail = (message) => {
   throw new Error(message);
@@ -82,10 +85,92 @@ async function rows(cfg, query) {
   return Array.isArray(body) && body.length > 0 ? body : fail('returned no rows');
 }
 
+/** The /assets files a page's script and link tags name. */
+export function assetTags(html) {
+  const refs = [...html.matchAll(/<(script|link)\b[^>]*?\b(?:src|href)=["'](?:https?:\/\/[^/"']+)?(\/assets\/[^"'?#]+\.(?:js|css))["'?#]/g)];
+  return refs.map((m) => ({ path: m[2], entry: m[1] === 'script' && m[2].endsWith('.js') }));
+}
+
+/** The hashed files a chunk's code names: its imports, and Vite's __vite__mapDeps list. */
+export function chunkNames(js) {
+  return [...js.matchAll(/["'`](?:\.?\/)?(?:assets\/)?([\w.$-]+-[\w-]{8}\.(?:js|css))["'`]/g)].map((m) => `/assets/${m[1]}`);
+}
+
+/** What is wrong with one asset request, or null. Reads no more of the body than it needs. */
+async function assetProblem(url, headers) {
+  const res = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) }).catch((err) => err);
+  if (res instanceof Error) return `could not be reached: ${res.cause?.code ?? res.message}`;
+  let start = '';
+  try {
+    if (res.status === 200 && res.body) {
+      const decoder = new TextDecoder();
+      for await (const part of res.body) {
+        start = (start + decoder.decode(part, { stream: true })).trimStart();
+        if (start) break;
+      }
+    } else {
+      await res.body?.cancel();
+    }
+  } catch (err) {
+    return `could not be read: ${err?.cause?.code ?? err?.message ?? err}`;
+  }
+  if (res.status !== 200) return `returned HTTP ${res.status}`;
+  return start.startsWith('<') ? 'is an HTML page, not the file' : null;
+}
+
+/**
+ * Every script and stylesheet the given pages can load is really that file.
+ * A chunk that is missing used to come back as the homepage with a 200, and the
+ * edge kept it for a year, so the pages above looked healthy while every
+ * visitor who needed the chunk got the error card.
+ *
+ * Each file is asked for twice, because the edge keeps a separate copy for
+ * requests that send an Origin header, as module scripts do. Returns how many
+ * files were checked; throws naming the bad ones.
+ */
+export async function checkAssets(site, pages) {
+  const tags = pages.flatMap(assetTags);
+  const files = new Set(tags.map((t) => t.path));
+  for (const entry of new Set(tags.filter((t) => t.entry).map((t) => t.path))) {
+    // An entry that cannot be read is reported below, with every other file.
+    const code = await read(`${site}${entry}`).catch(() => '');
+    chunkNames(code).forEach((name) => files.add(name));
+  }
+  if (files.size === 0) fail('are not named by any page, so none was checked');
+
+  const requests = [...files].flatMap((path) => [
+    { path, headers: {}, how: '' },
+    { path, headers: { origin: site }, how: ' when asked with an Origin header' },
+  ]);
+  const problems = [];
+  const worker = async () => {
+    for (let next = requests.shift(); next; next = requests.shift()) {
+      const problem = await assetProblem(`${site}${next.path}`, next.headers);
+      if (problem) problems.push(`${next.path} ${problem}${next.how}`);
+    }
+  };
+  await Promise.all(Array.from({ length: ASSET_REQUESTS_AT_ONCE }, worker));
+
+  const missing = `/assets/missing-${Math.random().toString(36).slice(2, 10)}.js`;
+  const res = await fetch(`${site}${missing}`, { redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) }).catch((err) =>
+    fail(`could not be checked for a missing file: ${err?.cause?.code ?? err?.message ?? err}`),
+  );
+  await res.body?.cancel();
+  if (res.status !== 404) problems.push(`${missing}, which does not exist, returned HTTP ${res.status} instead of 404`);
+
+  if (problems.length > 0) {
+    const rest = problems.length - ASSETS_NAMED;
+    fail(`are not all served: ${problems.slice(0, ASSETS_NAMED).join('; ')}${rest > 0 ? `; and ${rest} more` : ''}`);
+  }
+  return files.size;
+}
+
 /**
  * One pass over every surface. Returns what failed, as sentences. `details:
  * false` leaves out the event and the restaurant page, for a build read at its
  * own pages.dev address: the middleware names those pages only on the real host.
+ * It leaves out the asset files too: builds from before public/assets/404.html
+ * would all fail on the missing file and no rollback would ever be offered.
  */
 export async function checkSite(cfg) {
   const { site, api, also, details = true } = cfg;
@@ -114,12 +199,20 @@ export async function checkSite(cfg) {
     return paths.length > 0 ? new Set(paths) : fail(`points at ${child}, which is empty`);
   });
 
+  const home = check('/', () => page('/'));
+  const events = check('/events', async () => {
+    const html = await page('/events');
+    return { html, first: eventLinks(html)[0] ?? fail('links to no event') };
+  });
+
   await Promise.all([
     restaurantPaths,
-    check('/', () => page('/')),
-    check('/events', async () => eventLinks(await page('/events'))[0] ?? fail('links to no event')).then(
-      (path) => path && details && check(path, () => page(path)),
-    ),
+    events.then((found) => found && details && check(found.first, () => page(found.first))),
+    // With both pages down there is nothing to read, and they are already reported.
+    Promise.all([home, events]).then(([homeHtml, found]) => {
+      const read = [homeHtml, found?.html].filter(Boolean);
+      return details && read.length > 0 && check('The JavaScript and CSS files', () => checkAssets(site, read));
+    }),
     check('/restaurants', async () => {
       const links = [...(await page('/restaurants')).matchAll(/href="(\/restaurants\/[^"?#]+)"/g)].map((m) => m[1]);
       // Told from /restaurants/ankeny by the sitemap. If that failed it is already reported.
