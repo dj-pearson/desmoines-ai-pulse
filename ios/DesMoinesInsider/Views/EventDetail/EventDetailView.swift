@@ -3,6 +3,9 @@ import SwiftUI
 /// Full event detail view with hero image, description, actions, and related events.
 struct EventDetailView: View {
     let event: Event
+    /// The link that led here already found it retired, so the past banner
+    /// does not wait for a second read.
+    var openedAsArchived = false
 
     @State private var viewModel = EventDetailViewModel()
     @State private var showShareSheet = false
@@ -142,7 +145,7 @@ struct EventDetailView: View {
                     await EventsService.shared.recordView(eventId: id)
                 }
             }
-            await viewModel.loadEvent(event)
+            await viewModel.loadEvent(event, isArchived: openedAsArchived)
             await checkReminder()
             // IOS-PARITY-007 — feed the Dashboard "Jump back in" rail.
             RecentlyViewedService.shared.record(

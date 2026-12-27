@@ -201,6 +201,20 @@ final class EventDetailRefreshTests: XCTestCase {
         XCTAssertEqual(vm.event?.venue, "Noce")
     }
 
+    func testALinkToAPastEventIsPastFromTheStartAndStaysSo() async {
+        // The link resolver already read the archived row; a failed second
+        // look must not turn it into "no longer available".
+        let fake = FakeEvents()
+        fake.error = NotFound()
+        fake.archivedError = FakeError.offline
+        let vm = EventDetailViewModel(service: fake)
+
+        await vm.loadEvent(event(title: "Jazz Night"), isArchived: true)
+
+        XCTAssertTrue(vm.isArchived)
+        XCTAssertFalse(vm.isUnavailable)
+    }
+
     func testNoArchivedRowStillMeansUnavailable() async {
         // Hidden, merged or deleted: the second look finds nothing.
         let fake = FakeEvents()

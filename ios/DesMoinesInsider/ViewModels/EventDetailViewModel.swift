@@ -86,8 +86,11 @@ final class EventDetailViewModel {
     ///
     /// isLoading is deliberately NOT raised here. There is already something on
     /// screen; a loading flag would describe work the user is not waiting for.
-    func loadEvent(_ prefetched: Event) async {
+    ///
+    /// - Parameter isArchived: the caller read it as a retired row.
+    func loadEvent(_ prefetched: Event, isArchived: Bool = false) async {
         event = prefetched
+        self.isArchived = isArchived
 
         async let related: Void = loadRelated(id: prefetched.id, category: prefetched.category)
         async let refreshed: Void = refreshFromServer(id: prefetched.id)
@@ -130,7 +133,16 @@ final class EventDetailViewModel {
             // stays silent, for the reason above. "No such row" is then either
             // a past event the archive sweep retired or genuinely gone.
             guard Self.isNotFound(error) else { return }
-            if let archived = await archivedRow(id: id) {
+            let archived: Event?
+            do {
+                archived = try await service.fetchArchivedEvent(id: id)
+            } catch {
+                // Known to be a past event already: a failed second look
+                // does not make it "no longer available".
+                if isArchived { return }
+                archived = nil
+            }
+            if let archived {
                 isArchived = true
                 isUnavailable = false
                 if Self.contentDiffers(archived, from: event) { event = archived }

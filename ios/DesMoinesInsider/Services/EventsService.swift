@@ -404,72 +404,13 @@ actor EventsService {
         let code: String? = "PGRST116"
     }
 
-    /// Resolves a web event slug, /events/<title>-<yyyy-mm-dd> (IOS-DD-PLATFORM-01).
-    /// Fetches the visible rows in the slug's Central day window and picks one
-    /// the way the web's pickSlugCandidate does; throws SlugNotFound otherwise.
-    func fetchEvent(slug: String) async throws -> Event {
-        guard let date = EventSlug.parseDate(slug), let window = EventSlug.dayWindow(date) else {
-            throw SlugNotFound()
-        }
-        struct Row: Decodable {
-            let id: String
-            let title: String?
-            let date: String?
-            let eventStartUtc: String?
-            enum CodingKeys: String, CodingKey {
-                case id, title, date
-                case eventStartUtc = "event_start_utc"
-            }
-        }
-        let rows: [Row] = try await withRetry { [self] in
-            let client = try db()
-            let found: [Row] = try await client
-                .from("events")
-                .select("id,title,date,event_start_utc")
-                .neq("is_merged", value: true)
-                .neq("is_hidden", value: true)
-                .is("archived_at", value: nil)
-                .gte("date", value: DateParser.toISO(window.from))
-                .lt("date", value: DateParser.toISO(window.to))
-                .limit(50)
-                .execute()
-                .value
-            return found
-        }
-        let candidates = rows.map {
-            EventSlug.Candidate(id: $0.id, title: $0.title, start: DateParser.parse($0.eventStartUtc ?? $0.date))
-        }
-        guard let match = EventSlug.pick(slug, from: candidates) else { throw SlugNotFound() }
-        return try await fetchEvent(id: match.id)
-    }
-
-    /// The row a merged duplicate now points at, read without the visibility
-    /// filters, or nil (IOS-DD-PLATFORM-03). A link to a merged event follows
-    /// this instead of reporting "no longer available".
-    func fetchMergedSurvivorId(id: String) async -> String? {
-        struct Row: Decodable {
-            let id: String
-            let isMerged: Bool?
-            let mergedInto: String?
-            let isHidden: Bool?
-            enum CodingKeys: String, CodingKey {
-                case id
-                case isMerged = "is_merged"
-                case mergedInto = "merged_into"
-                case isHidden = "is_hidden"
-            }
-        }
-        guard let client = try? db() else { return nil }
-        let rows: [Row]? = try? await client
-            .from("events")
-            .select("id,is_merged,merged_into,is_hidden")
-            .eq("id", value: id)
-            .limit(1)
-            .execute()
-            .value
-        guard let row = rows?.first, row.isMerged == true, row.isHidden != true,
-              let survivor = row.mergedInto, survivor != id else { return nil }
-        return survivor
+    /// The event a web link leads to: a UUID, or a slug such as
+    /// jazz-night-2026-10-01 (IOS-DD-PLATFORM-01). Follows merges, opens past
+    /// events and finds one that has moved to another day. Throws SlugNotFound
+    /// when nothing answers to it, and any other error for a failed read.
+    func resolveLink(_ link: String) async throws -> EventLookup {
+        guard let found = try await EventLinkResolver(source: self).resolve(link) else { throw SlugNotFound() }
+        return found
     }
 
     // MARK: - Reminder check
@@ -791,3 +732,119 @@ protocol EventFeedProviding: EventSearchProviding {
 }
 
 extension EventsService: EventFeedProviding {}
+
+// MARK: - Web links
+
+extension EventsService: EventLinkSource {
+    /// What a slug is derived from, plus the listing columns.
+    private struct LinkRow: Decodable {
+        let row: EventLinkCandidate
+
+        private enum CodingKeys: String, CodingKey {
+            case title, date
+            case eventStartUtc = "event_start_utc"
+        }
+
+        init(from decoder: Decoder) throws {
+            let listing = try EventListing(from: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let start = try c.decodeIfPresent(String.self, forKey: .eventStartUtc)
+                ?? c.decodeIfPresent(String.self, forKey: .date)
+            row = EventLinkCandidate(
+                candidate: EventSlug.Candidate(
+                    id: listing.id,
+                    title: try c.decodeIfPresent(String.self, forKey: .title),
+                    start: DateParser.parse(start)
+                ),
+                listing: listing
+            )
+        }
+    }
+
+    private static let linkColumns = "id,title,date,event_start_utc,is_merged,merged_into,is_hidden,archived_at"
+    /// Merged or retired rows, for the second look.
+    private static let unlistedFilter = "is_merged.eq.true,archived_at.not.is.null"
+    /// Rows read per look. Three days in a busy week pass fifty, and a cut
+    /// page reads as "no longer available".
+    private static let linkRowLimit = 500
+
+    func linkCandidates(slug: String, listed: Bool) async throws -> [EventLinkCandidate] {
+        let window = EventSlug.parseDate(slug).flatMap { EventSlug.dayWindow($0) }
+        return try await withRetry { [self] in
+            let client = try db()
+            var request = client.from("events").select(Self.linkColumns).neq("is_hidden", value: true)
+            // One or-group per request: a second `or=` would replace the first.
+            var orGroups: [String] = []
+            if listed {
+                request = request.neq("is_merged", value: true).is("archived_at", value: nil)
+            } else {
+                orGroups.append(Self.unlistedFilter)
+            }
+            if let window {
+                request = request
+                    .gte("date", value: DateParser.toISO(window.from))
+                    .lt("date", value: DateParser.toISO(window.to))
+            } else {
+                // A slug with no date, which reminder and digest emails still
+                // build: the title as a pattern, and nothing that is over.
+                let words = slug.split(separator: "-").joined(separator: "%")
+                request = request.ilike("title", pattern: "%\(words)%")
+                orGroups.append(Self.notOverFilter(now: Date()))
+            }
+            if let combined = Self.combineOrGroups(orGroups) { request = request.or(combined) }
+            let rows: [LinkRow] = try await request
+                .order("date", ascending: true)
+                .limit(Self.linkRowLimit)
+                .execute()
+                .value
+            return rows.map(\.row)
+        }
+    }
+
+    func movedCandidates(from day: String, listed: Bool) async throws -> [EventLinkCandidate]? {
+        do {
+            return try await withRetry { [self] in
+                let client = try db()
+                var request = client.from("events").select(Self.linkColumns).neq("is_hidden", value: true)
+                var orGroups = ["previous_days.cs.{\(day)}"]
+                if listed {
+                    request = request.neq("is_merged", value: true).is("archived_at", value: nil)
+                } else {
+                    orGroups.append(Self.unlistedFilter)
+                }
+                if let combined = Self.combineOrGroups(orGroups) { request = request.or(combined) }
+                let rows: [LinkRow] = try await request.limit(100).execute().value
+                return rows.map(\.row)
+            }
+        } catch {
+            // Undefined column: the migration that adds previous_days is not
+            // applied, so nothing is known to have moved.
+            if FavoritesService.errorCode(error) == "42703" { return nil }
+            throw error
+        }
+    }
+
+    func visibleEvent(id: String) async throws -> Event? {
+        do {
+            return try await fetchEvent(id: id)
+        } catch {
+            // "0 rows" for a .single() read. Anything else is a failure.
+            if FavoritesService.errorCode(error) == "PGRST116" { return nil }
+            throw error
+        }
+    }
+
+    func fetchListing(id: String) async throws -> EventListing? {
+        try await withRetry { [self] in
+            let client = try db()
+            let rows: [EventListing] = try await client
+                .from("events")
+                .select("id,is_merged,merged_into,is_hidden,archived_at")
+                .eq("id", value: id)
+                .limit(1)
+                .execute()
+                .value
+            return rows.first
+        }
+    }
+}
