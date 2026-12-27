@@ -81,26 +81,28 @@ data class RestaurantStatusText(val text: String, val tone: Tone) {
             restaurant.lifecycleLabel(at)?.let { return RestaurantStatusText(it, lifecycleTone(restaurant)) }
             val status = restaurant.openStatus(at)
             val line = status.line ?: return null
-            if (!status.isOpen) return RestaurantStatusText(line, Tone.CLOSED)
-            return if (HoursTrust.holiday(at) != null) {
-                RestaurantStatusText(HOLIDAY_CARD, Tone.NEUTRAL)
-            } else {
-                RestaurantStatusText(line, Tone.OPEN)
+            if (status.dependsOnToday && HoursTrust.holiday(at) != null) {
+                return RestaurantStatusText(HOLIDAY_CARD, Tone.NEUTRAL)
             }
+            return RestaurantStatusText(line, if (status.isOpen) Tone.OPEN else Tone.CLOSED)
         }
 
         /** The detail page's line for a place that is trading. */
         fun detail(restaurant: Restaurant, at: Instant): RestaurantStatusText {
             val status = restaurant.openStatus(at)
             val line = status.line ?: return RestaurantStatusText(UNKNOWN_HOURS, Tone.NEUTRAL)
-            if (!status.isOpen) return RestaurantStatusText(line, Tone.CLOSED)
-            val holiday = HoursTrust.holiday(at) ?: return RestaurantStatusText(line, Tone.OPEN)
+            val holiday = HoursTrust.holiday(at).takeIf { status.dependsOnToday }
+                ?: return RestaurantStatusText(line, if (status.isOpen) Tone.OPEN else Tone.CLOSED)
             val usual = line.replaceFirstChar { it.lowercase(Locale.US) }
             return RestaurantStatusText(
                 "Usual hours: $usual. $holiday hours not confirmed, call ahead.",
                 Tone.NEUTRAL,
             )
         }
+
+        /** Open now, or due to open later today: what a holiday can make wrong. */
+        private val OpenStatus.dependsOnToday: Boolean
+            get() = isOpen || (this is OpenStatus.Closed && opensLaterToday)
 
         private fun lifecycleTone(restaurant: Restaurant): Tone =
             if (restaurant.lifecycle.isClosed) Tone.CLOSED else Tone.NEUTRAL

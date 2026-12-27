@@ -84,6 +84,44 @@ class RestaurantTruthTest {
     }
 
     @Test
+    fun `a holiday evening opening is not promised that morning`() {
+        // 9 AM on Christmas Day 2026; the usual hours are 11 to 10.
+        val morning = Instant.parse("2026-12-25T15:00:00Z")
+        val open = place.copy(hoursJson = daily)
+        val card = RestaurantStatusText.card(open, morning)!!
+        assertEquals("Holiday hours, call ahead", card.text)
+        assertEquals(RestaurantStatusText.Tone.NEUTRAL, card.tone)
+        assertTrue("Holiday hours, call ahead" in open.cardSpokenLabel(morning))
+        val detail = RestaurantStatusText.detail(open, morning)
+        assertEquals("Usual hours: closed, opens 11 AM. Christmas Day hours not confirmed, call ahead.", detail.text)
+        assertEquals(RestaurantStatusText.Tone.NEUTRAL, detail.tone)
+    }
+
+    @Test
+    fun `an ordinary morning and a holiday night keep their plain lines`() {
+        val open = place.copy(hoursJson = daily)
+        val ordinary = RestaurantStatusText.card(open, Instant.parse("2026-12-22T15:00:00Z"))!!
+        assertEquals("Closed, opens 11 AM", ordinary.text)
+        assertEquals(RestaurantStatusText.Tone.CLOSED, ordinary.tone)
+        // 11 PM on Christmas Day: the next opening is tomorrow, not today.
+        val night = Instant.parse("2026-12-26T05:00:00Z")
+        assertEquals("Closed, opens tomorrow 11 AM", RestaurantStatusText.card(open, night)!!.text)
+        assertEquals("Closed, opens tomorrow 11 AM", RestaurantStatusText.detail(open, night).text)
+        // A closed place is closed whatever the day.
+        val shut = open.copy(status = "closed")
+        assertEquals("Permanently closed", RestaurantStatusText.card(shut, Instant.parse("2026-12-25T15:00:00Z"))!!.text)
+    }
+
+    @Test
+    fun `opening later today is told from opening another day`() {
+        assertTrue(OpenStatus.Closed("noon").opensLaterToday)
+        assertTrue(OpenStatus.Closed("5 PM").opensLaterToday)
+        listOf("tomorrow noon", "tomorrow midnight", "Mon 11 AM", null).forEach {
+            assertFalse(OpenStatus.Closed(it).opensLaterToday, "$it")
+        }
+    }
+
+    @Test
     fun `unknown hours say so on the page and nothing on the card`() {
         assertEquals("Hours not listed, call ahead", RestaurantStatusText.detail(place, noon).text)
         assertNull(RestaurantStatusText.card(place, noon))
