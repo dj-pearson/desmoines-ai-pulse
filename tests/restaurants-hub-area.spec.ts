@@ -68,6 +68,24 @@ test.describe('at 375px', () => {
   });
 });
 
+for (const width of [390, 1280]) {
+  test(`the accessibility button is out of the way while the Area list is open, at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await prepareHub(page);
+    await page.goto('/restaurants');
+    const widget = page.getByRole('button', { name: 'Open accessibility settings' });
+    await expect(widget).toBeVisible({ timeout: 30_000 });
+    await page.locator('[data-hub-controls]').getByRole('button', { name: 'Area', exact: true }).click();
+    const option = page.getByRole('button', { name: 'Valley Junction', exact: true });
+    await expect(option).toBeVisible();
+    await expect(widget).toBeHidden();
+    // It comes back, so it is never lost.
+    await page.keyboard.press('Escape');
+    await expect(option).toBeHidden();
+    await expect(widget).toBeVisible();
+  });
+}
+
 test.describe('Nearest', () => {
   const pickNearest = async (page: Page) => {
     await page.getByRole('combobox', { name: 'Sort restaurants' }).click();

@@ -102,6 +102,10 @@ export function AccessibilityWidget() {
           // (z-50), the mobile menu included. Radix's scroll lock marks
           // <body> while one is open; the panel below is not a Radix modal.
           '[body[data-scroll-locked]_&]:hidden',
+          // A Radix popover does not lock scrolling, so the filter lists on
+          // /restaurants opened under it and it covered an option. Popover
+          // content has role=dialog; a tooltip does not and leaves this alone.
+          '[body:has(>[data-radix-popper-content-wrapper]>[role=dialog])_&]:hidden',
           'h-12 w-12 rounded-full shadow-lg',
           'bg-primary text-primary-foreground',
           'flex items-center justify-center',
