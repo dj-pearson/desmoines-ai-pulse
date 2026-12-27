@@ -309,6 +309,7 @@ struct FavoritesView: View {
                 }
 
                 if SavedSegment.showsEvents(segment) {
+                    changedSection
                     ForEach(groups.filter { $0.bucket != .past }) { group in
                         eventSection(group, now: now)
                     }
@@ -420,6 +421,29 @@ struct FavoritesView: View {
         .padding(.horizontal)
     }
 
+    // MARK: - Changed
+
+    @ViewBuilder
+    private var changedSection: some View {
+        let updates = viewModel.changedEvents
+        if !updates.isEmpty {
+            SavedChangedSection(
+                updates: updates,
+                onOpen: { openEvent($0) },
+                onDismiss: { viewModel.acknowledgeChanges(updates.map(\.event)) },
+                onRemind: { event in
+                    Task { toast = reminderToast(await LocalNotificationService.shared.toggleReminder(for: event)) }
+                }
+            )
+        }
+    }
+
+    /// Opening an event is seeing its change.
+    private func openEvent(_ event: Event) {
+        viewModel.acknowledgeChanges([event])
+        navigationPath.append(event)
+    }
+
     // MARK: - Event sections
 
     private func eventSection(_ group: SavedEventGroup, now: Date) -> some View {
@@ -439,7 +463,7 @@ struct FavoritesView: View {
             event: event,
             isPast: isPast,
             now: now,
-            onOpen: { navigationPath.append(event) },
+            onOpen: { openEvent(event) },
             onRemove: { startRemoval(.event(event)) },
             onToast: { toast = $0 },
             onCalendarResult: { showCalendarResult($0) }

@@ -146,6 +146,11 @@ struct EventDetailView: View {
                 }
             }
             await viewModel.loadEvent(event, isArchived: openedAsArchived)
+            // Seen here too, wherever it was opened from: the Saved tab need not
+            // report a change the user has just read.
+            if viewModel.isConfirmed, let account = auth.currentUser?.id.uuidString {
+                SavedEventSnapshotStore.shared.acknowledge([displayEvent], account: account)
+            }
             await checkReminder()
             // IOS-PARITY-007 — feed the Dashboard "Jump back in" rail.
             RecentlyViewedService.shared.record(

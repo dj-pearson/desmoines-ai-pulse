@@ -30,6 +30,16 @@ final class FavoritesViewModel {
     private(set) var unavailableEventIds: Set<String> = []
     private(set) var unavailableRestaurantIds: Set<String> = []
 
+    /// Saved events that changed since they were last seen.
+    private var eventUpdates: [SavedEventUpdate] = []
+    private let snapshots = SavedEventSnapshotStore.shared
+
+    /// Those still on the list: a removed event takes its line with it.
+    var changedEvents: [SavedEventUpdate] {
+        let shown = Set(events.map(\.id))
+        return eventUpdates.filter { shown.contains($0.id) }
+    }
+
     /// One line for reminders the last load moved or removed; shown as a toast.
     var reminderNotice: String?
 
@@ -144,6 +154,13 @@ final class FavoritesViewModel {
             let changes = await LocalNotificationService.shared.reconcileReminders(with: rows)
             guard token == generation else { return }
             reminderNotice = ReminderChange.summary(changes)
+            // After the reminders, so a changed row can say its own is right.
+            if let account = auth.currentUser?.id.uuidString {
+                eventUpdates = snapshots.updates(
+                    after: rows, savedIds: favoritesService.lastLoadFailed ? nil : eventIds,
+                    account: account, previous: eventUpdates
+                )
+            }
         }
     }
 
@@ -162,6 +179,7 @@ final class FavoritesViewModel {
         loadError = nil
         transientError = nil
         reminderNotice = nil
+        eventUpdates = []
         events = []
         favoriteRestaurants = []
         favoriteAttractions = []
@@ -232,6 +250,18 @@ final class FavoritesViewModel {
             }
         }
         updatePastCount()
+        // A newly saved event starts from what it looks like now.
+        if let account = auth.currentUser?.id.uuidString { snapshots.remember(events, account: account) }
+    }
+
+    // MARK: - Changed since last seen
+
+    /// "Got it", or one event opened: what is on screen is now what was seen.
+    func acknowledgeChanges(_ seen: [Event]) {
+        guard let account = auth.currentUser?.id.uuidString else { return }
+        snapshots.acknowledge(seen, account: account)
+        let ids = Set(seen.map(\.id))
+        eventUpdates.removeAll { ids.contains($0.id) }
     }
 
     private func fetch<T>(_ operation: () async throws -> [T]) async -> Result<[T], Error> {
