@@ -13,17 +13,26 @@ on:
       - 'android/**'
       - '.github/workflows/android-ci.yml'
   workflow_dispatch:
+    inputs:
+      screens:
+        description: 'Only take pictures of the main screens (scripts/app-screens.mjs)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-ci-${{ github.ref }}
+  # A screens run gets its own group: it must not cancel a normal run on the
+  # same branch, or be cancelled by one.
+  group: android-ci-${{ github.ref }}${{ inputs.screens && '-screens' || '' }}
   cancel-in-progress: true
 
 jobs:
   build:
     name: Lint, Test & Build
+    if: ${{ !inputs.screens }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -201,3 +210,115 @@ jobs:
         with:
           name: test-results
           path: android/app/build/reports/tests/
+
+  # Pictures of the main screens, for a reviewer with no emulator. Dispatch
+  # only. The debug app is built against a fixture server on this runner, so the
+  # screens have rows in them and the app needs no fixture code. The images, the
+  # accessibility findings and the server's log are one artifact.
+  screens:
+    name: Screens
+    if: github.event_name == 'workflow_dispatch' && inputs.screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SCREENS_DIR: ${{ github.workspace }}/screens
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+
+      - name: Install Android SDK Platform 37
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      # 10.0.2.2 is the emulator's name for this runner.
+      - name: Start the fixture server
+        run: |
+          mkdir -p "$SCREENS_DIR"
+          nohup node scripts/app-screens/fixture-server.mjs --port 8787 --origin http://10.0.2.2:8787 --out "$SCREENS_DIR" > "$SCREENS_DIR/server.txt" 2>&1 &
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8787/__health
+
+      # The maps key is a placeholder, so the map draws its pins on blank tiles.
+      - name: Create local.properties for the fixture server
+        working-directory: android
+        run: |
+          cat > local.properties << 'EOF'
+          SUPABASE_URL=http://10.0.2.2:8787
+          SUPABASE_ANON_KEY=fixture-key
+          GOOGLE_WEB_CLIENT_ID=placeholder-client-id
+          GOOGLE_MAPS_API_KEY=placeholder-maps-key
+          EOF
+
+      - name: Create placeholder google-services.json
+        working-directory: android/app
+        run: |
+          cat > google-services.json << 'EOFGS'
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "placeholder-project",
+              "storage_bucket": "placeholder-project.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.desmoines.aipulse"
+                  }
+                },
+                "api_key": [
+                  {
+                    "current_key": "placeholder-api-key"
+                  }
+                ],
+                "services": {}
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOFGS
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Software GL: the runner has no GPU, and without it the screen is black.
+      - name: Take the pictures
+        timeout-minutes: 45
+        working-directory: android
+        run: |
+          ./gradlew :app:screensDebugAndroidTest -Pscreens \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.desmoines.aipulse.screens.ScreensTest \
+            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
+
+      - name: Keep the device log
+        if: failure()
+        run: find android/app/build/outputs/androidTest-results/managedDevice -name 'logcat*.txt' -exec cp {} "$SCREENS_DIR/" \;
+
+      # Also after a failure: a picture of the wrong screen is the explanation.
+      - name: Upload the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-screens
+          path: screens/
+          retention-days: 14
