@@ -311,17 +311,12 @@ class EventDetailViewModel @Inject constructor(
 
     // MARK: - Directions
 
+    /** Null when the row has no pin; the screen then searches by name instead. */
     fun createDirectionsIntent(): Intent? {
         val coord = loadedEvent?.coordinate ?: return null
         val uri = Uri.parse("google.navigation:q=${coord.latitude},${coord.longitude}")
         return Intent(Intent.ACTION_VIEW, uri).apply {
             setPackage("com.google.android.apps.maps")
         }
-    }
-
-    fun createDirectionsFallbackIntent(): Intent? {
-        val coord = loadedEvent?.coordinate ?: return null
-        val uri = Uri.parse("geo:${coord.latitude},${coord.longitude}?q=${coord.latitude},${coord.longitude}")
-        return Intent(Intent.ACTION_VIEW, uri)
     }
 }

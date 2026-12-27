@@ -93,15 +93,16 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
                 }
             },
             onOpenDirections = {
-                // Both hops go through the safe launcher: the old catch block
-                // called startActivity again unguarded, so a device with neither
-                // Google Maps nor a geo: handler crashed from inside the handler.
-                if (!com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsIntent())) {
-                    com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsFallbackIntent())
+                val loaded = (state as? com.desmoines.aipulse.ui.screens.eventdetail.EventDetailState.Loaded)?.event
+                val pin = loaded?.coordinate
+                if (pin != null) {
+                    if (!com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsIntent())) {
+                        com.desmoines.aipulse.util.SafeLinkLauncher.openMap(context, pin.latitude, pin.longitude, loaded.venue)
+                    }
+                } else {
+                    loaded?.let { com.desmoines.aipulse.util.EventDirections.searchText(it) }
+                        ?.let { com.desmoines.aipulse.util.SafeLinkLauncher.openMapSearch(context, it) }
                 }
-            },
-            onOpenDirectionsFallback = {
-                com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsFallbackIntent())
             },
             onShowSubscription = {
                 navController.navigate(Route.Subscription.route)

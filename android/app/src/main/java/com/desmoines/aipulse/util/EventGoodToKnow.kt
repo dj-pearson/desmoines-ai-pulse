@@ -25,7 +25,7 @@ data class EventGoodToKnow(
     companion object {
         fun from(event: Event): EventGoodToKnow = EventGoodToKnow(
             insiderTake = event.aiWriteup?.trim()
-                ?.takeIf { it.isNotEmpty() && it != event.displayDescription.trim() },
+                ?.takeIf { take -> AiText.plain(take).let { it.isNotEmpty() && it != event.plainDescription } },
             keyFacts = entries(event.geoKeyFacts).mapNotNull(::text),
             faq = entries(event.geoFaq).mapNotNull { entry ->
                 val item = entry as? JsonObject ?: return@mapNotNull null

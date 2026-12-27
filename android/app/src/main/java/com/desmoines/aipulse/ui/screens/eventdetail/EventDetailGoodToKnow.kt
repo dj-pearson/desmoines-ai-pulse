@@ -25,16 +25,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.desmoines.aipulse.data.model.Event
+import com.desmoines.aipulse.ui.components.AiAssistedHeading
+import com.desmoines.aipulse.ui.components.PlainTextBlocks
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
 import com.desmoines.aipulse.util.EventFaq
 import com.desmoines.aipulse.util.EventGoodToKnow
+
+private const val AI_EXPLANATION =
+    "Written with AI from the event listing. Check times, prices and details with the organizer."
 
 /** Write-up, key facts and questions, free for everyone. Nothing when the row has none. */
 @Composable
@@ -50,22 +54,13 @@ internal fun EventDetailGoodToKnow(event: Event) {
     ) {
         content.insiderTake?.let { take ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Heading("Insider take")
-                Text(
-                    text = take,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "AI-assisted summary",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                AiAssistedHeading("Insider take", AI_EXPLANATION)
+                PlainTextBlocks(take)
             }
         }
         if (content.keyFacts.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Heading("Good to know")
+                AiAssistedHeading("Good to know", AI_EXPLANATION)
                 content.keyFacts.forEach { fact ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(
@@ -83,21 +78,11 @@ internal fun EventDetailGoodToKnow(event: Event) {
         }
         if (content.faq.isNotEmpty()) {
             Column {
-                Heading("Questions")
+                AiAssistedHeading("Questions", AI_EXPLANATION)
                 content.faq.forEach { QuestionRow(it) }
             }
         }
     }
-}
-
-@Composable
-private fun Heading(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.semantics { heading() },
-    )
 }
 
 @Composable

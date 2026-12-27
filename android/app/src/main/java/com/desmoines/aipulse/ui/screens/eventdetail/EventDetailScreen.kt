@@ -3,10 +3,6 @@ package com.desmoines.aipulse.ui.screens.eventdetail
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.desmoines.aipulse.ui.components.icon
 import com.desmoines.aipulse.ui.components.EventStatusLabel
-import android.content.Intent
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,15 +37,8 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,7 +64,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -87,12 +75,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.desmoines.aipulse.data.model.Event
+import com.desmoines.aipulse.ui.components.AiAssistedHeading
 import com.desmoines.aipulse.ui.components.CachedAsyncImage
 import com.desmoines.aipulse.ui.components.CategoryBadge
 import com.desmoines.aipulse.ui.components.EmptyStateView
 import com.desmoines.aipulse.ui.components.FullScreenImageViewer
 import com.desmoines.aipulse.ui.components.HeartBurst
 import com.desmoines.aipulse.ui.components.LoadingView
+import com.desmoines.aipulse.ui.components.PlainTextBlocks
 import com.desmoines.aipulse.ui.components.reviews.ReviewsSection
 import com.desmoines.aipulse.ui.theme.BrandOrange
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
@@ -100,6 +90,7 @@ import com.desmoines.aipulse.ui.theme.GlassIntensity
 import com.desmoines.aipulse.ui.theme.PremiumTokens
 import com.desmoines.aipulse.ui.theme.StatusSuccess
 import com.desmoines.aipulse.ui.theme.glassSurface
+import com.desmoines.aipulse.util.EventDirections
 import com.desmoines.aipulse.util.EventPastState
 import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventSeries
@@ -124,7 +115,6 @@ fun EventDetailScreen(
     onToggleFavorite: () -> Unit,
     onAddToCalendar: () -> Unit,
     onOpenDirections: () -> Unit,
-    onOpenDirectionsFallback: () -> Unit,
     onShowSubscription: () -> Unit,
     onNavigateToEventDetail: (String) -> Unit,
     onOpenSourceUrl: (String) -> Unit,
@@ -269,8 +259,7 @@ fun EventDetailScreen(
             EventDetailInfo(
                 event = event,
                 distanceText = distanceText,
-                onOpenDirections = onOpenDirections,
-                onOpenDirectionsFallback = onOpenDirectionsFallback
+                onOpenDirections = onOpenDirections
             )
 
             // Action Buttons
@@ -544,8 +533,7 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
 private fun EventDetailInfo(
     event: Event,
     distanceText: String? = null,
-    onOpenDirections: () -> Unit,
-    onOpenDirectionsFallback: () -> Unit
+    onOpenDirections: () -> Unit
 ) {
     Column(
         modifier = Modifier.padding(16.dp),
@@ -587,34 +575,9 @@ private fun EventDetailInfo(
                 }
             }
 
-            if (event.coordinate != null) {
-                val context = LocalContext.current
+            if (EventDirections.isOffered(event)) {
                 IconButton(
-                    onClick = {
-                        try {
-                            context.startActivity(onOpenDirections.let {
-                                // Try Google Maps first, fallback to generic geo intent
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(
-                                        "google.navigation:q=${event.coordinate!!.latitude},${event.coordinate!!.longitude}"
-                                    )
-                                ).apply { setPackage("com.google.android.apps.maps") }
-                                if (intent.resolveActivity(context.packageManager) != null) {
-                                    intent
-                                } else {
-                                    Intent(
-                                        Intent.ACTION_VIEW,
-                                        android.net.Uri.parse(
-                                            "geo:${event.coordinate!!.latitude},${event.coordinate!!.longitude}?q=${event.coordinate!!.latitude},${event.coordinate!!.longitude}"
-                                        )
-                                    )
-                                }
-                            })
-                        } catch (_: Exception) {
-                            // Fallback handled
-                        }
-                    },
+                    onClick = onOpenDirections,
                     modifier = Modifier.semantics {
                         contentDescription = "Get directions to ${event.venue ?: event.displayLocation}"
                     }
@@ -697,31 +660,25 @@ private fun EventDetailInfo(
     }
 
     // Description
-    if (event.displayDescription.isNotEmpty()) {
+    if (event.plainDescription.isNotEmpty()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .animateContentSize(
-                    animationSpec = spring(stiffness = Spring.StiffnessLow)
-                )
         ) {
-            Text(
-                text = "About",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.semantics { heading() }
+            AiAssistedHeading(
+                title = "About",
+                explanation = DESCRIPTION_AI_EXPLANATION.takeIf { event.descriptionIsAiWritten },
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = event.displayDescription,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = MaterialTheme.typography.bodyMedium.lineHeight
-            )
+            PlainTextBlocks(event.displayDescription)
         }
     }
 }
+
+private const val DESCRIPTION_AI_EXPLANATION =
+    "This description was rewritten or expanded with AI from the source listing. " +
+        "Check times and prices with the source."
 
 /**
  * A line about the event as a whole: "This event has already happened", as iOS
@@ -756,126 +713,6 @@ private fun EventDetailBanner(icon: ImageVector, text: String, isWarning: Boolea
                 fontWeight = FontWeight.SemiBold,
                 color = content,
             )
-        }
-    }
-}
-
-// endregion
-
-// region Actions
-
-@Composable
-private fun EventDetailActions(
-    event: Event,
-    offersAddToCalendar: Boolean,
-    calendarAdded: Boolean,
-    isReminderSet: Boolean,
-    showReminderButton: Boolean,
-    onAddToCalendar: () -> Unit,
-    onToggleReminder: () -> Unit,
-    onOpenSourceUrl: (String) -> Unit,
-) {
-    val haptic = rememberHapticPerformer()
-
-    Column(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Add to Calendar, free as it is on a Saved row. Not for a past row.
-            if (offersAddToCalendar) {
-                Button(
-                    onClick = {
-                        haptic.medium()
-                        onAddToCalendar()
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = !calendarAdded,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (calendarAdded) StatusSuccess else MaterialTheme.colorScheme.primary,
-                        disabledContainerColor = StatusSuccess
-                    )
-                ) {
-                    Icon(
-                        imageVector = if (calendarAdded) Icons.Filled.CheckCircle else Icons.Filled.CalendarMonth,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (calendarAdded) "Added" else "Add to Calendar",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            // More Info external link
-            if (!event.sourceUrl.isNullOrEmpty()) {
-                Button(
-                    onClick = { onOpenSourceUrl(event.sourceUrl) },
-                    modifier = if (offersAddToCalendar) Modifier.weight(1f) else Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Link,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "More Info",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
-
-        // Remind Me button. Hidden once the event has started, unless a reminder
-        // is still set and needs a way to be cancelled (matches iOS).
-        if (showReminderButton) {
-            val reminderLabel = if (isReminderSet) {
-                "Cancel reminder for ${event.title}"
-            } else {
-                "Remind me about ${event.title}"
-            }
-            Button(
-                onClick = {
-                    haptic.medium()
-                    onToggleReminder()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = reminderLabel },
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isReminderSet) BrandOrange else MaterialTheme.colorScheme.surfaceVariant
-                )
-            ) {
-                Icon(
-                    imageVector = if (isReminderSet) Icons.Filled.Notifications else Icons.Filled.NotificationsNone,
-                    contentDescription = null,
-                    tint = if (isReminderSet) Color.White else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (isReminderSet) "Reminder set" else "Remind Me",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isReminderSet) Color.White else MaterialTheme.colorScheme.onSurface
-                )
-            }
         }
     }
 }
@@ -1014,7 +851,6 @@ private fun EventDetailScreenPreview() {
             onToggleFavorite = {},
             onAddToCalendar = {},
             onOpenDirections = {},
-            onOpenDirectionsFallback = {},
             onShowSubscription = {},
             onNavigateToEventDetail = {},
             onOpenSourceUrl = {},
@@ -1036,7 +872,6 @@ private fun EventDetailScreenFreeUserPreview() {
             onToggleFavorite = {},
             onAddToCalendar = {},
             onOpenDirections = {},
-            onOpenDirectionsFallback = {},
             onShowSubscription = {},
             onNavigateToEventDetail = {},
             onOpenSourceUrl = {},

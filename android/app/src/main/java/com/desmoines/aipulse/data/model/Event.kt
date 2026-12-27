@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.data.model
 
+import com.desmoines.aipulse.util.AiText
 import com.desmoines.aipulse.util.EventStatus
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -37,6 +38,9 @@ data class Event(
     @SerialName("original_description") val originalDescription: String? = null,
     @SerialName("image_url") val imageUrl: String? = null,
     @SerialName("source_url") val sourceUrl: String? = null,
+    /** The link checker got no page back from [sourceUrl]. Read through EventOutboundLink. */
+    @SerialName("source_url_broken") val sourceUrlBroken: Boolean? = null,
+    @SerialName("affiliate_url") val affiliateUrl: String? = null,
     @SerialName("is_featured") val isFeatured: Boolean? = null,
     @SerialName("is_enhanced") val isEnhanced: Boolean? = null,
     val latitude: Double? = null,
@@ -128,9 +132,21 @@ data class Event(
     val priceLabel: String
         get() = EventPrice.label(price)
 
-    /** Best available description: enhanced > aiWriteup > original > description. */
+    /**
+     * Best available description, as stored: enhanced > aiWriteup > original >
+     * description, skipping blank ones. Show [plainDescription] instead.
+     */
     val displayDescription: String
-        get() = enhancedDescription ?: aiWriteup ?: originalDescription ?: description ?: ""
+        get() = listOf(enhancedDescription, aiWriteup, originalDescription, description)
+            .firstOrNull { !it.isNullOrBlank() } ?: ""
+
+    /** [displayDescription] without markdown marks or model labels. */
+    val plainDescription: String
+        get() = AiText.plain(displayDescription)
+
+    /** Whether a model wrote or rewrote the description, which the screen says. */
+    val descriptionIsAiWritten: Boolean
+        get() = displayDescription.let { it.isNotEmpty() && (it == enhancedDescription || it == aiWriteup) }
 
     /** Display-friendly location combining venue and city. */
     val displayLocation: String

@@ -54,7 +54,7 @@ data class EventCalendarEntry(
                     endMillis = endInstant.toInstant().toEpochMilli(),
                     isAllDay = false,
                     location = event.displayLocation,
-                    description = event.displayDescription,
+                    description = event.plainDescription,
                     timeZoneId = zone,
                 )
             }
@@ -71,7 +71,7 @@ data class EventCalendarEntry(
                 endMillis = utcMidnight(lastDay.plusDays(1)),
                 isAllDay = true,
                 location = event.displayLocation,
-                description = event.displayDescription,
+                description = event.plainDescription,
                 timeZoneId = ALL_DAY_TIME_ZONE,
             )
         }
