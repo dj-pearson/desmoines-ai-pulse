@@ -22,7 +22,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,9 +54,7 @@ import com.desmoines.aipulse.ui.components.HeartBurst
 import com.desmoines.aipulse.ui.components.rememberCurrentInstant
 import com.desmoines.aipulse.ui.components.reviews.ReviewsSection
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
-import com.desmoines.aipulse.ui.theme.GlassIntensity
 import com.desmoines.aipulse.ui.theme.PremiumTokens
-import com.desmoines.aipulse.ui.theme.glassSurface
 import com.desmoines.aipulse.util.rememberHapticPerformer
 
 private val LOAD_COPY = DetailLoadCopy(
@@ -234,33 +232,22 @@ private fun RestaurantDetailHeader(
                 .background(PremiumTokens.ImageScrim)
         )
 
-        // Title overlay, wrapped in glass panel for legibility and cohesion
+        // White text on a panel dark enough for it over any photo, and over the
+        // pale placeholder when there is none (4.7:1 on pure white).
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(16.dp)
-                .glassSurface(
-                    shape = RoundedCornerShape(PremiumTokens.CornerLg),
-                    intensity = GlassIntensity.Overlay,
-                    elevation = PremiumTokens.Elevation2,
-                )
+                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(PremiumTokens.CornerLg))
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            // Cuisine badge
-            restaurant.cuisine?.let { cuisine ->
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.2f)
-                ) {
-                    Text(
-                        text = cuisine,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
+            restaurant.cuisine?.takeIf { it.isNotBlank() }?.let { cuisine ->
+                Text(
+                    text = cuisine,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
             }
 
             Text(
@@ -269,7 +256,8 @@ private fun RestaurantDetailHeader(
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
                 maxLines = 3,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
             )
         }
     }

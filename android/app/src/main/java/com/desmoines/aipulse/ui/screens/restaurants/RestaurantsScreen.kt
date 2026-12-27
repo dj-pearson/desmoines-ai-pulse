@@ -53,6 +53,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -61,12 +62,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -333,12 +336,20 @@ private fun CheckingMoreRow() {
 @Composable
 private fun FiltersButton(count: Int, onClick: () -> Unit) {
     IconButton(onClick = onClick) {
-        BadgedBox(badge = { if (count > 0) Badge { Text("$count") } }) {
+        BadgedBox(badge = { if (count > 0) FilterCount(count) }) {
             Icon(
                 Icons.Filled.FilterList,
                 contentDescription = if (count > 0) "Filters, $count active" else "Filters",
             )
         }
+    }
+}
+
+/** Kept at its normal size: larger text pushes it past the button's edge, which cuts it off. The button says the count. */
+@Composable
+private fun FilterCount(count: Int) {
+    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1f)) {
+        Badge { Text("$count") }
     }
 }
 
@@ -407,7 +418,7 @@ private fun ActiveFilters(filters: RestaurantFilters, actions: RestaurantsAction
             InputChip(
                 selected = false,
                 onClick = { actions.onFiltersChanged(without) },
-                label = { Text(label) },
+                label = { Text(label, modifier = Modifier.padding(vertical = 4.dp)) },
                 trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 modifier = Modifier.semantics { contentDescription = "Remove filter: $label" },
             )

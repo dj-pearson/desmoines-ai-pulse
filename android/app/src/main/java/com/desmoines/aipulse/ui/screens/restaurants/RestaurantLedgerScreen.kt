@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.desmoines.aipulse.data.model.LedgerEntry
@@ -290,7 +291,12 @@ private fun SourceLine(source: String, entry: LedgerEntry, actions: RestaurantLe
         contentPadding = PaddingValues(horizontal = 16.dp),
         modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Source for ${entry.name}: $source" },
     ) {
-        Text("Source: $source", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        Text(
+            "Source: $source",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textDecoration = TextDecoration.Underline,
+        )
     }
 }
 

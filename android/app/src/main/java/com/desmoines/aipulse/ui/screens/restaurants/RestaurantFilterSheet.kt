@@ -171,7 +171,8 @@ internal fun DiningChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(text, style = MaterialTheme.typography.labelLarge) },
+        // The padding lets the chip grow with large text instead of touching its edges.
+        label = { Text(text, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 4.dp)) },
         leadingIcon = leadingIcon,
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = MaterialTheme.colorScheme.primary,

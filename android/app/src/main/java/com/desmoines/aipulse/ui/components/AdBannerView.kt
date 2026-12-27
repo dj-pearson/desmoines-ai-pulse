@@ -77,8 +77,7 @@ fun AdBannerView(
                     Text(
                         text = "Go ad-free with Insider \u2014 plus AI Trip Planner, advanced filters, unlimited saves & more.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
