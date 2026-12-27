@@ -33,7 +33,7 @@
  * production-side question and needs the network, so it is opt-in.
  *
  * /media/** is skipped: it is served by a Cloudflare Pages Function, not from
- * dist/, so absence there means nothing. Hashed /assets/ chunks are skipped too -
+ * dist/, so absence there means nothing. Hashed /static/ chunks are skipped too -
  * a missing one breaks the page far more loudly than this check would.
  *
  *   node scripts/check-asset-content-types.mjs           # offline, gates PRs
@@ -81,7 +81,7 @@ for (const { file, route } of pages) {
     for (const m of html.matchAll(pattern)) {
       // Bundler chunks are content-hashed; if one were missing the page would
       // not render at all, which is a louder failure than this check.
-      if (m[1].startsWith('/assets/')) continue;
+      if (/^\/(static|assets)\//.test(m[1])) continue;
       // Served by functions/media, not from dist/ - absence proves nothing.
       if (m[1].startsWith('/media/')) continue;
       // Fonts and analytics hosts are somebody else's uptime, not ours.

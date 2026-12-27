@@ -38,8 +38,16 @@ const EVENT = '/events/jazz-night-2020-03-02';
 const landings = '<a href="/events/ankeny">Ankeny</a><a href="/events/april-2020">April</a><a href="/restaurants/ankeny">Ankeny</a>';
 const loc = (path) => `<loc>https://desmoinesinsider.com${path}</loc>`;
 
+const ENTRY = '/static/abc12345/index-1.js';
+const LAZY = '/static/abc12345/Lazy-2.js';
+const SCRIPT = { 'content-type': 'text/javascript' };
+const HOME = page('/', `<script type="module" crossorigin src="${ENTRY}"></script>`);
+
 const HEALTHY = {
-  '/': [200, page('/')],
+  '/': [200, HOME],
+  [ENTRY]: [200, `const m=["${LAZY.slice(1)}","static/abc12345/Lazy-3.css"]`, SCRIPT],
+  [LAZY]: [200, 'export{}', SCRIPT],
+  '/static/abc12345/Lazy-3.css': [200, 'a{}'],
   '/events': [200, page('/events', `${landings}<a href="/events/old-show-2020-01-01">Old</a><a href="${EVENT}">Jazz</a>`)],
   [EVENT]: [200, page(EVENT)],
   '/restaurants': [200, page('/restaurants', `${landings}<a href="/restaurants/alba">Alba</a>`)],
@@ -56,7 +64,7 @@ const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   requested.push(path);
   const route = routes[path] ?? [404, page(path)];
-  const [status, body, headers] = typeof route === 'function' ? route() : route;
+  const [status, body, headers] = typeof route === 'function' ? route(req) : route;
   res.writeHead(status, headers);
   res.end(body);
 });
@@ -92,11 +100,24 @@ await test('a healthy site passes, and one event and one restaurant page were op
   assert.ok(!requested.includes('/restaurants/ankeny'), 'a landing page was taken for a restaurant');
 });
 
+await test('a lazy script answered with the home page fails, but only as a browser asks for it (WEB-OPS-048)', async () => {
+  const origins = [];
+  const r = await run({ [LAZY]: (req) => (origins.push(req.headers.origin), req.headers.origin ? [200, HOME, SCRIPT] : HEALTHY[LAZY]) });
+  assert.equal(r.status, 1, r.out);
+  assert.equal(r.reason, `The home page scripts needs ${LAZY}, which answered with a web page.`);
+  assert.deepEqual(origins, [origin]);
+});
+
+await test('a missing stylesheet and a page with no script fail', async () => {
+  assert.match((await run({ '/static/abc12345/Lazy-3.css': [404, ''] })).reason, /Lazy-3\.css, which returned HTTP 404\.$/);
+  assert.match((await run({ '/': [200, page('/')] })).reason, /loads no script of its own\.$/);
+});
+
 const loop = [301, '', { location: '/events' }];
 const cases = [
   ['a 200 events page that links to no event', { '/events': [200, page('/events', landings)] }, /^\/events links to no event\.$/],
   ['a 200 restaurants page with only landing pages', { '/restaurants': [200, page('/restaurants', landings)] }, /^\/restaurants links to no restaurant\.$/],
-  ['an app shell with no heading', { '/': [200, page('/').replace(/<h1.*<\/h1>/, '<div id="root"></div>')] }, /^\/ has no heading\.$/],
+  ['an app shell with no heading', { '/': [200, HOME.replace(/<h1.*<\/h1>/, '<div id="root"></div>')] }, /^\/ has no heading\.$/],
   ['a page that is canonical to another page', { [EVENT]: [200, page('/events')] }, /jazz-night-2020-03-02 names .*\/events as its canonical/],
   ['a redirect loop', { '/events': loop }, /^\/events redirected more than 1 time/],
   ['a sitemap index with no restaurants', { '/sitemap.xml': [200, loc('/sitemap-events.xml')] }, /^\/sitemap\.xml lists no restaurant sitemap\.$/],
@@ -112,7 +133,7 @@ for (const [name, broken, reason] of cases) {
 }
 
 await test('one redirect is allowed', async () => {
-  const r = await run({ '/': [301, '', { location: '/home' }], '/home': [200, page('/')] });
+  const r = await run({ '/': [301, '', { location: '/home' }], '/home': [200, HOME] });
   assert.equal(r.status, 0, r.out);
 });
 

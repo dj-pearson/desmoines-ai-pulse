@@ -90,7 +90,7 @@ export function staticHtmlPassthroughs(publicDir = 'public') {
 /**
  * Every prerendered page in dist/, as { file, route }.
  *
- * Skips dist/assets/ and anything staticHtmlPassthroughs names.
+ * Skips dist/static/, dist/assets/ and anything staticHtmlPassthroughs names.
  */
 export function walkPrerenderedPages(dist, publicDir = 'public') {
   const skip = staticHtmlPassthroughs(publicDir);
@@ -100,7 +100,7 @@ export function walkPrerenderedPages(dist, publicDir = 'public') {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name !== 'assets') walk(full);
+        if (entry.name !== 'static' && entry.name !== 'assets') walk(full);
         continue;
       }
       if (!entry.name.endsWith('.html')) continue;

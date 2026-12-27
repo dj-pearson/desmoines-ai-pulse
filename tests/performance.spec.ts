@@ -268,7 +268,7 @@ test.describe('Resource Loading', () => {
 
     const css = await page.evaluate(() => {
       const links = Array.from(document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'));
-      const appSheet = links.find((l) => /\/assets\/index-[^/]+\.css$/.test(l.href));
+      const appSheet = links.find((l) => /\/static\/[^/]+\/index-[^/]+\.css$/.test(l.href));
       const timing = appSheet
         ? (performance.getEntriesByName(appSheet.href)[0] as
             | (PerformanceResourceTiming & { renderBlockingStatus?: string })

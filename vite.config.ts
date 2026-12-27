@@ -3,6 +3,7 @@ import type { OutputBundle } from "rollup";
 import react from "@vitejs/plugin-react";
 import path from "path";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import { componentTagger } from "lovable-tagger";
 import { visualizer } from "rollup-plugin-visualizer";
 
@@ -82,6 +83,43 @@ export const CRITICAL_PATH_CHUNKS: readonly string[] = [
   "vendor-supabase",
 ];
 
+/**
+ * This release's own folder for build output (WEB-OPS-048). A shared folder let
+ * a deploy in progress cache the wrong file under a script's name for a year;
+ * public/_headers has the account. Rebuilding one commit keeps the folder, so
+ * the daily rebuild does not empty anyone's cache.
+ */
+function releaseId(): string {
+  const sha =
+    process.env.CF_PAGES_COMMIT_SHA ||
+    (() => {
+      try {
+        return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      } catch {
+        return "";
+      }
+    })();
+  return /^[0-9a-f]{8,}$/.test(sha) ? sha.slice(0, 8) : "local";
+}
+const RELEASE_ID = releaseId();
+const BUILD_DIR = `static/${RELEASE_ID}`;
+
+/** Fills this release's folder into dist/_headers. Fails the build if the rule is gone. */
+function releaseHeaders(): Plugin {
+  return {
+    name: "release-headers",
+    apply: "build",
+    closeBundle() {
+      const file = path.resolve(__dirname, "dist/_headers");
+      const text = fs.readFileSync(file, "utf8");
+      if (!text.includes("/static/__RELEASE__/*")) {
+        throw new Error("public/_headers has no /static/__RELEASE__/* rule, so no script would be cached (WEB-OPS-048)");
+      }
+      fs.writeFileSync(file, text.split("__RELEASE__/*").join(`${RELEASE_ID}/*`));
+    },
+  };
+}
+
 export const HEAVY_PRELOAD_BYTES = 150 * 1024;
 
 /**
@@ -102,11 +140,11 @@ export function findHeavyPreloads(
   exempt: readonly string[] = CRITICAL_PATH_CHUNKS
 ): { fileName: string; bytes: number }[] {
   const out: { fileName: string; bytes: number }[] = [];
-  for (const m of html.matchAll(/<link rel="modulepreload"[^>]*href="\/(assets\/[^"]+)"/g)) {
+  for (const m of html.matchAll(/<link rel="modulepreload"[^>]*href="\/(static\/[^"]+)"/g)) {
     const chunk = bundle[m[1]];
     if (!chunk || chunk.type !== "chunk" || exempt.includes(chunk.name)) continue;
     const bytes = Buffer.byteLength(chunk.code);
-    if (bytes > thresholdBytes) out.push({ fileName: m[1].slice("assets/".length), bytes });
+    if (bytes > thresholdBytes) out.push({ fileName: path.posix.basename(m[1]), bytes });
   }
   return out;
 }
@@ -289,6 +327,7 @@ export default defineConfig(({ command, mode }) => {
   plugins: [
     assertHtmlEnvPlaceholders(loadedEnv), // Fail clearly on missing %VAR% (WEB-CI-022)
     injectBuildTimestamp(), // Add timestamp to prevent HTML caching
+    releaseHeaders(),
     removeLazyPreloads(), // Remove vendor-maps/vendor-three from preload list
     preloadTrim.plugin, // Captures the bundle for modulePreload below (WEB-PERF-066)
     react({
@@ -338,7 +377,7 @@ export default defineConfig(({ command, mode }) => {
     // Upload to error tracking service but don't deploy publicly
     sourcemap: mode === "production" ? "hidden" : true,
     outDir: "dist",
-    assetsDir: "assets",
+    assetsDir: BUILD_DIR,
     cssCodeSplit: true,
     minify: "esbuild", // Use esbuild - faster and more reliable than terser
     target: "es2020",
@@ -507,9 +546,9 @@ export default defineConfig(({ command, mode }) => {
           // Don't bundle anything else - let Vite's automatic code splitting handle it
           return undefined;
         },
-        assetFileNames: "assets/[name]-[hash][extname]",
-        chunkFileNames: "assets/[name]-[hash].js",
-        entryFileNames: "assets/[name]-[hash].js",
+        assetFileNames: `${BUILD_DIR}/[name]-[hash][extname]`,
+        chunkFileNames: `${BUILD_DIR}/[name]-[hash].js`,
+        entryFileNames: `${BUILD_DIR}/[name]-[hash].js`,
         // No chunk merging (WEB-PERF-065). 1 is Rollup's default: it folds
         // away only chunks with no code at all. Any larger value merges small
         // chunks into a chunk their importers share, and every route that
@@ -552,7 +591,7 @@ export default defineConfig(({ command, mode }) => {
   // Optimize dependencies
   // Top level, where Vite reads it: esbuild transforms every module during
   // `vite build`, and `drop` removes console.* and debugger from app code.
-  // scripts/check-dist-console.mjs checks the result in dist/assets.
+  // scripts/check-dist-console.mjs checks the result in dist/static.
   esbuild: mode === "production" ? { drop: ["console", "debugger"] } : undefined,
   optimizeDeps: {
     include: [

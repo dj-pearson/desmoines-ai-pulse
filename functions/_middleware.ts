@@ -1801,6 +1801,7 @@ export async function onRequest(context: EventContext) {
 
   // Serve static assets directly.
   if (
+    pathname.startsWith("/static/") ||
     pathname.startsWith("/assets/") ||
     pathname.match(/\.(js|css|png|jpg|jpeg|gif|svg|webp|ico|woff|woff2|ttf|json|xml|txt)$/)
   ) {
