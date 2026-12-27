@@ -66,25 +66,6 @@
   Expires: 0
   Content-Type: application/javascript; charset=utf-8
 
-# Static Assets - Long-term caching for performance (1 year)
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
-  
-# JavaScript Files - Long-term cache with immutable
-/assets/*.js
-  Content-Type: text/javascript; charset=utf-8
-  Cache-Control: public, max-age=31536000, immutable
-
-/assets/*.mjs
-  Content-Type: text/javascript; charset=utf-8
-  Cache-Control: public, max-age=31536000, immutable
-  
-# CSS Files - Long-term cache with immutable
-/assets/*.css
-  Content-Type: text/css; charset=utf-8
-  Cache-Control: public, max-age=31536000, immutable
-  X-Content-Type-Options: nosniff
-  
 # Font Files - Long-term cache
 /*.woff2
   Cache-Control: public, max-age=31536000, immutable
@@ -185,3 +166,23 @@
 
 /search/*
   X-Robots-Tag: noindex, follow
+
+# Build output. Each release writes to its own folder, /static/<commit>/, and
+# only that folder is cached for a year. __RELEASE__ is filled in by
+# releaseHeaders() in vite.config.ts.
+#
+# A year on everything under one shared folder broke the site on 2026-12-23
+# (WEB-OPS-048). While a deploy spreads, a page from the new build can ask an
+# edge still on the old one for a script it does not have. The old build answered
+# with index.html and a 200, and the year-long rule kept that HTML as the script.
+# Now the old build has no long-cache rule for the new folder, and
+# public/static/404.html makes the answer a 404.
+#
+# "! Cache-Control" drops what an earlier rule set; without it values are joined.
+/static/*
+  ! Cache-Control
+  Cache-Control: no-store
+
+/static/__RELEASE__/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable

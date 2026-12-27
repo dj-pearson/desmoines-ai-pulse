@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Fails when a production chunk in dist/assets still calls console.* from app
+ * Fails when a production chunk in dist/static still calls console.* from app
  * code.
  *
  * CLAUDE.md says console.* is stripped in production, and for a long time it
@@ -39,7 +39,16 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 // Optional first argument: a build output directory other than dist/.
-const ASSETS = path.resolve(process.argv[2] ?? 'dist', 'assets');
+const STATIC = path.resolve(process.argv[2] ?? 'dist', 'static');
+// Vite writes to one folder per release under it (WEB-OPS-048).
+const releases = existsSync(STATIC)
+  ? readdirSync(STATIC, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)
+  : [];
+if (releases.length > 1) {
+  console.error(`X ${STATIC} holds ${releases.length} releases (${releases.join(', ')}), so which one to check is unclear.`);
+  process.exit(1);
+}
+const ASSETS = path.join(STATIC, releases[0] ?? 'local');
 // Written by scripts/strip-sourcemaps.mjs; keep the two in step.
 const MOVED_ASSETS = path.resolve('.sourcemaps', path.relative(process.cwd(), ASSETS));
 const movedMapsUsable = !path.relative(process.cwd(), ASSETS).startsWith('..');

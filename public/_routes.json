@@ -5,6 +5,7 @@
   ],
   "exclude": [
     "/assets/*",
+    "/static/*",
     "/ads/*",
     "/DMI-Icon-1024.png",
     "/DMI-Icon.png",

@@ -143,7 +143,8 @@ const page = (path, body = '') =>
   [200, `<link rel="canonical" href="https://desmoinesinsider.com${path}"/><h1>Heading</h1>${body}`];
 /** An old build at its own address: lists work, but no detail page is served there. */
 const oldBuild = (id, events = '<a href="/events/jazz-2020-03-02">Jazz</a>') => ({
-  [`/build-${id}/`]: page('/'),
+  [`/build-${id}/`]: page('/', '<script type="module" src="/static/abc12345/index-1.js"></script>'),
+  [`/build-${id}/static/abc12345/index-1.js`]: [200, 'export{}'],
   [`/build-${id}/events`]: page('/events', events),
   [`/build-${id}/restaurants`]: page('/restaurants', '<a href="/restaurants/alba">Alba</a>'),
   [`/build-${id}/sitemap.xml`]: [200, '<loc>https://x.invalid/sitemap-restaurants.xml</loc>'],
