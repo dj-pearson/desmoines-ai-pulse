@@ -176,6 +176,8 @@ struct SettingsView: View {
 
                     ContactSupportRow()
 
+                    SupportRequestsLink()
+
                     NavigationLink {
                         WebViewPage(
                             title: "Privacy Policy",
