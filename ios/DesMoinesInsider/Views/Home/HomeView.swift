@@ -22,8 +22,11 @@ struct HomeView: View {
     /// its window, so its first load is the weekend rather than the whole feed
     /// (IOS-DD-EVENTS-12).
     @State private var weekendVM = EventsViewModel(initialDatePreset: .thisWeekend, loadsFeatured: false)
-    /// The Tonight rail (IOS-DD-EVENTS-18), built the same way.
-    @State private var tonightVM = EventsViewModel(initialDatePreset: .tonight, loadsFeatured: false)
+    /// The Tonight rail (IOS-DD-EVENTS-18), built the same way. Its one page
+    /// goes to what starts tonight before what is already running.
+    @State private var tonightVM = EventsViewModel(
+        initialDatePreset: .tonight, loadsFeatured: false, readsStartsFirst: true
+    )
     /// Rail order, recomputed on appear and on return to the foreground only.
     /// It used to be computed in `body` from observable favorites and recents,
     /// so saving an event reordered the rails under the user's thumb
@@ -361,7 +364,8 @@ struct HomeView: View {
                 .foregroundStyle(.secondary)
 
             if viewModel.totalCount > 0 {
-                Text("\(viewModel.totalCount) upcoming events")
+                // With repeats folded the count is of rows, not cards.
+                Text("\(viewModel.totalCount) upcoming \(viewModel.laterDays.isEmpty ? "events" : "dates")")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
@@ -537,7 +541,11 @@ struct HomeView: View {
                             }
                             navigationPath.append(event)
                         } label: {
-                            EventCardView(event: event, toast: $toast)
+                            EventCardView(
+                                event: event,
+                                moreDates: viewModel.laterDays[event.id].map(EventRepeats.moreDatesLabel),
+                                toast: $toast
+                            )
                         }
                         .buttonStyle(.pressableCard)
                         .entranceAnimation(index: index)

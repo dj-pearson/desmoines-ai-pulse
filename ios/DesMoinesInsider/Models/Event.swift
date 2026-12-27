@@ -56,6 +56,9 @@ struct Event: Identifiable, Codable, Hashable {
     var sourceUrlBroken: Bool?
     /// A partner ticket link, when there is one (affiliate_url).
     var affiliateUrl: String?
+    /// The first row of a recurring set, on each of its later dates
+    /// (recurrence_parent_id).
+    var recurrenceParentId: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, date, location, venue, city, category, price
@@ -88,6 +91,7 @@ struct Event: Identifiable, Codable, Hashable {
         case previousDays = "previous_days"
         case sourceUrlBroken = "source_url_broken"
         case affiliateUrl = "affiliate_url"
+        case recurrenceParentId = "recurrence_parent_id"
     }
 
     // MARK: - Computed Properties
@@ -115,6 +119,13 @@ struct Event: Identifiable, Codable, Hashable {
 
     var parsedDate: Date? {
         DateParser.parse(date)
+    }
+
+    /// The start: event_start_utc, else date, as the web's startOf and
+    /// eventStartInstant read it. May be a placeholder hour; see
+    /// `hasSpecificTime`.
+    var startInstant: Date? {
+        DateParser.parse(eventStartUtc) ?? parsedDate
     }
 
     /// end_date as an instant. A bare yyyy-MM-dd is a Des Moines date, so it
@@ -210,10 +221,9 @@ struct Event: Identifiable, Codable, Hashable {
     /// A known start from 4 PM to before 4 AM Central, the web's
     /// isEveningStart (src/hooks/useEventLanding.ts), which the date night
     /// list keeps by default (IOS-AUDIT-008). A row with no specific
-    /// time is not an evening row. The instant is event_start_utc, else
-    /// date, as the web's eventStartInstant reads it.
+    /// time is not an evening row.
     var startsInTheEvening: Bool {
-        guard hasSpecificTime, let start = DateParser.parse(eventStartUtc) ?? parsedDate else { return false }
+        guard hasSpecificTime, let start = startInstant else { return false }
         let hour = DesMoinesTime.calendar.component(.hour, from: start)
         return hour >= Self.eveningStartHour || hour < Self.nightEndHour
     }
@@ -373,6 +383,7 @@ extension Event {
         previousDays = try? c.decodeIfPresent([String].self, forKey: .previousDays)
         sourceUrlBroken = try? c.decodeIfPresent(Bool.self, forKey: .sourceUrlBroken)
         affiliateUrl = try? c.decodeIfPresent(String.self, forKey: .affiliateUrl)
+        recurrenceParentId = try? c.decodeIfPresent(String.self, forKey: .recurrenceParentId)
     }
 }
 

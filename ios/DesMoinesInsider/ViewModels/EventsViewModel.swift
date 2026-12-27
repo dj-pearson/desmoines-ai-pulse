@@ -12,8 +12,11 @@ final class EventsViewModel {
     }
     /// Sponsored-arranged view of `events`, cached so the arrangement
     /// (SponsoredArranger.arrange) runs only when `events` changes — not on
-    /// every SwiftUI body pass (IOS-AUDIT-PERF-010).
+    /// every SwiftUI body pass (IOS-AUDIT-PERF-010). A repeating event is one
+    /// row here; `events` keeps them all, and paging counts those.
     private(set) var arrangedEvents: [Event] = []
+    /// Row id -> the later days folded into its card.
+    private(set) var laterDays: [String: [String]] = [:]
     private(set) var featuredEvents: [Event] = []
     private(set) var isLoading = false
     private(set) var isLoadingMore = false
@@ -146,6 +149,7 @@ final class EventsViewModel {
 
     private let service: EventFeedProviding
     private let loadsFeatured: Bool
+    private let readsStartsFirst: Bool
     private let cache = QueryCache.shared
     private let clock: () -> Date
 
@@ -153,6 +157,10 @@ final class EventsViewModel {
     static let maxAge: TimeInterval = 15 * 60
     /// The most rows one foreground refresh asks for.
     private static let maxRefreshRows = 300
+    /// A next page whose rows all fold away reads on, this many times at most:
+    /// with no new card there is nothing to scroll to that would ask again.
+    /// MAX_AUTO_PAGES in src/pages/EventsPage.tsx.
+    static let maxAutoPages = 3
 
     /// - Parameters:
     ///   - initialDatePreset: applied before the first load, without a fetch,
@@ -160,15 +168,21 @@ final class EventsViewModel {
     ///     unfiltered feed first (IOS-DD-EVENTS-12).
     ///   - loadsFeatured: false for a rail's VM, which never shows the
     ///     featured rail and should not fetch it.
+    ///   - readsStartsFirst: for the Tonight rail. Sorted by date, a page of
+    ///     runs that began days ago can leave no room for tonight's concert,
+    ///     so what starts in the window is read first and runs fill the rest.
+    ///     The result is one page; such a view model does not load more.
     ///   - clock: the current time, so tests can move it.
     init(
         service: EventFeedProviding = EventsService.shared,
         initialDatePreset: DateFilterPreset? = nil,
         loadsFeatured: Bool = true,
+        readsStartsFirst: Bool = false,
         clock: @escaping () -> Date = { Date() }
     ) {
         self.service = service
         self.loadsFeatured = loadsFeatured
+        self.readsStartsFirst = readsStartsFirst
         self.clock = clock
         // Bulk-guarded so, whether or not an observer runs during init, it
         // neither schedules a fetch nor touches the preset.
@@ -310,7 +324,7 @@ final class EventsViewModel {
         let searchForFallback = searchText
 
         do {
-            let response = try await service.fetchEvents(query: query)
+            let response = try await fetchPage(query)
             guard gen == generation else { return }
 
             // Apply premium filters client-side
@@ -375,6 +389,35 @@ final class EventsViewModel {
         }
     }
 
+    private func fetchPage(_ query: EventsService.EventsQuery) async throws -> EventsService.EventsResponse {
+        guard readsStartsFirst, query.dateStart != nil else { return try await service.fetchEvents(query: query) }
+
+        var starts = query
+        starts.windowPart = .starting
+        let starting = try await service.fetchEvents(query: starts)
+        let room = query.limit - starting.events.count
+        guard room > 0 else {
+            return .init(events: starting.events, totalCount: starting.totalCount, hasMore: false)
+        }
+
+        var runs = query
+        runs.windowPart = .running
+        runs.limit = room
+        do {
+            let running = try await service.fetchEvents(query: runs)
+            return .init(
+                events: starting.events + running.events,
+                totalCount: starting.totalCount + running.totalCount,
+                hasMore: false
+            )
+        } catch {
+            // Tonight's own shows are worth having without the runs. With
+            // none, "nothing on" would be a guess, so the failure stands.
+            if starting.events.isEmpty || Self.isCancellation(error) { throw error }
+            return starting
+        }
+    }
+
     /// Records a successful reset.
     private func markLoaded(at now: Date, window: LoadedWindow?) {
         lastFetchFailed = false
@@ -430,7 +473,18 @@ final class EventsViewModel {
             // Cancelled by a reset before it ran: fetching now would use the
             // new filters with the old list's offset.
             guard !Task.isCancelled else { return }
-            await self?.fetchEvents(reset: false)
+            await self?.loadMoreCards()
+        }
+    }
+
+    /// Reads the next page, and on past one that added no card.
+    private func loadMoreCards() async {
+        let gen = generation
+        let before = arrangedEvents.count
+        for _ in 0...Self.maxAutoPages {
+            await fetchEvents(reset: false)
+            guard gen == generation, !Task.isCancelled, errorMessage == nil,
+                  hasMore, arrangedEvents.count <= before else { return }
         }
     }
 
@@ -577,10 +631,22 @@ final class EventsViewModel {
     /// page 3 can no longer jump to the top above the user's scroll position
     /// (IOS-DD-EVENTS-13).
     private func recomputeArrangedEvents() {
-        let headCount = min(firstPageCount, events.count)
-        let head = Array(events.prefix(headCount))
+        let folded = foldsRepeats ? EventRepeats.fold(events) : nil
+        let rows = folded?.events ?? events
+        laterDays = folded?.laterDays ?? [:]
+
+        // Folding keeps the order, so the first page's cards still lead.
+        let firstPage = Set(events.prefix(firstPageCount).map(\.id))
+        let head = Array(rows.prefix { firstPage.contains($0.id) })
         arrangedEvents = SponsoredArranger.arrange(head, isSponsored: { $0.isActivelySponsored })
-            + events.dropFirst(headCount)
+            + rows.dropFirst(head.count)
+    }
+
+    /// One card per repeating event, on the plain soonest-first feed only, as
+    /// the web's `foldsRepeats`. A date, a search or a distance asks which
+    /// nights match, so there every row stays.
+    private var foldsRepeats: Bool {
+        sortBy == .soonest && selectedDatePreset == nil && searchText.isEmpty && maxDistance == nil
     }
 
     // MARK: - Premium Filters (applied client-side)

@@ -33,10 +33,22 @@ actor EventsService {
         var dateNightOnly: Bool = false
         var dateStart: Date?
         var dateEnd: Date?
+        /// Which rows of the window to read, for a rail that asks twice.
+        var windowPart: WindowPart = .all
         var isFeatured: Bool?
         var sortBy: EventSortOption = .soonest
         var limit: Int = Config.defaultPageSize
         var offset: Int = 0
+    }
+
+    /// A window split on its start, so one page can hold what starts inside it
+    /// before what was already running.
+    enum WindowPart {
+        case all
+        /// Starts at or after `dateStart`.
+        case starting
+        /// Started before `dateStart` and still on then.
+        case running
     }
 
     struct EventsResponse {
@@ -153,7 +165,11 @@ actor EventsService {
         // end_date arm of notOverFilter could never bring back day two of a
         // festival. A run that has since ended is still dropped by that filter.
         if let start = query.dateStart {
-            orGroups.append(Self.ongoingStartFilter(from: start))
+            switch query.windowPart {
+            case .all: orGroups.append(Self.ongoingStartFilter(from: start))
+            case .starting: orGroups.append(Self.startsFromFilter(start))
+            case .running: orGroups.append(Self.runningAtFilter(start))
+            }
         }
 
         // Area filter (IOS-DD-EVENTS-07): the web's exact city / bbox clauses.
@@ -191,8 +207,18 @@ actor EventsService {
     /// then. The web's ongoingStartFilter (src/hooks/useEventLanding.ts).
     /// Unquoted, like `notOverFilter`: the values are ISO timestamps.
     static func ongoingStartFilter(from start: Date) -> String {
+        "\(startsFromFilter(start)),\(runningAtFilter(start))"
+    }
+
+    /// The first arm of `ongoingStartFilter` on its own.
+    static func startsFromFilter(_ start: Date) -> String {
+        "date.gte.\(DateParser.toISO(start))"
+    }
+
+    /// The second arm of `ongoingStartFilter` on its own.
+    static func runningAtFilter(_ start: Date) -> String {
         let iso = DateParser.toISO(start)
-        return "date.gte.\(iso),and(date.lt.\(iso),end_date.gte.\(iso))"
+        return "and(date.lt.\(iso),end_date.gte.\(iso))"
     }
 
     /// A timed event that started this long ago may still be on.
@@ -648,6 +674,64 @@ actor EventsService {
         return events
     }
 
+    // MARK: - Other dates
+
+    /// Dates listed for one event, SERIES_LIMIT in src/hooks/useRelatedEvents.ts.
+    static let otherDatesLimit = 12
+    /// Rows read for a title match before the exact comparison (SERIES_SCAN).
+    static let otherDatesScan = 60
+
+    /// The other dates of `event` from the start of today in Des Moines,
+    /// soonest first. A port of the web's useEventSeries: the recurring set
+    /// when the row belongs to one, else the rows `EventRepeats` calls the
+    /// same show.
+    func fetchOtherDates(of event: Event, now: Date) async throws -> [Event] {
+        let today = DateParser.toISO(DesMoinesTime.calendar.startOfDay(for: now))
+        let words = EventSlug.titleSlug(EventStatus.splitTitle(event.title).title)
+            .split(separator: "-")
+            .joined(separator: "%")
+        // Goes into an or() filter, so only ever a UUID.
+        let parent = event.recurrenceParentId.flatMap { UUID(uuidString: $0) }?.uuidString.lowercased()
+
+        return try await withRetry { [self] in
+            let client = try db()
+            if let parent {
+                let response = try await client
+                    .from("events")
+                    .select()
+                    .neq("id", value: event.id)
+                    .neq("is_merged", value: true)
+                    .neq("is_hidden", value: true)
+                    .is("archived_at", value: nil)
+                    .gte("date", value: today)
+                    .or("recurrence_parent_id.eq.\(parent),id.eq.\(parent)")
+                    .order("date", ascending: true)
+                    .order("id", ascending: true)
+                    .limit(Self.otherDatesLimit)
+                    .execute()
+                let rows = try JSONDecoder().decode(LossyEventArray.self, from: response.data).events
+                    .filter { !$0.isOver(at: now) }
+                if !rows.isEmpty { return rows }
+            }
+            guard !words.isEmpty else { return [] }
+            let response = try await client
+                .from("events")
+                .select()
+                .neq("id", value: event.id)
+                .neq("is_merged", value: true)
+                .neq("is_hidden", value: true)
+                .is("archived_at", value: nil)
+                .gte("date", value: today)
+                .ilike("title", pattern: "%\(words)%")
+                .order("date", ascending: true)
+                .order("id", ascending: true)
+                .limit(Self.otherDatesScan)
+                .execute()
+            let rows = try JSONDecoder().decode(LossyEventArray.self, from: response.data).events
+            return Array(EventRepeats.otherDates(of: event, in: rows, now: now).prefix(Self.otherDatesLimit))
+        }
+    }
+
     // MARK: - View counting (IOS-DD-EVENTS-22)
 
     /// Ids already counted this app session.
@@ -674,7 +758,7 @@ actor EventsService {
 ///
 /// A ROLE interface, deliberately. EventsService has around forty methods; a
 /// protocol mirroring it would be unwritable and unmaintainable, and every
-/// caller would have to stub methods it never calls. This declares the three the
+/// caller would have to stub methods it never calls. This declares only what the
 /// event detail screen actually uses, so a fake in a test is a dozen lines.
 ///
 /// Same shape as `AuthProviding` (IOS-AUDIT-TEST-002): a protocol beside the
@@ -685,6 +769,8 @@ protocol EventDetailProviding: Sendable {
     func fetchRelatedEvents(eventId: String, category: String, limit: Int) async throws -> [Event]
     /// The archived row for an id the visible read refused, or nil (IOS-AUDIT-001).
     func fetchArchivedEvent(id: String) async throws -> Event?
+    /// The other upcoming dates of a repeating event, soonest first.
+    func fetchOtherDates(of event: Event, now: Date) async throws -> [Event]
 }
 
 extension EventDetailProviding {

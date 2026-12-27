@@ -88,6 +88,10 @@ struct ContentCardData {
     /// Event date for the standalone day/month badge on the standard variant.
     var dateBadge: Date?
 
+    /// A last line under the meta lines on the standard variant, such as a
+    /// repeating event's other dates. Read out after the card's own label.
+    var note: String?
+
     var pills: [CardPill] = []
     var urgency: String?
     /// Cancelled or postponed takes the place of urgency on every variant.
@@ -203,7 +207,7 @@ struct ContentCard: View {
         var prefix = ""
         if data.isSponsored { prefix += "Sponsored. " }
         if let award = data.awardBadge { prefix += "\(award) winner. " }
-        return prefix + data.accessibilityLabel
+        return prefix + data.accessibilityLabel + (data.note.map { ". \($0)" } ?? "")
     }
 
     /// Outer corner radius per variant, so the sponsored ring hugs the card edge.
@@ -381,6 +385,12 @@ struct ContentCard: View {
                     .multilineTextAlignment(.leading)
                 meta(data.metaPrimary)
                 meta(data.metaSecondary)
+                if let note = data.note {
+                    Label(note, systemImage: "calendar")
+                        .appText(.caption)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 pillsRow(limit: 3)
             }
             .padding(14)

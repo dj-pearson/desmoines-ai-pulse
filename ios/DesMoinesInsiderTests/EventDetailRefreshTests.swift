@@ -36,6 +36,10 @@ final class EventDetailRefreshTests: XCTestCase {
             if let archivedError { throw archivedError }
             return archived
         }
+
+        func fetchOtherDates(of event: Event, now: Date) async throws -> [Event] {
+            []
+        }
     }
 
     private enum FakeError: Error { case noStub, offline }

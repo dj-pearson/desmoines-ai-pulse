@@ -15,6 +15,8 @@ final class FakeEventFeed: EventFeedProviding {
 
     /// When set, calls return this instead of waiting.
     var immediate: Result<EventsService.EventsResponse, Error>?
+    /// When set, answers each call from its query.
+    var respond: (@MainActor (EventsService.EventsQuery) throws -> EventsService.EventsResponse)?
     var fuzzyResult: [Event] = []
     private(set) var fuzzyQueries: [String] = []
 
@@ -25,6 +27,7 @@ final class FakeEventFeed: EventFeedProviding {
     func fetchEvents(query: EventsService.EventsQuery) async throws -> EventsService.EventsResponse {
         let index = queries.count
         queries.append(query)
+        if let respond { return try respond(query) }
         if let immediate { return try immediate.get() }
         return try await withCheckedThrowingContinuation { pending[index] = $0 }
     }
