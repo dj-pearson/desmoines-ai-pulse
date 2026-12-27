@@ -6,6 +6,8 @@ import { MemoryRouter } from "react-router-dom";
 type User = { id: string; email: string; user_metadata: Record<string, unknown> };
 const auth: { user: User | null } = { user: null };
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
+const row: { profile: { first_name: string | null; last_name: string | null } | null } = { profile: null };
+vi.mock("@/hooks/useProfile", () => ({ useProfile: () => row }));
 vi.mock("@/components/SEOHead", () => ({ default: () => null }));
 vi.mock("@/hooks/useContactForm", () => ({ useContactForm: () => ({ submitContactForm: vi.fn(), loading: false }) }));
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -22,6 +24,7 @@ const email = () => screen.getByLabelText(/^Email/);
 
 beforeEach(() => {
   auth.user = null;
+  row.profile = null;
 });
 
 describe("contact form prefill", () => {
@@ -46,5 +49,25 @@ describe("contact form prefill", () => {
     rerender(page());
     expect(name()).toHaveValue("Someone else");
     expect(email()).toHaveValue("ada@example.com");
+  });
+
+  it("falls back to the name on the profile, which arrives last", () => {
+    auth.user = { id: "u1", email: "ada@example.com", user_metadata: {} };
+    const { rerender } = render(page());
+    expect(name()).toHaveValue("");
+    row.profile = { first_name: "Ada", last_name: "Lovelace" };
+    rerender(page());
+    expect(name()).toHaveValue("Ada Lovelace");
+  });
+
+  it("prefers the account's own name, and never fills over a cleared field", async () => {
+    auth.user = { id: "u1", email: "ada@example.com", user_metadata: { full_name: "Ada L." } };
+    row.profile = { first_name: "Ada", last_name: "Lovelace" };
+    const { rerender } = render(page());
+    expect(name()).toHaveValue("Ada L.");
+    await userEvent.clear(name());
+    row.profile = { first_name: "Augusta", last_name: null };
+    rerender(page());
+    expect(name()).toHaveValue("");
   });
 });

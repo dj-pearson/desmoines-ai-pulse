@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useContactForm, InquiryType } from "@/hooks/useContactForm";
 import { useAuth } from "@/hooks/useAuth";
+import { useProfile } from "@/hooks/useProfile";
 import SEOHead from "@/components/SEOHead";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Mail, Phone, Send, MessageSquare, Megaphone, HelpCircle, ThumbsUp, CheckCircle } from "lucide-react";
@@ -44,20 +45,32 @@ const inquiryTypes: { value: InquiryType; label: string; icon: React.ReactNode; 
   },
 ];
 
-/** Google and Apple send full_name; email sign-up stores the two parts. */
-function accountName(user: { user_metadata?: Record<string, unknown> } | null | undefined): string {
+/**
+ * Google and Apple send full_name; email sign-up stores the two parts. Someone
+ * who added their name in Profile has it on the profile row and nowhere else.
+ */
+function accountName(
+  user: { user_metadata?: Record<string, unknown> } | null | undefined,
+  profile: { first_name: string | null; last_name: string | null } | null | undefined,
+): string {
   const meta = user?.user_metadata ?? {};
   const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
-  return text(meta.full_name) || [text(meta.first_name), text(meta.last_name)].filter(Boolean).join(' ');
+  const parts = (first: unknown, last: unknown) => [text(first), text(last)].filter(Boolean).join(' ');
+  return (
+    text(meta.full_name) ||
+    parts(meta.first_name, meta.last_name) ||
+    parts(profile?.first_name, profile?.last_name)
+  );
 }
 
 export default function Contact() {
   const { user } = useAuth();
+  const { profile } = useProfile();
   const { submitContactForm, loading } = useContactForm();
   const [submitted, setSubmitted] = useState(false);
 
   const [formData, setFormData] = useState({
-    name: accountName(user),
+    name: accountName(user, profile),
     email: user?.email || '',
     phone: '',
     subject: '',
@@ -65,17 +78,17 @@ export default function Contact() {
     inquiry_type: 'general' as InquiryType
   });
 
-  // The session usually resolves after the first render. Fill in what it knows
+  // The session and the profile resolve after the first render. Fill in what they know
   // then, but never over something the person has typed or cleared.
   const touched = useRef(new Set<string>());
   useEffect(() => {
     if (!user) return;
     setFormData(prev => ({
       ...prev,
-      name: touched.current.has('name') ? prev.name : accountName(user),
+      name: touched.current.has('name') ? prev.name : accountName(user, profile),
       email: touched.current.has('email') ? prev.email : user.email || '',
     }));
-  }, [user]);
+  }, [user, profile]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,7 +100,7 @@ export default function Contact() {
       setSubmitted(true);
       touched.current.clear();
       setFormData({
-        name: accountName(user),
+        name: accountName(user, profile),
         email: user?.email || '',
         phone: '',
         subject: '',
