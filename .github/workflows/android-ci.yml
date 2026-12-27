@@ -1,12 +1,21 @@
 name: Android CI
 
+# XPLAT-018: Kotlin written in containers used to meet its first compiler on
+# main. scripts/check-ci-triggers.mjs fails if the pre-main triggers go away.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-ci.yml'
+  pull_request:
     paths:
       - 'android/**'
       - '.github/workflows/android-ci.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: android-ci-${{ github.ref }}

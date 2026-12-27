@@ -43,8 +43,6 @@ export const MOBILE_WORKFLOWS = [
     dir: 'android',
     compileSteps: ['Run Lint', 'Run Unit Tests', 'Build Debug APK'],
     mainOnlyJobs: [],
-    pending:
-      "XPLAT-018 Android half (android lane): android-ci.yml still triggers on push to main only",
   },
 ];
 
