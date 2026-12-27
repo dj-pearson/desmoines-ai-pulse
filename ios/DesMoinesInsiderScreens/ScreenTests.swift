@@ -99,7 +99,7 @@ final class ScreenTests: XCTestCase {
             app.swipeDown(velocity: .fast)
             app.swipeDown(velocity: .fast)
             tap("Openings and closings")
-            capture("restaurant-openings", showing: "Sakura Counter", "Harbor Lights", pages: 2)
+            capture("restaurant-openings", showing: "The past 12 months", "Harbor Lights", pages: 2)
 
             launch(mode)
             open("restaurant/\(Fixture.restaurant)")
@@ -108,8 +108,10 @@ final class ScreenTests: XCTestCase {
             launch(mode)
             tapTab("Search")
             capture("search-start", showing: "Try Searching", pages: 1)
-            search("jazz")
-            capture("search-results", showing: Fixture.eventTitle, pages: 1)
+            // A category and not typed text: the field does not reliably take
+            // focus from a test, and the results are the same screen.
+            tap("Music")
+            capture("search-results", showing: "Paper Tigers", pages: 1)
 
             launch(mode)
             tapTab("Map")
@@ -122,7 +124,7 @@ final class ScreenTests: XCTestCase {
 
             launch(mode)
             open("discover/trip-planner")
-            capture("trip-planner", showing: "Up to 14 days", pages: 3)
+            capture("trip-planner", showing: "AI Trip Planner", "Up to 14 days", pages: 3)
 
             launch(mode)
             open("favorites")
@@ -174,25 +176,19 @@ final class ScreenTests: XCTestCase {
 
     private func tap(_ label: String) {
         let button = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", label)).firstMatch
-        guard button.waitForExistence(timeout: 15) else { return note("[\(mode.rawValue)] No button \"\(label)\" to tap.") }
-        for _ in 0..<6 where !button.isHittable { app.swipeUp() }
-        button.tap()
-        sleep(1)
-    }
-
-    private func search(_ text: String) {
-        let field = app.searchFields.firstMatch
-        guard field.waitForExistence(timeout: 10) else { return note("[\(mode.rawValue)] No search field.") }
-        // The first tap can land while the tab is still settling, and typing
-        // into a field without focus ends the whole test.
-        for _ in 0..<4 {
-            field.tap()
-            dismissKeyboardTutorial()
-            if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true {
-                return field.typeText("\(text)\n")
+        _ = button.waitForExistence(timeout: 15)
+        // A row under the floating tab bar calls itself hittable, and the tap
+        // goes to the tab bar. Rows further down may not exist until scrolled to.
+        let floor = app.frame.maxY - 120
+        for _ in 0..<12 {
+            if button.exists, button.isHittable, button.frame.maxY < floor {
+                button.tap()
+                sleep(1)
+                return
             }
+            app.swipeUp()
         }
-        note("[\(mode.rawValue)] The search field never took focus.")
+        note("[\(mode.rawValue)] No button \"\(label)\" to tap.")
     }
 
     private func signIn() {
@@ -234,21 +230,26 @@ final class ScreenTests: XCTestCase {
 
     /// `texts` has to include something no other screen has. Home lists the same
     /// events as the detail page, so a title alone would pass a picture of Home.
+    /// The first has to be there before the picture; the others may turn up on a
+    /// later page, because a list has no element for a row it has not reached.
     private func capture(_ name: String, showing texts: String..., pages: Int) {
-        if let text = texts.first(where: { !element(containing: $0).waitForExistence(timeout: 25) }) {
-            missing.append("\(name) (\(mode.rawValue))")
-            note("[\(mode.rawValue)] \(name): never showed \"\(text)\".")
-        }
+        var waiting = texts.filter { !element(containing: $0).waitForExistence(timeout: $0 == texts[0] ? 25 : 5) }
         dismissSystemAlerts()
         // Photos fade in after the text they belong to.
         sleep(2)
         saveImage(name)
         audit(name)
-        guard pages > 1 else { return }
-        for page in 2...pages {
+        // The largest text fits about a third as much on a page.
+        let last = pages > 1 && mode == .largeText ? pages + 2 : pages
+        for page in 1..<max(last, 1) {
             app.swipeUp()
             sleep(1)
-            saveImage("\(name)-\(page)")
+            saveImage("\(name)-\(page + 1)")
+            waiting.removeAll { element(containing: $0).exists }
+        }
+        if !waiting.isEmpty {
+            missing.append("\(name) (\(mode.rawValue))")
+            note("[\(mode.rawValue)] \(name): never showed \"\(waiting.joined(separator: "\", \""))\".")
         }
     }
 

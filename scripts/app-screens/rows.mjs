@@ -344,6 +344,7 @@ export function buildRows(now, origin) {
       ]),
       // Nothing swiped, visited or voted yet; named so the log stays quiet.
       swipe_interactions: [], swipe_sessions: [], user_restaurant_interactions: [], votes: [],
+      user_email_preferences: [],
       voting_categories: full('voting_categories', [['Best Pizza', 'best-pizza', 'pizza'], ['Best Coffee', 'best-coffee', 'coffee']].map(([name, slug, icon], i) => ({
         id: id('d', 10 + i), name, slug, icon, description: 'One vote each, open to everyone.', is_active: true,
         voting_start: created, voting_end: iso(new Date(now.getTime() + 30 * DAY)), created_at: created,

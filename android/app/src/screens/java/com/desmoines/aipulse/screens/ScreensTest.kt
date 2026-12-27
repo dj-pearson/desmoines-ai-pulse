@@ -98,10 +98,10 @@ class ScreensTest {
         for (each in Mode.entries) {
             use(each)
             open("home")
-            capture("home", "Ways to explore", "Riverbank Jazz", pages = 4)
+            capture("home", "Ways to explore", "14 upcoming events", pages = 4)
 
             open("event/$EVENT")
-            capture("event-detail", "Doors open an hour", pages = 3)
+            capture("event-detail", "214 Court Ave", pages = 3)
 
             open("dining")
             capture("dining", "Openings and closings", "Copper Kettle", pages = 2)
@@ -110,7 +110,7 @@ class ScreensTest {
             capture("restaurant-openings", "Sakura Counter", "Harbor Lights", pages = 2)
 
             open("restaurant/$RESTAURANT")
-            capture("restaurant-detail", "Wood-fired chicken", pages = 3)
+            capture("restaurant-detail", "4.7 on Google", pages = 3)
 
             open("search")
             capture("search-start", "Try Searching", pages = 1)
@@ -118,9 +118,9 @@ class ScreensTest {
             capture("search-results", "Riverbank Jazz", "Paper Tigers", pages = 1)
 
             open("map")
-            // Pins draw on a surface with no text; give the camera time to settle.
+            // The map is a surface with no text; give the camera time to settle.
             SystemClock.sleep(6_000)
-            capture("map", "Restaurants visible", pages = 1)
+            capture("map", "22 places", pages = 1)
 
             open("home")
             tap("Explore", exact = true)
@@ -242,7 +242,10 @@ class ScreensTest {
         return null
     }
 
-    /** Like [waitFor], and also content below the fold: large text pushes most of it there. */
+    /**
+     * Like [waitFor], and also what is scrolled out of view. A lazy list has no
+     * node for rows it has not reached, so wait for something near its top.
+     */
     private fun appears(text: String, timeout: Long): Boolean {
         fun has(node: AccessibilityNodeInfo?): Boolean {
             node ?: return false

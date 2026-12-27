@@ -94,6 +94,6 @@ there is no fixture code in either app. To photograph another screen, add it to
 `ios/DesMoinesInsiderScreens/ScreenTests.swift` or
 `android/app/src/screens/java/com/desmoines/aipulse/screens/ScreensTest.kt`.
 
-Two things these pictures cannot show. Android's map has blank tiles, because CI
-has no Maps key, and its paywall has no prices, because the emulator is not
+Two things these pictures cannot show. Android's map is blank under its
+controls, with no tiles or pins, because CI has no Maps key, and its paywall has no prices, because the emulator is not
 signed in to Play. And a screenshot says nothing about frame rate or launch time.
