@@ -3,23 +3,23 @@ package com.desmoines.aipulse.screens
 import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Bundle
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.desmoines.aipulse.BuildConfig
 import com.desmoines.aipulse.MainActivity
-import com.desmoines.aipulse.data.remote.SupabaseClientProvider
 import com.desmoines.aipulse.util.OnboardingPreferences
 import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckPreset
 import com.google.android.apps.common.testing.accessibility.framework.AccessibilityCheckResult.AccessibilityCheckResultType
 import com.google.android.apps.common.testing.accessibility.framework.Parameters
 import com.google.android.apps.common.testing.accessibility.framework.uielement.AccessibilityHierarchyAndroid
 import com.google.android.apps.common.testing.accessibility.framework.utils.contrast.BitmapImage
-import io.github.jan.supabase.auth.auth
-import io.github.jan.supabase.auth.providers.builtin.Email
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -92,60 +92,56 @@ class ScreensTest {
             capture("auth", "Forgot Password?", pages = 2)
         }
 
-        runBlocking {
-            SupabaseClientProvider.client!!.auth.signInWith(Email) {
-                email = EMAIL
-                password = PASSWORD
-            }
-        }
+        use(Mode.LIGHT)
+        signIn()
 
         for (each in Mode.entries) {
             use(each)
             open("home")
-            capture("home", "Riverbank Jazz", pages = 4)
+            capture("home", "Ways to explore", "Riverbank Jazz", pages = 4)
 
             open("event/$EVENT")
-            capture("event-detail", "Riverbank Jazz", pages = 3)
+            capture("event-detail", "Doors open an hour", pages = 3)
 
             open("dining")
-            capture("dining", "Copper Kettle", pages = 2)
+            capture("dining", "Openings and closings", "Copper Kettle", pages = 2)
             open("dining")
             tap("Openings and closings")
-            capture("restaurant-openings", "Sakura Counter", pages = 2)
+            capture("restaurant-openings", "Sakura Counter", "Harbor Lights", pages = 2)
 
             open("restaurant/$RESTAURANT")
-            capture("restaurant-detail", "Copper Kettle", pages = 3)
+            capture("restaurant-detail", "Wood-fired chicken", pages = 3)
 
             open("search")
-            capture("search-start", "Search", pages = 1)
+            capture("search-start", "Try Searching", pages = 1)
             open("find-events?category=Music")
-            capture("search-results", "Riverbank Jazz", pages = 1)
+            capture("search-results", "Riverbank Jazz", "Paper Tigers", pages = 1)
 
             open("map")
-            // Markers draw on a surface with no text; give the camera time to settle.
+            // Pins draw on a surface with no text; give the camera time to settle.
             SystemClock.sleep(6_000)
-            capture("map", "Map", pages = 1)
+            capture("map", "Restaurants visible", pages = 1)
 
             open("home")
             tap("Explore", exact = true)
-            capture("explore", "Neighborhoods", pages = 2)
+            capture("explore", "Neighborhoods", "Local deals", pages = 1)
 
             open("home")
             tap("Swipe", exact = true)
-            capture("discover", "Discover", pages = 1)
+            capture("discover", "Discover", "Tonight", pages = 1)
 
             open("home")
             tap("Plan a trip with AI")
-            capture("trip-planner", "Trip Planner", pages = 3)
+            capture("trip-planner", "Trip Planner", "Interests", pages = 3)
 
             open("favorites")
-            capture("saved", "Riverbank Jazz", pages = 2)
+            capture("saved", "saved items", "Riverbank Jazz", pages = 2)
 
             open("profile")
             capture("profile", "Casey", pages = 3)
             open("profile")
             tap("Settings")
-            capture("settings", "Settings", pages = 2)
+            capture("settings", "Restore Purchases", pages = 2)
         }
 
         assertTrue("Screens that never showed their content: $missing", missing.isEmpty())
@@ -162,6 +158,9 @@ class ScreensTest {
 
     /** A new activity each time, so one screen's scroll or dialog cannot leak into the next. */
     private fun open(link: String) {
+        // The old one goes first. The link is handed over through a singleton,
+        // and an activity still on its way out takes it as readily as the new one.
+        finishActivities()
         // Not ActivityScenario: it knows its activity by the intent, and
         // MainActivity clears the link from the intent once it has handled it,
         // so the scenario waits forever for an activity that is already up.
@@ -176,6 +175,48 @@ class ScreensTest {
             tapAt(it)
             SystemClock.sleep(700)
         }
+    }
+
+    private fun finishActivities() {
+        val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+        val alive = Stage.entries.filter { it != Stage.DESTROYED && it != Stage.PRE_ON_CREATE }
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        do {
+            var left = 0
+            instrumentation.runOnMainSync {
+                alive.flatMap(monitor::getActivitiesInStage).forEach {
+                    left++
+                    it.finish()
+                }
+            }
+            SystemClock.sleep(300)
+        } while (left > 0 && SystemClock.uptimeMillis() < deadline)
+    }
+
+    /** Through the form, because the view model behind it is what loads the subscription. */
+    private fun signIn() {
+        open("profile")
+        tap("Sign In or Create Account")
+        waitFor("Forgot Password?", timeout = 20_000)
+        val fields = mutableListOf<AccessibilityNodeInfo>()
+        fun collect(node: AccessibilityNodeInfo?) {
+            node ?: return
+            if (node.isEditable) fields += node
+            for (i in 0 until node.childCount) collect(node.getChild(i))
+        }
+        collect(automation.rootInActiveWindow)
+        check(fields.size == 2) { "Expected an email and a password field, found ${fields.size}" }
+        fields.zip(listOf(EMAIL, PASSWORD)).forEach { (field, value) ->
+            val text = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+            }
+            field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text)
+        }
+        SystemClock.sleep(1_000)
+        // "Sign In" is the tab at the top and the button under the fields.
+        val button = Rect().also(fields.last()::getBoundsInScreen).bottom
+        tapAt(checkNotNull(find(automation.rootInActiveWindow, "Sign In", exact = true, below = button)) { "No Sign In button" })
+        check(waitFor("Casey", timeout = 30_000) != null) { "Signing in did not reach the profile" }
     }
 
     private fun tap(vararg labels: String, exact: Boolean = false) {
@@ -201,16 +242,31 @@ class ScreensTest {
         return null
     }
 
+    /** Like [waitFor], and also content below the fold: large text pushes most of it there. */
+    private fun appears(text: String, timeout: Long): Boolean {
+        fun has(node: AccessibilityNodeInfo?): Boolean {
+            node ?: return false
+            if (listOfNotNull(node.text, node.contentDescription).any { it.contains(text, ignoreCase = true) }) return true
+            return (0 until node.childCount).any { has(node.getChild(it)) }
+        }
+        val deadline = SystemClock.uptimeMillis() + timeout
+        do {
+            if (has(automation.rootInActiveWindow)) return true
+            SystemClock.sleep(250)
+        } while (SystemClock.uptimeMillis() < deadline)
+        return false
+    }
+
     /** Bounds of the first node on screen whose text or description matches. */
-    private fun find(node: AccessibilityNodeInfo?, text: String, exact: Boolean): Rect? {
+    private fun find(node: AccessibilityNodeInfo?, text: String, exact: Boolean, below: Int = -1): Rect? {
         node ?: return null
         val bounds = Rect().also(node::getBoundsInScreen)
         val matches = listOfNotNull(node.text, node.contentDescription).any {
             if (exact) it.toString().equals(text, ignoreCase = true) else it.contains(text, ignoreCase = true)
         }
-        if (matches && node.isVisibleToUser && bounds.height() > 0 && bounds.width() > 0) return bounds
+        if (matches && node.isVisibleToUser && bounds.height() > 0 && bounds.width() > 0 && bounds.top > below) return bounds
         for (i in 0 until node.childCount) {
-            find(node.getChild(i), text, exact)?.let { return it }
+            find(node.getChild(i), text, exact, below)?.let { return it }
         }
         return null
     }
@@ -247,10 +303,14 @@ class ScreensTest {
 
     // region Recording a screen
 
-    private fun capture(name: String, showing: String, pages: Int) {
-        if (waitFor(showing, timeout = 25_000) == null) {
+    /**
+     * [showing] has to be text no other screen has. Home lists the same events
+     * as the detail page, so a title alone would pass a picture of Home.
+     */
+    private fun capture(name: String, vararg showing: String, pages: Int) {
+        showing.firstOrNull { !appears(it, timeout = 25_000) }?.let {
             missing += "$name (${mode.label})"
-            note("[${mode.label}] $name: never showed \"$showing\".")
+            note("[${mode.label}] $name: never showed \"$it\".")
         }
         // Photos fade in after the text they belong to.
         SystemClock.sleep(2_000)

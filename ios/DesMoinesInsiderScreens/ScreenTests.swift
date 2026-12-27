@@ -32,8 +32,11 @@ final class ScreenTests: XCTestCase {
         case largeText = "large-text"
 
         var arguments: [String] {
-            guard self == .largeText else { return ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"] }
-            return ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+            // The app's own theme setting as well as the phone's: the simulator
+            // does not always hand a new appearance to an app it just launched.
+            ["-UIPreferredContentSizeCategoryName",
+             self == .largeText ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL",
+             "-themeMode", self == .dark ? "dark" : "light"]
         }
     }
 
@@ -84,27 +87,27 @@ final class ScreenTests: XCTestCase {
         signIn()
         for mode in Mode.allCases {
             launch(mode)
-            capture("home", showing: Fixture.eventTitle, pages: 4)
+            capture("home", showing: "Ways to explore", Fixture.eventTitle, pages: 4)
 
             launch(mode)
             open("event/\(Fixture.event)")
-            capture("event-detail", showing: Fixture.eventTitle, pages: 3)
+            capture("event-detail", showing: "Doors open an hour", pages: 3)
 
             launch(mode)
             tapTab("Dining")
-            capture("dining", showing: Fixture.restaurantName, pages: 2)
+            capture("dining", showing: "Openings and closings", Fixture.restaurantName, pages: 2)
             app.swipeDown(velocity: .fast)
             app.swipeDown(velocity: .fast)
             tap("Openings and closings")
-            capture("restaurant-openings", showing: "Sakura Counter", pages: 2)
+            capture("restaurant-openings", showing: "Sakura Counter", "Harbor Lights", pages: 2)
 
             launch(mode)
             open("restaurant/\(Fixture.restaurant)")
-            capture("restaurant-detail", showing: Fixture.restaurantName, pages: 3)
+            capture("restaurant-detail", showing: "Wood-fired chicken", pages: 3)
 
             launch(mode)
             tapTab("Search")
-            capture("search-start", showing: "Search", pages: 1)
+            capture("search-start", showing: "Try Searching", pages: 1)
             search("jazz")
             capture("search-results", showing: Fixture.eventTitle, pages: 1)
 
@@ -112,24 +115,24 @@ final class ScreenTests: XCTestCase {
             tapTab("Map")
             // Annotations carry their own labels; the tiles have no text to wait for.
             sleep(6)
-            capture("map", showing: "Explore", pages: 1)
+            capture("map", showing: " places", pages: 1)
 
             launch(mode, ["--uitesting", "--uiTestScreen", "discover"])
             capture("discover", showing: "Trip Planner", pages: 2)
 
             launch(mode)
             open("discover/trip-planner")
-            capture("trip-planner", showing: "Interests", pages: 3)
+            capture("trip-planner", showing: "Up to 14 days", pages: 3)
 
             launch(mode)
             open("favorites")
-            capture("saved", showing: Fixture.eventTitle, pages: 2)
+            capture("saved", showing: "Saved", Fixture.eventTitle, pages: 2)
 
             launch(mode)
             open("profile")
             capture("profile", showing: "Casey", pages: 2)
             tap("Settings")
-            capture("settings", showing: "Settings", pages: 2)
+            capture("settings", showing: "Appearance", pages: 2)
         }
     }
 
@@ -180,9 +183,16 @@ final class ScreenTests: XCTestCase {
     private func search(_ text: String) {
         let field = app.searchFields.firstMatch
         guard field.waitForExistence(timeout: 10) else { return note("[\(mode.rawValue)] No search field.") }
-        field.tap()
-        dismissKeyboardTutorial()
-        field.typeText("\(text)\n")
+        // The first tap can land while the tab is still settling, and typing
+        // into a field without focus ends the whole test.
+        for _ in 0..<4 {
+            field.tap()
+            dismissKeyboardTutorial()
+            if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true {
+                return field.typeText("\(text)\n")
+            }
+        }
+        note("[\(mode.rawValue)] The search field never took focus.")
     }
 
     private func signIn() {
@@ -222,8 +232,10 @@ final class ScreenTests: XCTestCase {
 
     // MARK: - Recording a screen
 
-    private func capture(_ name: String, showing text: String, pages: Int) {
-        if !element(containing: text).waitForExistence(timeout: 25) {
+    /// `texts` has to include something no other screen has. Home lists the same
+    /// events as the detail page, so a title alone would pass a picture of Home.
+    private func capture(_ name: String, showing texts: String..., pages: Int) {
+        if let text = texts.first(where: { !element(containing: $0).waitForExistence(timeout: 25) }) {
             missing.append("\(name) (\(mode.rawValue))")
             note("[\(mode.rawValue)] \(name): never showed \"\(text)\".")
         }

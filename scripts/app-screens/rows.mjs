@@ -313,7 +313,7 @@ export function buildRows(now, origin) {
         id: id('c', 3), user_id: USER.id, plan_id: id('c', 4), platform: 'web', status: 'active',
         current_period_start: created, current_period_end: iso(new Date(now.getTime() + 12 * DAY)),
         cancel_at_period_end: false, created_at: created, updated_at: updated,
-        plan: { name: 'Insider Monthly' }, subscription_plans: { name: 'Insider Monthly' },
+        plan: { name: 'insider' }, subscription_plans: { name: 'insider' },
       }]),
       user_event_interactions: full('user_event_interactions', [0, 3, 5, 9].map((n, i) => ({
         id: id('b', 40 + i), user_id: USER.id, event_id: events[n].id, interaction_type: 'favorite', created_at: updated,
@@ -337,11 +337,13 @@ export function buildRows(now, origin) {
           ['4', 'Loud, but that is the point.', 2],
         ].map(([rating, text, n]) => ({
           id: id('e', i * 10 + n), user_id: id('f', n), content_id: contentId, content_type: i ? 'restaurant' : 'event',
-          rating, review_text: text, helpful_count: 3, is_approved: true, is_verified: false,
+          rating, review_text: text, helpful_count: 3, moderation_status: 'approved', is_approved: true, is_verified: false,
           created_at: updated, updated_at: updated,
           profiles: { first_name: n === 1 ? 'Morgan' : 'Sam', last_name: 'T', user_role: 'user' },
         }))),
       ]),
+      // Nothing swiped, visited or voted yet; named so the log stays quiet.
+      swipe_interactions: [], swipe_sessions: [], user_restaurant_interactions: [], votes: [],
       voting_categories: full('voting_categories', [['Best Pizza', 'best-pizza', 'pizza'], ['Best Coffee', 'best-coffee', 'coffee']].map(([name, slug, icon], i) => ({
         id: id('d', 10 + i), name, slug, icon, description: 'One vote each, open to everyone.', is_active: true,
         voting_start: created, voting_end: iso(new Date(now.getTime() + 30 * DAY)), created_at: created,

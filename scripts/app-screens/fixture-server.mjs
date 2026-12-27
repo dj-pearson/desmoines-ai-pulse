@@ -64,7 +64,8 @@ function matches(cell, test) {
   const dot = test.indexOf('.');
   const op = test.slice(0, dot).replace(/\(.*\)$/, '');
   const value = unquote(test.slice(dot + 1));
-  if (op === 'is') return value === 'null' ? cell == null : String(cell) === value;
+  // One SDK spells it is.null and the other is.NULL; PostgREST takes both.
+  if (op === 'is') return value.toLowerCase() === 'null' ? cell == null : String(cell) === value.toLowerCase();
   if (cell == null) return false;
   switch (op) {
     case 'eq': return String(cell).toLowerCase() === value.toLowerCase() || order(cell, value) === 0;
@@ -210,7 +211,8 @@ export function rpcs({ tables, ledger, itinerary }, now) {
     get_my_taste_signals: () => [],
     voting_category_tallies: () => tables.voting_categories.map((c) => ({ category_id: c.id, vote_count: 64 })),
     voting_winners: () => [],
-    review_author_names: () => [],
+    voting_award_winners: () => [],
+    review_author_names: (b) => (b.p_user_ids ?? []).map((user, i) => ({ user_id: user, display_name: ['Morgan T.', 'Sam R.'][i % 2] })),
     increment_event_view: () => null,
     get_surprise_pick: () => upcoming.slice(0, 1),
   };

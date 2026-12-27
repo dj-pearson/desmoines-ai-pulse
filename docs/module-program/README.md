@@ -62,8 +62,38 @@ A score is about what was verified. A dimension nobody could check is written
 |---|---|---|
 | Web | type check, lint, vitest, Playwright, screenshots | |
 | Backend | function type check, Deno lane, migration parse | behaviour against production |
-| Android | compile and unit tests once Gradle's cache is warm (Maven Central rate-limits shared cloud IPs; wait it out) | `android-ci.yml`: lint, R8 |
-| iOS | `swiftc -frontend -parse` on every file (syntax only) | `ios-ci.yml`: the real compile and tests |
+| Android | compile and unit tests once Gradle's cache is warm (Maven Central rate-limits shared cloud IPs; wait it out). The session's `android-check.sh <worktree>` runs both offline, one at a time | `android-ci.yml`: lint, R8, emulator tests, screens |
+| iOS | `swiftc -frontend -parse` on every file (syntax only) | `ios-ci.yml`: the real compile, tests, screens |
 
 Both mobile workflows can be dispatched on any branch, and the repository is
 public, so macOS minutes are free.
+
+### Looking at the app screens
+
+```bash
+node scripts/app-screens.mjs <branch> <ios|android> <new folder>
+```
+
+It starts the `screens` job on that branch, waits, and unpacks the pictures. The
+branch has to be pushed and has to contain that job. Read the images with the
+Read tool; do not score UI, accessibility or performance of an app module
+without them.
+
+- `home_light.jpg`, `home_dark.jpg`, `home_large-text.jpg`: one per screen in
+  light, dark, and the largest text (iOS AX5, Android font scale 2.0).
+  `home-2_dark.jpg` is the same screen one swipe further down.
+- `accessibility.txt`: Apple's accessibility audit or Google's Accessibility Test
+  Framework, for the top of each screen. Findings never fail the run.
+- `notes.txt`: a screen that could not be reached or never showed its content.
+  That does fail the run, and the pictures still arrive.
+- `requests.log`: what the app asked for. A 404 line is a missing fixture.
+
+The rows are invented and come from `scripts/app-screens/rows.mjs`, served by
+`fixture-server.mjs` on the runner. Both apps are built against that address, so
+there is no fixture code in either app. To photograph another screen, add it to
+`ios/DesMoinesInsiderScreens/ScreenTests.swift` or
+`android/app/src/screens/java/com/desmoines/aipulse/screens/ScreensTest.kt`.
+
+Two things these pictures cannot show. Android's map has blank tiles, because CI
+has no Maps key, and its paywall has no prices, because the emulator is not
+signed in to Play. And a screenshot says nothing about frame rate or launch time.
