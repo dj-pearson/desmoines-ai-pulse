@@ -18,13 +18,14 @@ import { DIRECTORY_PILL } from "@/components/seo/MonthLinks";
 import { notOverFilter } from "@/components/events/eventsHubQuery";
 import { BRAND } from "@/lib/brandConfig";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
-import { RESTAURANT_LIST_COLUMNS } from "@/lib/listColumns";
+import { EVENT_LIST_COLUMNS, RESTAURANT_LIST_COLUMNS } from "@/lib/listColumns";
 import { applyServingRestaurantFilters } from "@/lib/restaurantStatus";
 import { ErrorState } from "@/components/ui/error-state";
 import { SUBURBS, type SuburbSlug } from "@/lib/suburbs";
 import { PlaceCrossLinks } from "@/components/PlaceCrossLinks";
 import { applyEventVisibility } from "@/lib/eventQuery";
-import { eventAreaOrFilter, findEventArea } from "@/lib/eventAreas";
+import { areaHubLink, eventAreaOrFilter, findEventArea } from "@/lib/eventAreas";
+import type { Event } from "@/lib/types";
 import { isFreePrice } from "@/lib/eventPrice";
 
 /** Rows fetched for one suburb. The page renders 24; the rest feed the counts. */
@@ -63,27 +64,6 @@ export default function EventsByLocation() {
 
   const suburbInfo = slug ? SUBURBS[slug as keyof typeof SUBURBS] : null;
 
-
-  interface EventItem {
-    id: string;
-    title: string;
-    date: string;
-    end_date?: string | null;
-    latitude?: number | null;
-    longitude?: number | null;
-    time?: string;
-    location: string;
-    venue: string;
-    price: string;
-    category: string;
-    enhanced_description: string;
-    original_description: string;
-    image_url: string;
-    event_start_utc: string;
-    status?: string;
-    city?: string;
-  }
-
   const placeFilter = suburbPlaceFilter(slug);
 
   // Filtered in the query, not in the browser (events plan WP6 item 8). The
@@ -101,16 +81,14 @@ export default function EventsByLocation() {
   } = useQuery({
     queryKey: ["events-by-location", slug],
     enabled: !!suburbInfo && !!placeFilter,
-    queryFn: async (): Promise<EventItem[]> => {
+    queryFn: async (): Promise<Event[]> => {
       if (!suburbInfo || !placeFilter) return [];
       const { data, error } = await applyEventVisibility(
         supabase
           .from("events")
-          // NOTE: `time` and `status` are not columns on public.events (see the
-          // warning on EVENT_LIST_COLUMNS in src/lib/listColumns.ts). Naming them
-          // made PostgREST reject the whole projection with 42703, so this page
-          // rendered zero events on every load. Neither field was read downstream.
-          .select("id, title, date, end_date, location, venue, price, category, enhanced_description, original_description, image_url, event_start_utc, city, latitude, longitude")
+          // The shared list projection: this page's own list left out
+          // is_sponsored, so a paid listing here carried no Sponsored label.
+          .select(EVENT_LIST_COLUMNS)
       )
         .or(`and(or(${placeFilter}),or(${notOverFilter(new Date())}))`)
         .order("date", { ascending: true })
@@ -120,7 +98,7 @@ export default function EventsByLocation() {
         log.error("fetchEvents", "Error fetching events", { error });
         throw error;
       }
-      return (data ?? []) as EventItem[];
+      return (data ?? []) as unknown as Event[];
     },
   });
 
@@ -208,6 +186,7 @@ export default function EventsByLocation() {
     .filter((near): near is SuburbSlug => near in SUBURBS)
     .map((near) => ({ slug: near, name: SUBURBS[near].name }));
   const hiddenEventCount = upcomingEvents.length - visibleEvents.length;
+  const allEventsLink = areaHubLink(slug, suburbInfo?.name ?? "", eventsCapped ? null : upcomingEvents.length);
 
   // WEB-PERF-030. SocialEventCard falls back to useEventSocial(event.id)
   // when no batch data is passed, and that fallback ran three queries and
@@ -407,10 +386,20 @@ export default function EventsByLocation() {
               // Say what is not shown. A list that stops at 36 without saying so
               // reads as "there are 36 events here", which is how a truncation
               // becomes a fact (WEB-PERF-023).
-              <p className="mt-6 text-sm text-muted-foreground">
-                Showing the first {VISIBLE_EVENTS} of {upcomingEvents.length} upcoming events in{' '}
-                {suburbInfo.name}.
-              </p>
+              <div className="mt-6 flex flex-col items-start gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4">
+                <p className="text-sm text-muted-foreground">
+                  Showing the first {VISIBLE_EVENTS}
+                  {eventsCapped ? "" : ` of ${upcomingEvents.length}`} upcoming events in {suburbInfo.name}.
+                </p>
+                {allEventsLink && (
+                  <Link
+                    to={allEventsLink.to}
+                    className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    {allEventsLink.label}
+                  </Link>
+                )}
+              </div>
             )}
           </div>
         ) : (

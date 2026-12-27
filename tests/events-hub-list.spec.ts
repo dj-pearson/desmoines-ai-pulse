@@ -10,7 +10,7 @@ import { installFixtureBackend } from './support/fixtureBackend';
  *
  * installFixtureBackend answers every events read with the same 12 rows, so
  * this spec registers its own events route AFTER it (the last registered
- * handler wins) with 75 rows that honour offset/limit and report the total in
+ * handler wins) with 135 rows that honour offset/limit and report the total in
  * content-range, which is what supabase-js reads a count from. It still does
  * not filter: which rows match is a query question, covered by
  * src/components/events/__tests__/eventsHubQuery.test.ts. The sponsored lead
@@ -18,7 +18,8 @@ import { installFixtureBackend } from './support/fixtureBackend';
  * ask for (is_sponsored=eq.true, id=in.(...)), which is routing, not filtering.
  */
 
-const TOTAL = 75;
+/** Five pages, so three Load More clicks each find another. */
+const TOTAL = 135;
 const FUTURE = '2099-01-01T00:00:00Z';
 const PAST = '2020-01-01T00:00:00Z';
 
@@ -138,18 +139,31 @@ test.describe('/events list (WP1)', () => {
     await page.goto('/events');
     // Page 1 is 30 organic rows; row 7 is one of them and leads as sponsored,
     // row 40 (page 2) is pulled up beside it: 29 + 2 on screen.
-    await expect(page.getByText(/31 of 75 events/).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/31 of 135 events/).first()).toBeVisible({ timeout: 30_000 });
     await expect(cardTitles(page)).toHaveCount(31);
     const firstBefore = await cardTitles(page).first().textContent();
 
     await page.getByRole('button', { name: /load more events/i }).click();
     await expect(cardTitles(page)).toHaveCount(60);
-    await expect(page.getByText(/60 of 75 events/).first()).toBeVisible();
+    await expect(page.getByText(/60 of 135 events/).first()).toBeVisible();
     expect(await cardTitles(page).first().textContent()).toBe(firstBefore);
     await expect(page).toHaveURL(/[?&]page=2\b/);
 
     const titles = await plainTitles(page);
     expect(new Set(titles).size, 'an event rendered twice').toBe(titles.length);
+  });
+
+  test('?page= counts pages over three clicks, and a reload brings back the same list', async ({ page }) => {
+    await page.goto('/events');
+    await expect(cardTitles(page)).toHaveCount(31, { timeout: 30_000 });
+    for (const [n, cards] of [[2, 60], [3, 90], [4, 120]]) {
+      await page.getByRole('button', { name: /load more events/i }).click();
+      await expect(cardTitles(page)).toHaveCount(cards);
+      await expect(page).toHaveURL(new RegExp(`[?&]page=${n}(&|$)`));
+    }
+    await page.reload();
+    await expect(cardTitles(page)).toHaveCount(120, { timeout: 30_000 });
+    await expect(page).toHaveURL(/[?&]page=4(&|$)/);
   });
 
   test('a ?page=2 deep link loads both pages', async ({ page }) => {
@@ -178,6 +192,73 @@ test.describe('/events list (WP1)', () => {
     await expect(page).toHaveURL(/[?&]view=map\b/);
     await expect(map).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: /load more events/i })).toHaveCount(0);
+  });
+});
+
+test.describe('/events shows a repeating event once', () => {
+  const WEEKS = ['02', '09', '16', '23'];
+  const REPEATS = WEEKS.map((day, k) => ({
+    ...row(0),
+    id: id(900 + k),
+    title: 'Fixture Trivia',
+    venue: 'The Hall',
+    is_sponsored: false,
+    sponsored_until: null,
+    // 7 PM Central the evening before.
+    date: `2030-10-${day}T00:00:00Z`,
+    event_start_utc: `2030-10-${day}T00:00:00Z`,
+  }));
+
+  test('one card with its other dates; every date once a day window is set', async ({ page }) => {
+    await installFixtureBackend(page);
+    await page.route('**/rest/v1/events?**', (route: Route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (route.request().method() === 'HEAD') {
+        return route.fulfill({ status: 200, headers: { ...CORS, 'content-range': '*/4' }, body: '' });
+      }
+      if (params.get('is_sponsored') === 'eq.true' || params.get('offset') === null) return json(route, []);
+      return json(route, REPEATS, '0-3/4');
+    });
+    const cards = page.locator('[data-event-card]');
+
+    await page.goto('/events');
+    await expect(cards).toHaveCount(1, { timeout: 30_000 });
+    await expect(page.getByText(/^4 dates in Des Moines/).first()).toBeVisible();
+    const more = page.getByRole('link', { name: /^\+3 more dates: Oct 8, Oct 15, Oct 22/ });
+    await expect(more).toHaveAttribute('href', '/events/fixture-trivia-2030-10-01');
+
+    await page.goto('/events?from=2030-10-01&to=2030-10-31');
+    await expect(cards).toHaveCount(4, { timeout: 30_000 });
+    await expect(page.getByText(/^4 events in Des Moines/).first()).toBeVisible();
+    await expect(page.getByRole('link', { name: /more dates/ })).toHaveCount(0);
+  });
+
+  test('a page that folds away entirely reads on until a new card appears', async ({ page }) => {
+    // Page 1 ends in a daily show, pages 2 and 3 are nothing but that show.
+    const daily = (i: number) => {
+      const start = new Date(Date.UTC(2030, 9, 2 + (i - 29))).toISOString();
+      return { ...REPEATS[0], id: id(1000 + i), title: 'Daily Tour', date: start, event_start_utc: start };
+    };
+    const rows = Array.from({ length: 120 }, (_, i) =>
+      i < 29 ? { ...row(i), is_sponsored: false, sponsored_until: null } : i < 90 ? daily(i) : { ...row(i), venue: `Late ${i}`, is_sponsored: false, sponsored_until: null },
+    );
+    await installFixtureBackend(page);
+    await page.route('**/rest/v1/events?**', (route: Route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (route.request().method() === 'HEAD') {
+        return route.fulfill({ status: 200, headers: { ...CORS, 'content-range': '*/120' }, body: '' });
+      }
+      if (params.get('is_sponsored') === 'eq.true' || params.get('offset') === null) return json(route, []);
+      const start = Number(params.get('offset'));
+      const slice = rows.slice(start, start + Number(params.get('limit')));
+      return json(route, slice, `${start}-${start + slice.length - 1}/120`);
+    });
+    const cards = page.locator('[data-event-card]');
+    await page.goto('/events');
+    await expect(cards).toHaveCount(30, { timeout: 30_000 });
+    await page.getByRole('button', { name: /load more events/i }).click();
+    await expect(cards).toHaveCount(60);
+    await expect(page).toHaveURL(/[?&]page=4(&|$)/);
   });
 });
 

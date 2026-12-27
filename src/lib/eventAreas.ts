@@ -116,6 +116,23 @@ export function findEventArea(slug: string | null | undefined): EventArea | unde
   return EVENT_AREAS.find((area) => area.slug === slug);
 }
 
+/**
+ * From a suburb page's first cards to the hub's whole list for that suburb.
+ * Null where the hub has no such area: it would drop the filter and show every
+ * event under the suburb's name. `count` is null when it isn't exact.
+ */
+export function areaHubLink(
+  slug: string | null | undefined,
+  name: string,
+  count: number | null
+): { to: string; label: string } | null {
+  if (!findEventArea(slug)) return null;
+  return {
+    to: `/events?location=${slug}`,
+    label: `See all ${count === null ? "" : `${count} `}events in ${name}`,
+  };
+}
+
 export function isInBBox(
   latitude: number | null | undefined,
   longitude: number | null | undefined,

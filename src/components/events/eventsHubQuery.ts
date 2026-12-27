@@ -8,6 +8,8 @@ import { applyEventVisibility } from "@/lib/eventQuery";
 import { applyEventArea, eventAreaOrFilter, eventInArea, type EventArea } from "@/lib/eventAreas";
 import { hubSearchQuery } from "@/lib/eventSearchQuery";
 import { FREE_PRICE_FILTER, isFreePrice } from "@/lib/eventPrice";
+import { eventStatusOf, splitTitleStatus } from "@/lib/eventStatus";
+import { createSlug } from "@/lib/slug";
 import { roundCoordinate } from "@/lib/nearMeOrigins";
 import { isSponsoredActive, SPONSORED_CAP } from "@/lib/sponsored";
 import { EVENING_START_HOUR, eventStartInstant, type TonightEvent } from "@/lib/tonightTime";
@@ -38,6 +40,9 @@ import type { Event } from "@/lib/types";
  */
 
 export const EVENTS_PER_PAGE = 30;
+
+/** A `?page=N` deep link loads pages 1..N in one request, capped. */
+export const MAX_DEEP_LINK_PAGES = 10;
 
 /** A hub row: the list projection, plus the distance near-me adds. */
 export type HubEvent = Event & { distance_meters?: number | null };
@@ -557,9 +562,86 @@ export function flattenPages(
   return out;
 }
 
-/** "30 of 412 events", or "12 events" when everything is loaded. */
-export function countLabel(loaded: number, total: number): string {
-  const noun = total === 1 ? "event" : "events";
+/**
+ * The `?page=` a Load More click writes, from the last page on screen. Counting
+ * pages instead double-counts: a ?page=3 link loads three pages as one, and
+ * the URL the page reads its start from has moved on by the next click.
+ */
+export function nextPageNumber(last: Pick<HubPage, "offset" | "limit">): number {
+  return Math.min(Math.ceil((last.offset + last.limit) / EVENTS_PER_PAGE) + 1, MAX_DEEP_LINK_PAGES);
+}
+
+/** The Central day a row starts on, or null without a readable start. */
+function startDay(event: HubEvent): string | null {
+  const start = startOf(event);
+  return Number.isFinite(start) ? centralDateOf(new Date(start)) : null;
+}
+
+/** What makes two rows the same show: its name and its place. */
+function repeatKey(event: HubEvent): string | null {
+  const title = createSlug(splitTitleStatus(event.title).title);
+  const place = createSlug(event.venue?.trim() || event.location || "");
+  return title && place ? `${title}|${place}` : null;
+}
+
+export interface FoldedEvents {
+  events: HubEvent[];
+  /** Kept row id -> the later Central days (`yyyy-MM-dd`) folded into it. */
+  laterDays: ReadonlyMap<string, string[]>;
+  /** How many rows went into another card. */
+  foldedCount: number;
+}
+
+/**
+ * One card per repeating event: the first row stays and later rows with the
+ * same name and place on another Central day fold into it. Two rows on one day
+ * are separate showtimes and both stay. A called-off row never folds and never
+ * hides a night that is on, and a paid listing is never folded away. Rows in
+ * `alone` (the Tonight strip's, which the list leaves out) take no part.
+ */
+export function foldRepeats(
+  events: readonly HubEvent[],
+  alone: ReadonlySet<string> = new Set()
+): FoldedEvents {
+  const kept: HubEvent[] = [];
+  const first = new Map<string, { id: string; day: string }>();
+  const laterDays = new Map<string, string[]>();
+  for (const event of events) {
+    const key = repeatKey(event);
+    const day = startDay(event);
+    const takesPart =
+      key !== null &&
+      day !== null &&
+      !alone.has(event.id) &&
+      !isSponsoredActive(event) &&
+      eventStatusOf(event) === "scheduled";
+    const head = takesPart ? first.get(key) : undefined;
+    if (!takesPart || !head || head.day === day) {
+      if (takesPart && !head) first.set(key, { id: event.id, day });
+      kept.push(event);
+      continue;
+    }
+    const days = laterDays.get(head.id) ?? [];
+    if (!days.includes(day)) days.push(day);
+    laterDays.set(head.id, days);
+  }
+  return { events: kept, laterDays, foldedCount: events.length - kept.length };
+}
+
+/** "+3 more dates: Jan 14, Jan 21, Jan 28", naming three at most. */
+export function moreDatesLabel(days: readonly string[]): string {
+  const named = days.slice(0, 3).map((day) => format(new Date(`${day}T12:00:00`), "MMM d"));
+  return `+${days.length} more ${days.length === 1 ? "date" : "dates"}: ${named.join(", ")}${
+    days.length > named.length ? " and more" : ""
+  }`;
+}
+
+/**
+ * "30 of 412 events", or "12 events" when everything is loaded. "dates" when
+ * repeats are folded, since the numbers then count rows and not cards.
+ */
+export function countLabel(loaded: number, total: number, unit: "event" | "date" = "event"): string {
+  const noun = total === 1 ? unit : `${unit}s`;
   if (loaded >= total) return `${total.toLocaleString()} ${noun}`;
   return `${loaded.toLocaleString()} of ${total.toLocaleString()} ${noun}`;
 }

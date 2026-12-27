@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import {
   EVENT_AREAS,
+  areaHubLink,
   findEventArea,
   isInBBox,
   eventInArea,
@@ -187,5 +188,19 @@ describe("one definition of each suburb (events-pass2 WP5 items 5 and 6)", () =>
     const wdm = findEventArea("west-des-moines")!;
     expect(eventInArea({ city: null, location: "Valley Junction, West Des Moines" }, wdm)).toBe(true);
     expect(eventInArea({ city: null, location: "Court Ave, Des Moines" }, wdm)).toBe(false);
+  });
+});
+
+describe("areaHubLink", () => {
+  it.each(Object.keys(SUBURBS) as SuburbSlug[])("%s goes to the hub filtered to that suburb", (slug) => {
+    const link = areaHubLink(slug, SUBURBS[slug].name, 47);
+    const location = new URLSearchParams(link!.to.split("?")[1]).get("location");
+    expect(findEventArea(location)?.label).toBe(SUBURBS[slug].name);
+    expect(link!.label).toBe(`See all 47 events in ${SUBURBS[slug].name}`);
+  });
+
+  it("gives no number when the page hit its cap, and no link without an area", () => {
+    expect(areaHubLink("ankeny", "Ankeny", null)?.label).toBe("See all events in Ankeny");
+    expect(areaHubLink("ames", "Ames", 12)).toBeNull();
   });
 });

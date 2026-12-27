@@ -12,6 +12,9 @@ import {
   fetchHubCalendarSummary,
   fetchNearMe,
   flattenPages,
+  foldRepeats,
+  moreDatesLabel,
+  nextPageNumber,
   groupByCentralDay,
   hubSearchQuery,
   inHubWindow,
@@ -446,5 +449,107 @@ describe("fetchHubCalendarSummary", () => {
     expect(summary.total).toBeNull();
     expect(summary.free).toBe(40);
     expect(summary.lastDay).toBe("2026-12-31");
+  });
+});
+
+describe("nextPageNumber", () => {
+  const click = (pages: { offset: number; limit: number }[]) => {
+    const last = pages[pages.length - 1];
+    pages.push({ offset: last.offset + last.limit, limit: 30 });
+    return nextPageNumber(last);
+  };
+
+  it("goes 2, 3, 4 over three clicks from a fresh load", () => {
+    const pages = [{ offset: 0, limit: 30 }];
+    expect([click(pages), click(pages), click(pages)]).toEqual([2, 3, 4]);
+  });
+
+  it("goes to 4 from a ?page=3 link, which loaded three pages as one", () => {
+    const pages = [{ offset: 0, limit: 90 }];
+    expect([click(pages), click(pages)]).toEqual([4, 5]);
+  });
+
+  it("stops at the deep-link cap", () => {
+    expect(nextPageNumber({ offset: 240, limit: 30 })).toBe(10);
+    expect(nextPageNumber({ offset: 0, limit: 300 })).toBe(10);
+    expect(nextPageNumber({ offset: 300, limit: 30 })).toBe(10);
+  });
+});
+
+describe("foldRepeats", () => {
+  /** A 7 PM CDT start on that October day. */
+  const at = (day: number) => `2026-10-${String(day + 1).padStart(2, "0")}T00:00:00Z`;
+  const trivia = (id: string, day: number, extra: Partial<HubEvent> = {}) =>
+    ev(id, at(day), { title: "Trivia Night", venue: "The Hall", ...extra });
+  const ids = (r: { events: HubEvent[] }) => r.events.map((e) => e.id);
+
+  it("keeps the first of a weekly night and lists the later days", () => {
+    const r = foldRepeats([trivia("a", 7), ev("x", at(8), { title: "Opera", venue: "Hall" }), trivia("b", 14), trivia("c", 21)]);
+    expect(ids(r)).toEqual(["a", "x"]);
+    expect(r.laterDays.get("a")).toEqual(["2026-10-14", "2026-10-21"]);
+    expect(r.foldedCount).toBe(2);
+  });
+
+  it("matches on the slugged title and place, using location when there is no venue", () => {
+    const r = foldRepeats([
+      trivia("a", 7, { venue: null, location: "12 Main St." }),
+      trivia("b", 14, { title: "TRIVIA night!", venue: " ", location: "12 main st" }),
+      trivia("c", 21),
+    ]);
+    expect(ids(r)).toEqual(["a", "c"]);
+  });
+
+  it("never folds a row with no venue and no location", () => {
+    expect(ids(foldRepeats([trivia("a", 7, { venue: null }), trivia("b", 14, { venue: null })]))).toEqual(["a", "b"]);
+  });
+
+  it("keeps two showtimes on one Central day, and counts a folded day once", () => {
+    const late = "2026-10-08T03:00:00Z"; // 10 PM Central on the 7th
+    const r = foldRepeats([
+      trivia("a", 7),
+      ev("late", late, { title: "Trivia Night", venue: "The Hall" }),
+      trivia("b", 14),
+      trivia("b2", 14),
+    ]);
+    expect(ids(r)).toEqual(["a", "late"]);
+    expect(r.laterDays.get("a")).toEqual(["2026-10-14"]);
+  });
+
+  it("a called-off night stays on its own and hides none that are on", () => {
+    const r = foldRepeats([
+      trivia("off", 7, { event_status: "cancelled" }),
+      trivia("a", 14),
+      trivia("noted", 21, { title: "Trivia Night (POSTPONED)" }),
+      trivia("b", 28),
+    ]);
+    expect(ids(r)).toEqual(["off", "a", "noted"]);
+    expect(r.laterDays.get("a")).toEqual(["2026-10-28"]);
+    expect(r.laterDays.has("off")).toBe(false);
+  });
+
+  it("leaves a paid listing alone", () => {
+    const paid = { is_sponsored: true, sponsored_until: "2099-01-01T00:00:00Z" };
+    const r = foldRepeats([trivia("a", 7), trivia("paid", 14, paid), trivia("b", 21)]);
+    expect(ids(r)).toEqual(["a", "paid"]);
+    expect(r.laterDays.get("a")).toEqual(["2026-10-21"]);
+  });
+
+  it("folds nothing into a row the Tonight strip took off the list", () => {
+    const r = foldRepeats([trivia("strip", 7), trivia("a", 14), trivia("b", 21)], new Set(["strip"]));
+    expect(ids(r)).toEqual(["strip", "a"]);
+    expect(r.laterDays.get("a")).toEqual(["2026-10-21"]);
+  });
+
+  it("names three dates at most", () => {
+    expect(moreDatesLabel(["2026-01-14"])).toBe("+1 more date: Jan 14");
+    expect(moreDatesLabel(["2026-01-14", "2026-01-21", "2026-01-28"])).toBe("+3 more dates: Jan 14, Jan 21, Jan 28");
+    expect(moreDatesLabel(["2026-01-14", "2026-01-21", "2026-01-28", "2026-02-04"])).toBe(
+      "+4 more dates: Jan 14, Jan 21, Jan 28 and more"
+    );
+  });
+
+  it("the header says dates when rows were folded", () => {
+    expect(countLabel(60, 720, "date")).toBe("60 of 720 dates");
+    expect(countLabel(4, 4, "date")).toBe("4 dates");
   });
 });

@@ -54,6 +54,7 @@ import { centralDateOf, createEventSlugWithCentralTime } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 import {
   EVENTS_PER_PAGE,
+  MAX_DEEP_LINK_PAGES,
   countHub,
   countLabel,
   fetchHubCalendarSummary,
@@ -61,8 +62,10 @@ import {
   fetchNearMe,
   fetchSponsoredLead,
   flattenPages,
+  foldRepeats,
   isUnfilteredHub,
   nearMeCountLabel,
+  nextPageNumber,
   parseHubSort,
   pickedDay,
   resolveHubDate,
@@ -70,14 +73,15 @@ import {
   useTonightStripEvents,
   type HubEvent,
   type HubFilters,
+  type HubPage,
   type HubPageParam,
 } from "@/components/events/eventsHubQuery";
 
 // Leaflet is ~150KB; the map loads only when someone switches to it.
 const EventsMap = lazy(() => import("@/components/EventsMap"));
 
-/** A `?page=N` deep link loads pages 1..N in one request, capped. */
-const MAX_DEEP_LINK_PAGES = 10;
+/** A Load More click whose rows all fold away reads on, this many times at most. */
+const MAX_AUTO_PAGES = 3;
 /** The top_banner slot sits after this many cards (0-based index 5). */
 const AD_AFTER_INDEX = 5;
 /** No empty state or noindex until the search box has been still this long. */
@@ -382,7 +386,7 @@ export default function EventsPage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const { pinned, listEvents, allEvents } = useMemo(() => {
+  const { pinned, organic, allEvents } = useMemo(() => {
     // arrangeSponsored is the shared lift rule (active first, SPONSORED_CAP),
     // the same call every sponsored_listing page makes (placementSpecs.test).
     const lead =
@@ -393,7 +397,7 @@ export default function EventsPage() {
         : [];
     const leadIds = new Set(lead.map((e) => e.id));
     const organic = flattenPages(pages, leadIds);
-    return { pinned: lead, listEvents: organic, allEvents: [...lead, ...organic] };
+    return { pinned: lead, organic, allEvents: [...lead, ...organic] };
   }, [nearParam, firstPage, sponsoredQuery.data, pages]);
 
   const loadedCount = allEvents.length;
@@ -407,14 +411,6 @@ export default function EventsPage() {
   // While ?near=1 waits on the browser for a position, the list is loading, not empty.
   const isInitialLoading = waitingForLocation || listQuery.isPending;
   const firstPageFailed = listQuery.isError && !listQuery.data;
-
-  // Keep ?page= in step with what is loaded, so a reload or a shared link
-  // comes back to the same place.
-  const loadMore = () => {
-    const nextPage = pages.length + (initialPage - 1) + 1;
-    void listQuery.fetchNextPage();
-    setParam("page", nextPage, { def: 1, replace: true });
-  };
 
   const activeFiltersCount = [
     debouncedSearchQuery,
@@ -465,6 +461,44 @@ export default function EventsPage() {
 
   // Strip rows are already on screen; the list leaves them out (item 14).
   const stripIds = useMemo(() => new Set(stripItems.map((i) => i.event.id)), [stripItems]);
+
+  // A weekly night takes one card with its other dates under it, on the plain
+  // soonest-first list only. A date window, a search and near me are questions
+  // about particular dates, so those list every one.
+  const foldsRepeats =
+    viewMode === "list" && sortBy === "date_asc" && !resolvedDate && !debouncedSearchQuery && !nearParam;
+  const organicWithStatus = useEventsWithStatus(organic) ?? organic;
+  const folded = useMemo(
+    () => (foldsRepeats ? foldRepeats(organicWithStatus, stripIds) : null),
+    [foldsRepeats, organicWithStatus, stripIds]
+  );
+  const listEvents = folded?.events ?? organic;
+  // With repeats folded the numbers count rows, not cards, so they say "dates".
+  const countUnit = folded && folded.foldedCount > 0 ? "date" : "event";
+
+  // Keep ?page= in step with what is loaded, so a reload or a shared link
+  // comes back to the same place. `listKey` stops the read-on below from
+  // writing a page number onto filters that changed while it waited.
+  const listKey = JSON.stringify([filterKey, sortBy, nearParam]);
+  const listKeyRef = useRef(listKey);
+  listKeyRef.current = listKey;
+  const loadMore = async () => {
+    const leadIds = new Set(pinned.map((e) => e.id));
+    const cards = (rows: readonly HubPage[]) =>
+      foldRepeats(flattenPages(rows, leadIds), stripIds).events.length;
+    const before = cards(pages);
+    let loaded: readonly HubPage[] = pages;
+    for (let read = 0; read <= MAX_AUTO_PAGES; read++) {
+      const last = loaded[loaded.length - 1];
+      if (!last) return;
+      setParam("page", nextPageNumber(last), { def: 1, replace: true });
+      const result = await listQuery.fetchNextPage();
+      if (result.isError || !result.data || listKeyRef.current !== listKey) return;
+      loaded = result.data.pages;
+      if (!foldsRepeats || !result.hasNextPage || cards(loaded) > before) return;
+    }
+  };
+
   // One LCP priority (item 11): the strip's first two cards when it shows,
   // otherwise the list's first three.
   const stripCount = stripItems.length;
@@ -473,7 +507,7 @@ export default function EventsPage() {
   // region; announcing it twice was the old behaviour.
   const countText = isNearMeActive
     ? nearMeCountLabel(loadedCount, nearMeCapped)
-    : countLabel(loadedCount, Math.max(totalCount, loadedCount));
+    : countLabel(loadedCount, Math.max(totalCount, loadedCount), countUnit);
   useEffect(() => {
     if (isInitialLoading || firstPageFailed || isUpdating) return;
     announce(`${countText}${debouncedSearchQuery ? ` matching "${debouncedSearchQuery}"` : ""}`);
@@ -684,7 +718,7 @@ export default function EventsPage() {
     ? "Updating..."
     : isNearMeActive
     ? `Show ${countText}`
-    : `Show ${countLabel(totalCount, totalCount)}`;
+    : `Show ${countLabel(totalCount, totalCount, countUnit)}`;
 
   return (
     <>
@@ -880,6 +914,7 @@ export default function EventsPage() {
                 renderEvent={renderCard}
                 insertAfter={{ index: Math.min(AD_AFTER_INDEX, shownCardCount - 1), node: adSlot }}
                 hiddenIds={stripIds}
+                laterDays={folded?.laterDays}
               />
             </div>
           )}
@@ -892,7 +927,7 @@ export default function EventsPage() {
                 </p>
               )}
               <Button
-                onClick={loadMore}
+                onClick={() => void loadMore()}
                 variant="outline"
                 size="lg"
                 className="min-h-11 min-w-[200px] rounded-full"
@@ -910,7 +945,7 @@ export default function EventsPage() {
 
           {viewMode === "list" && !listQuery.hasNextPage && loadedCount > 0 && !isNearMeActive && (
             <p className="mb-4 mt-8 text-center text-sm text-muted-foreground">
-              Showing all {countLabel(loadedCount, loadedCount)}
+              Showing all {countLabel(loadedCount, loadedCount, countUnit)}
             </p>
           )}
 
