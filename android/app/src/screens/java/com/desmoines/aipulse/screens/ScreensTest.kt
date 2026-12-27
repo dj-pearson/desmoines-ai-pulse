@@ -233,10 +233,20 @@ class ScreensTest {
         note("[${mode.label}] Nothing labelled ${labels.first()} to tap.")
     }
 
+    /**
+     * The window as it is now. Nodes are cached until the app reports a change,
+     * and Compose does not report every one, so text plainly on screen could stay
+     * unfound for the whole wait. The screens device is API 34, which has this.
+     */
+    private fun freshRoot(): AccessibilityNodeInfo? {
+        automation.clearCache()
+        return automation.rootInActiveWindow
+    }
+
     private fun waitFor(text: String, timeout: Long, exact: Boolean = false): Rect? {
         val deadline = SystemClock.uptimeMillis() + timeout
         do {
-            find(automation.rootInActiveWindow, text, exact)?.let { return it }
+            find(freshRoot(), text, exact)?.let { return it }
             SystemClock.sleep(250)
         } while (SystemClock.uptimeMillis() < deadline)
         return null
@@ -254,7 +264,7 @@ class ScreensTest {
         }
         val deadline = SystemClock.uptimeMillis() + timeout
         do {
-            if (has(automation.rootInActiveWindow)) return true
+            if (has(freshRoot())) return true
             SystemClock.sleep(250)
         } while (SystemClock.uptimeMillis() < deadline)
         return false

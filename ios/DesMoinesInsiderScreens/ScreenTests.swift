@@ -96,8 +96,8 @@ final class ScreenTests: XCTestCase {
             launch(mode)
             tapTab("Dining")
             capture("dining", showing: "Openings and closings", Fixture.restaurantName, pages: 2)
-            app.swipeDown(velocity: .fast)
-            app.swipeDown(velocity: .fast)
+            launch(mode)
+            tapTab("Dining")
             tap("Openings and closings")
             capture("restaurant-openings", showing: "The past 12 months", "Harbor Lights", pages: 2)
 
@@ -110,7 +110,7 @@ final class ScreenTests: XCTestCase {
             capture("search-start", showing: "Try Searching", pages: 1)
             // A category and not typed text: the field does not reliably take
             // focus from a test, and the results are the same screen.
-            tap("Music")
+            tap("Show Music events")
             capture("search-results", showing: "Paper Tigers", pages: 1)
 
             launch(mode)
@@ -187,6 +187,8 @@ final class ScreenTests: XCTestCase {
                 return
             }
             app.swipeUp()
+            // A tap on a list that is still gliding only stops it.
+            sleep(1)
         }
         note("[\(mode.rawValue)] No button \"\(label)\" to tap.")
     }
