@@ -42,7 +42,25 @@ data class EventsQuery(
     val dateNightOnly: Boolean = false,
     val limit: Int = Config.DEFAULT_PAGE_SIZE,
     val offset: Int = 0,
-)
+) {
+    /**
+     * The cache key for this query: every field by name, nulls written out. Two
+     * queries that differ in any field must not share a key, or one filter's
+     * rows come back under another's (kidsOnly and dateNightOnly were once
+     * missing). EventsQueryCacheKeyTest fails if a field is left out.
+     */
+    fun cacheKey(): String = listOf(
+        "search" to searchText,
+        "category" to category,
+        "start" to dateStart,
+        "end" to dateEnd,
+        "featured" to isFeatured,
+        "kids" to kidsOnly,
+        "dateNight" to dateNightOnly,
+        "limit" to limit,
+        "offset" to offset,
+    ).joinToString("|", prefix = "events2:list|") { (name, value) -> "$name=$value" }
+}
 
 /**
  * Response wrapper for paginated event queries.

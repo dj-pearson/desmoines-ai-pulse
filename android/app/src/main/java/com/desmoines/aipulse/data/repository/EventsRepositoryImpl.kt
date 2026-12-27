@@ -23,15 +23,14 @@ class EventsRepositoryImpl @Inject constructor(
     private val cacheManager: CacheManager,
 ) : EventsRepository {
 
-    override suspend fun fetchEvents(query: EventsQuery): Result<EventsResponse> {
-        val cacheKey = CacheManager.eventsKey(
-            "list", query.searchText, query.category, query.dateStart, query.dateEnd,
-            query.isFeatured, query.limit, query.offset,
-        )
+    override suspend fun fetchEvents(query: EventsQuery, forceRefresh: Boolean): Result<EventsResponse> {
+        val cacheKey = query.cacheKey()
 
         // Return fresh cache if available
-        cacheManager.getCachedEventsPage(cacheKey)?.let { page ->
-            return Result.success(cachedEventsResponse(page, query))
+        if (!forceRefresh) {
+            cacheManager.getCachedEventsPage(cacheKey)?.let { page ->
+                return Result.success(cachedEventsResponse(page, query))
+            }
         }
 
         // Fetch from remote
@@ -63,10 +62,10 @@ class EventsRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun fetchFeaturedEvents(limit: Int): Result<List<Event>> {
+    override suspend fun fetchFeaturedEvents(limit: Int, forceRefresh: Boolean): Result<List<Event>> {
         val cacheKey = CacheManager.eventsKey("featured", limit)
 
-        if (cacheManager.isCacheFresh(cacheKey)) {
+        if (!forceRefresh && cacheManager.isCacheFresh(cacheKey)) {
             cacheManager.getCachedEvents(cacheKey)?.let { return Result.success(it) }
         }
 

@@ -230,10 +230,10 @@ class SearchViewModel @Inject constructor(
         if (current.isEmpty() && !_kidsOnly.value && _dateNight.value == null) return
         clearResults()
         _searchText.value = current
-        performDebouncedSearch()
+        performDebouncedSearch(forceRefresh = true)
     }
 
-    private fun performDebouncedSearch() {
+    private fun performDebouncedSearch(forceRefresh: Boolean = false) {
         searchJob?.cancel()
 
         val query = _searchText.value
@@ -252,7 +252,7 @@ class SearchViewModel @Inject constructor(
 
             // Parallel search across all content types. A landing filter alone
             // is an events list: there is no text to match places against.
-            val eventsDeferred = launch { searchEvents(query, kidsOnly, dateNight) }
+            val eventsDeferred = launch { searchEvents(query, kidsOnly, dateNight, forceRefresh) }
             val restaurantsDeferred = launch {
                 if (query.isEmpty()) _restaurantResults.value = emptyList() else searchRestaurants(query)
             }
@@ -268,7 +268,12 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    private suspend fun searchEvents(query: String, kidsOnly: Boolean, dateNight: DateNightFilter.Times?) {
+    private suspend fun searchEvents(
+        query: String,
+        kidsOnly: Boolean,
+        dateNight: DateNightFilter.Times?,
+        forceRefresh: Boolean,
+    ) {
         // Date night is bounded to the web's 14 Central days; evenings are
         // filtered on the phone, as iOS does, so ask for more to filter.
         val window = dateNight?.let { DateNightFilter.windowBounds() }
@@ -281,7 +286,8 @@ class SearchViewModel @Inject constructor(
                 dateStart = window?.first,
                 dateEnd = window?.second,
                 limit = if (eveningOnly) DateNightFilter.EVENING_FETCH_LIMIT else DateNightFilter.RESULT_LIMIT,
-            )
+            ),
+            forceRefresh = forceRefresh,
         )
         val fetched = result.getOrNull()?.events ?: emptyList()
         val events = if (eveningOnly) {

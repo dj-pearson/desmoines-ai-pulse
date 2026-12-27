@@ -69,10 +69,7 @@ class EventsRepositoryCacheTest {
         itemCount = 1,
     )
 
-    private fun listKey(query: EventsQuery) = CacheManager.eventsKey(
-        "list", query.searchText, query.category, query.dateStart, query.dateEnd,
-        query.isFeatured, query.limit, query.offset,
-    )
+    private fun listKey(query: EventsQuery) = query.cacheKey()
 
     // region cachedEventsResponse
 
@@ -121,7 +118,7 @@ class EventsRepositoryCacheTest {
         coEvery { metadataDao.get(any()) } returns null
         coEvery { remote.fetchEvents(query) } returns EventsResponse(page(20), totalCount = 45, hasMore = true)
         val stored = slot<CacheMetadata>()
-        coEvery { metadataDao.upsert(capture(stored)) } returns Unit
+        coEvery { eventDao.replaceKey(any(), capture(stored)) } returns Unit
 
         repository.fetchEvents(query).getOrThrow()
 

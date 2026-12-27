@@ -102,6 +102,7 @@ class WeekendViewModel @Inject constructor(
                     dateEnd = EventTimeText.centralMidnight(monday),
                     limit = 50,
                 ),
+                forceRefresh = refresh,
             ).getOrNull()?.events
             val events: List<Event>? = if (fresh != null) {
                 queryCache.set(CACHE_KEY, fresh, EVENTS_SERIALIZER)

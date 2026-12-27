@@ -100,24 +100,24 @@ class CacheManager @Inject constructor(
     ) {
         try {
             val now = System.currentTimeMillis()
-            val entities = events.map { event ->
+            val entities = events.mapIndexed { index, event ->
                 CachedEvent(
                     id = event.id,
                     jsonData = json.encodeToString(event),
                     cacheKey = cacheKey,
                     cachedAt = now,
+                    position = index,
                 )
             }
-            eventDao.deleteByKey(cacheKey)
-            eventDao.insertAll(entities)
-            cacheMetadataDao.upsert(
+            eventDao.replaceKey(
+                entities,
                 CacheMetadata(
                     cacheKey = cacheKey,
                     cachedAt = now,
                     ttlMinutes = ttlMinutes,
                     itemCount = events.size,
                     totalCount = totalCount,
-                )
+                ),
             )
         } catch (e: Exception) {
             AppLogger.cache.error("Failed to cache events for $cacheKey", e)

@@ -25,7 +25,9 @@ import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
 import com.desmoines.aipulse.util.SoftPaywallService
 import com.desmoines.aipulse.util.onReconnect
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -174,6 +176,7 @@ class EventsViewModel @Inject constructor(
     private var currentOffset = 0
     private val pageSize = Config.DEFAULT_PAGE_SIZE
     private var debounceJob: Job? = null
+    private var refreshJob: Job? = null
     private var hasLoadedInitialData = false
 
     // Stale-result guard: a reset supersedes any in-flight events fetch (ANDP-061).
@@ -222,21 +225,26 @@ class EventsViewModel @Inject constructor(
     }
 
     /**
-     * Pull-to-refresh — always bypasses cache. Mirrors iOS refresh().
+     * Pull-to-refresh and reconnect: skips the fresh cache, so the rows are the
+     * server's. The spinner stays until the three fetches have answered.
      */
     fun refresh() {
-        viewModelScope.launch {
-            _isRefreshing.value = true
-            _errorMessage.value = null
-
-            launch { fetchEvents(reset = true) }
-            launch { fetchFeaturedEvents() }
-            launch { fetchPopularRestaurants() }
-
-            // Wait a beat then clear refreshing (individual fetches handle their own state)
-            delay(300)
-            _isRefreshing.value = false
+        refreshJob?.cancel()
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                coroutineScope {
+                    launch { fetchEvents(reset = true, forceRefresh = true) }
+                    launch { fetchFeaturedEvents(forceRefresh = true) }
+                    launch { fetchPopularRestaurants() }
+                }
+            } finally {
+                // A newer refresh owns the spinner once it has replaced this one.
+                if (refreshJob === coroutineContext[Job]) _isRefreshing.value = false
+            }
         }
+        refreshJob = job
+        _isRefreshing.value = true
+        job.start()
     }
 
     fun setSearchText(text: String) {
@@ -322,7 +330,7 @@ class EventsViewModel @Inject constructor(
     /**
      * Fetch events from repository. Mirrors iOS fetchEvents(reset:).
      */
-    private suspend fun fetchEvents(reset: Boolean) {
+    private suspend fun fetchEvents(reset: Boolean, forceRefresh: Boolean = false) {
         // A reset supersedes any in-flight fetch; a load-more rides the current token
         // and is dropped if a reset lands while it's in flight.
         val token = if (reset) eventsFetch.bump() else eventsFetch.current()
@@ -350,7 +358,7 @@ class EventsViewModel @Inject constructor(
             offset = currentOffset,
         )
 
-        eventsRepository.fetchEvents(query)
+        eventsRepository.fetchEvents(query, forceRefresh)
             .onSuccess { response ->
                 if (!eventsFetch.isCurrent(token)) return@onSuccess // superseded — drop stale result
                 // Reject a desynced page (oversized, or overlapping the loaded list) rather
@@ -375,9 +383,9 @@ class EventsViewModel @Inject constructor(
                 }
                 _totalCount.value = response.totalCount
                 _hasMore.value = response.hasMore
-                // Offset tracks raw rows fetched (not the premium-filtered display size).
-                currentOffset += response.events.size
-                // Surface this page to on-device system search (ANDP-070).
+                // By the page asked for, not the rows returned: a short page used
+                // to leave the next request starting inside this one.
+                currentOffset = query.offset + query.limit
             }
             .onFailure { error ->
                 if (!eventsFetch.isCurrent(token)) return@onFailure
@@ -399,8 +407,8 @@ class EventsViewModel @Inject constructor(
     /**
      * Fetch featured events. Mirrors iOS fetchFeaturedEvents().
      */
-    private suspend fun fetchFeaturedEvents() {
-        eventsRepository.fetchFeaturedEvents()
+    private suspend fun fetchFeaturedEvents(forceRefresh: Boolean = false) {
+        eventsRepository.fetchFeaturedEvents(forceRefresh = forceRefresh)
             .onSuccess { featured ->
                 _featuredEvents.value = featured
             }
