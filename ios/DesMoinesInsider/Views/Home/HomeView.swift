@@ -128,6 +128,10 @@ struct HomeView: View {
                             .padding(.bottom, 4)
                     }
 
+                    if let note = viewModel.staleCacheNote(at: Date()) {
+                        staleCacheLine(note)
+                    }
+
                     eventsList
                 }
                 .trackScrollOffset(showScrollToTop: $showScrollToTop)
@@ -167,7 +171,7 @@ struct HomeView: View {
             }
             // Also after an offline launch served stale cache: those rows were
             // never replaced (IOS-DD-EVENTS-08).
-            .reloadOnReconnect(if: viewModel.events.isEmpty || viewModel.servedFromStaleCache) {
+            .reloadOnReconnect(if: viewModel.events.isEmpty || viewModel.servedFromStaleCache || railsFailed) {
                 async let eventsRefresh: () = viewModel.refresh()
                 async let restaurantsRefresh: Bool = restaurantsVM.refresh()
                 async let attractionsRefresh: () = attractionsVM.refresh()
@@ -257,7 +261,11 @@ struct HomeView: View {
                 await BestOfViewModel.refreshWinners()
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { railOrder = HomeRailOrdering.current() }
+                guard phase == .active else { return }
+                railOrder = HomeRailOrdering.current()
+                // The process can outlive the day: without this, "Tonight"
+                // kept listing the night the app was first opened.
+                Task { await refreshStaleFeeds() }
             }
             .toastOverlay(message: $toast)
         }
@@ -265,6 +273,15 @@ struct HomeView: View {
 
     /// A search is typed. Home collapses to results (IOS-DD-EVENTS-11).
     private var isSearching: Bool { !viewModel.searchText.isEmpty }
+
+    /// Refetches the feed and the dated rails that are out of date. Does
+    /// nothing during the first load.
+    private func refreshStaleFeeds() async {
+        async let feed: () = viewModel.refreshIfNeeded()
+        async let tonight: () = tonightVM.refreshIfNeeded()
+        async let weekend: () = weekendVM.refreshIfNeeded()
+        _ = await (feed, tonight, weekend)
+    }
 
     // MARK: - See All routing
 
@@ -452,6 +469,20 @@ struct HomeView: View {
     }
 
     // MARK: - Events List
+
+    /// A dated rail emptied itself for a new day and could not refill.
+    private var railsFailed: Bool {
+        tonightVM.errorMessage != nil || weekendVM.errorMessage != nil
+    }
+
+    private func staleCacheLine(_ note: String) -> some View {
+        Label(note, systemImage: "wifi.slash")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+    }
 
     private var eventsList: some View {
         Group {

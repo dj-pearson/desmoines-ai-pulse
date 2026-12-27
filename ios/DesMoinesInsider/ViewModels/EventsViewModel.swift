@@ -37,6 +37,36 @@ final class EventsViewModel {
     /// The rows came from the on-disk cache while offline and have not been
     /// replaced by a live fetch, so reconnecting should reload them.
     private(set) var servedFromStaleCache = false
+    /// When those cached rows were saved, when the cache knows.
+    private(set) var staleCacheSavedAt: Date?
+
+    /// When the rows on screen were last fetched. Successful resets only: a
+    /// failed one leaves the rows as old as they were.
+    private(set) var lastLoadedAt: Date?
+    /// The date window the rows on screen were asked for.
+    private(set) var loadedWindow: LoadedWindow?
+
+    /// A preset resolved at a moment. "Tonight" is a different window
+    /// tomorrow, under the same name.
+    struct LoadedWindow: Equatable {
+        let preset: DateFilterPreset
+        let start: Date
+        let end: Date
+
+        init(preset: DateFilterPreset, now: Date) {
+            self.preset = preset
+            let range = preset.range(now: now)
+            start = range.start
+            end = range.end
+        }
+
+        /// Tonight's start slides with the clock, so the days are compared and
+        /// not the instants.
+        func isSameWindow(as other: LoadedWindow) -> Bool {
+            preset == other.preset && end == other.end
+                && DesMoinesTime.dayKey(start) == DesMoinesTime.dayKey(other.start)
+        }
+    }
 
     // MARK: - Filters
     //
@@ -117,6 +147,12 @@ final class EventsViewModel {
     private let service: EventFeedProviding
     private let loadsFeatured: Bool
     private let cache = QueryCache.shared
+    private let clock: () -> Date
+
+    /// Rows older than this are fetched again when the app comes back.
+    static let maxAge: TimeInterval = 15 * 60
+    /// The most rows one foreground refresh asks for.
+    private static let maxRefreshRows = 300
 
     /// - Parameters:
     ///   - initialDatePreset: applied before the first load, without a fetch,
@@ -124,13 +160,16 @@ final class EventsViewModel {
     ///     unfiltered feed first (IOS-DD-EVENTS-12).
     ///   - loadsFeatured: false for a rail's VM, which never shows the
     ///     featured rail and should not fetch it.
+    ///   - clock: the current time, so tests can move it.
     init(
         service: EventFeedProviding = EventsService.shared,
         initialDatePreset: DateFilterPreset? = nil,
-        loadsFeatured: Bool = true
+        loadsFeatured: Bool = true,
+        clock: @escaping () -> Date = { Date() }
     ) {
         self.service = service
         self.loadsFeatured = loadsFeatured
+        self.clock = clock
         // Bulk-guarded so, whether or not an observer runs during init, it
         // neither schedules a fetch nor touches the preset.
         isBulkUpdating = true
@@ -144,18 +183,17 @@ final class EventsViewModel {
         guard events.isEmpty else { return }
 
         // Serve cached data immediately for instant cold start
-        let cacheKey = eventsCacheKey()
+        let now = clock()
+        let cacheKey = eventsCacheKey(at: now)
         let isOffline = !NetworkMonitor.shared.isConnected
 
-        if let cached: [Event] = await cache.get(cacheKey, allowStale: isOffline) {
-            let filtered = applyPremiumFilters(cached)
-            firstPageCount = filtered.count
-            events = filtered
-            isLoading = false
+        let cached: QueryCache.Cached<[Event]>? = await cache.getWithAge(cacheKey, allowStale: isOffline)
+        if let cached {
+            showCached(cached.value, savedAt: cached.savedAt, now: now)
         }
 
         if loadsFeatured, let cachedFeatured: [Event] = await cache.get("featured-events", allowStale: isOffline) {
-            featuredEvents = cachedFeatured
+            featuredEvents = cachedFeatured.filter { !$0.isOver(at: now) }
         }
 
         // Then fetch fresh data in the background (skip if offline and we have cache)
@@ -169,6 +207,57 @@ final class EventsViewModel {
         if loadsFeatured { await fetchFeaturedEvents() }
     }
 
+    /// Puts cached rows on screen, minus any that ended after they were saved.
+    func showCached(_ cached: [Event], savedAt: Date?, now: Date) {
+        let filtered = applyPremiumFilters(cached.filter { !$0.isOver(at: now) })
+        firstPageCount = filtered.count
+        events = filtered
+        loadedWindow = selectedDatePreset.map { LoadedWindow(preset: $0, now: now) }
+        staleCacheSavedAt = savedAt
+        isLoading = false
+    }
+
+    // MARK: - Coming back to the app
+
+    /// The rows on screen no longer answer the question their heading asks:
+    /// "Tonight" was fetched on Thursday and it is Friday.
+    func windowMoved(at now: Date) -> Bool {
+        guard let loadedWindow, loadedWindow.preset == selectedDatePreset else { return false }
+        return !loadedWindow.isSameWindow(as: LoadedWindow(preset: loadedWindow.preset, now: now))
+    }
+
+    /// Whether to fetch again: the window moved, the Des Moines day changed,
+    /// or the rows are over 15 minutes old. False before the first load, which
+    /// is already on its way.
+    func needsRefresh(at now: Date) -> Bool {
+        guard hasLoadedOnce else { return false }
+        guard let lastLoadedAt else { return true }
+        return windowMoved(at: now)
+            || DesMoinesTime.dayKey(lastLoadedAt) != DesMoinesTime.dayKey(now)
+            || now.timeIntervalSince(lastLoadedAt) > Self.maxAge
+    }
+
+    /// Called when the app becomes active. Current rows stay put, undimmed and
+    /// as many as were loaded, so the scroll position holds; rows from a
+    /// window that has passed go at once rather than sit under a heading that
+    /// now means another day.
+    func refreshIfNeeded() async {
+        let now = clock()
+        guard needsRefresh(at: now), !isLoading, !isRefiltering else { return }
+        if windowMoved(at: now) {
+            generation += 1
+            events = []
+            totalCount = 0
+            hasMore = false
+            rawFetchedCount = 0
+        } else if !NetworkMonitor.shared.isConnected {
+            // Nothing to gain, and it would put an error over good rows.
+            return
+        }
+        await fetchEvents(reset: true, quietly: true)
+        if loadsFeatured { await fetchFeaturedEvents() }
+    }
+
     func refresh() async {
         // A pending debounced fetch would land after this one and replace it.
         fetchTask?.cancel()
@@ -179,7 +268,9 @@ final class EventsViewModel {
 
     // MARK: - Fetch Events
 
-    func fetchEvents(reset: Bool = false) async {
+    /// - Parameter quietly: a refresh nobody asked for. Rows on screen are not
+    ///   dimmed, and as many are fetched as were loaded.
+    func fetchEvents(reset: Bool = false, quietly: Bool = false) async {
         if reset {
             generation += 1
             loadMoreTask?.cancel()
@@ -188,7 +279,7 @@ final class EventsViewModel {
             // is stale), so clear it here.
             isLoadingMore = false
             // Only show the skeleton if there is nothing on screen.
-            if events.isEmpty { isLoading = true } else { isRefiltering = true }
+            if events.isEmpty { isLoading = true } else { isRefiltering = !quietly }
         } else {
             isLoadingMore = true
         }
@@ -212,7 +303,10 @@ final class EventsViewModel {
             }
         }
 
-        let query = currentQuery(offset: offset)
+        let now = clock()
+        let limit = quietly && reset ? min(max(pageSize, rawFetchedCount), Self.maxRefreshRows) : pageSize
+        let query = currentQuery(offset: offset, limit: limit, now: now)
+        let requestedWindow = selectedDatePreset.map { LoadedWindow(preset: $0, now: now) }
         let searchForFallback = searchText
 
         do {
@@ -238,17 +332,15 @@ final class EventsViewModel {
                     totalCount = fuzzy.count
                     hasMore = false
                     rawFetchedCount = fuzzy.count
-                    lastFetchFailed = false
-                    servedFromStaleCache = false
+                    markLoaded(at: now, window: requestedWindow)
                     return
                 }
                 guard gen == generation else { return }
 
                 isFuzzyFallback = false
-                firstPageCount = filtered.count
+                firstPageCount = min(filtered.count, pageSize)
                 events = filtered
-                lastFetchFailed = false
-                servedFromStaleCache = false
+                markLoaded(at: now, window: requestedWindow)
             } else {
                 // A row can shift pages between requests (a new event, an
                 // edit); never show it twice. HomeView's ForEach is keyed on id.
@@ -265,11 +357,11 @@ final class EventsViewModel {
             if reset {
                 // Cache the first page for offline/cold-start use. Last, so the
                 // await cannot interleave with the state updates above.
-                let toCache = response.events
+                let toCache = Array(response.events.prefix(pageSize))
                 // Keep Spotlight in sync with what the user is browsing so events
                 // are discoverable in system search (IOS-AUDIT-FEAT-026).
                 Task { await SpotlightService.shared.indexEvents(toCache) }
-                await cache.set(eventsCacheKey(), value: toCache)
+                await cache.set(eventsCacheKey(at: now), value: toCache)
             }
         } catch {
             guard gen == generation else { return }
@@ -283,8 +375,17 @@ final class EventsViewModel {
         }
     }
 
+    /// Records a successful reset.
+    private func markLoaded(at now: Date, window: LoadedWindow?) {
+        lastFetchFailed = false
+        servedFromStaleCache = false
+        staleCacheSavedAt = nil
+        lastLoadedAt = now
+        loadedWindow = window
+    }
+
     /// The query for the current filters.
-    private func currentQuery(offset: Int) -> EventsService.EventsQuery {
+    private func currentQuery(offset: Int, limit: Int, now: Date) -> EventsService.EventsQuery {
         var query = EventsService.EventsQuery()
         query.searchText = searchText.isEmpty ? nil : searchText
         query.category = selectedCategory?.rawValue
@@ -292,11 +393,11 @@ final class EventsViewModel {
         query.cities = selectedCities.isEmpty ? nil : Array(selectedCities)
         query.freeOnly = showFreeOnly
         query.sortBy = sortBy
-        query.limit = pageSize
+        query.limit = limit
         query.offset = offset
 
         if let preset = selectedDatePreset {
-            let range = preset.dateRange
+            let range = preset.range(now: now)
             query.dateStart = range.start
             query.dateEnd = range.end
         }
@@ -348,6 +449,46 @@ final class EventsViewModel {
         }
     }
 
+    // MARK: - Rail order
+
+    /// `events` with those that start inside the window first, and runs that
+    /// began before it after them. Sorted by date a festival in its fifth day
+    /// comes first, which is right for a list and wrong for a rail headed
+    /// "Tonight". Order is otherwise kept.
+    var startingInWindowFirst: [Event] {
+        guard let start = loadedWindow?.start else { return events }
+        return Self.startingFirst(events, from: start)
+    }
+
+    static func startingFirst(_ events: [Event], from start: Date) -> [Event] {
+        let isEarlierRun: (Event) -> Bool = { ($0.parsedDate ?? start) < start }
+        return events.filter { !isEarlierRun($0) } + events.filter(isEarlierRun)
+    }
+
+    // MARK: - Stale cache note
+
+    /// "Offline. Showing events saved 3 hours ago.", or nil when the rows are
+    /// live. Without a known time the sentence leaves it out.
+    func staleCacheNote(at now: Date) -> String? {
+        guard servedFromStaleCache, !events.isEmpty else { return nil }
+        return Self.staleCacheNote(savedAt: staleCacheSavedAt, now: now)
+    }
+
+    static func staleCacheNote(savedAt: Date?, now: Date) -> String {
+        guard let savedAt, savedAt <= now else { return "Offline. Showing saved events." }
+        let minutes = Int(now.timeIntervalSince(savedAt) / 60)
+        let age: String
+        switch minutes {
+        case ..<1: age = "less than a minute"
+        case 1: age = "1 minute"
+        case ..<60: age = "\(minutes) minutes"
+        case ..<120: age = "1 hour"
+        case ..<(48 * 60): age = "\(minutes / 60) hours"
+        default: age = "\(minutes / (24 * 60)) days"
+        }
+        return "Offline. Showing events saved \(age) ago."
+    }
+
     // MARK: - Cache Key
 
     /// Every filter that changes the rows is in the key (IOS-DD-EVENTS-08).
@@ -355,10 +496,13 @@ final class EventsViewModel {
     /// the unfiltered key and a cold start or offline launch served free
     /// events as the whole feed. The prefix moved to "events2" so entries
     /// written under the old key are never read.
-    func eventsCacheKey() -> String {
+    ///
+    /// A date preset carries the Des Moines day it was resolved on, so
+    /// Thursday's "Tonight" is never served on Friday.
+    func eventsCacheKey(at now: Date = Date()) -> String {
         var parts = ["events2"]
         if let cat = selectedCategory { parts.append("cat-\(cat.rawValue)") }
-        if let preset = selectedDatePreset { parts.append("date-\(preset.rawValue)") }
+        if let preset = selectedDatePreset { parts.append("date-\(preset.rawValue)-\(DesMoinesTime.dayKey(now))") }
         if showFeaturedOnly { parts.append("featured") }
         if !searchText.isEmpty { parts.append("q-\(searchText)") }
         if showFreeOnly { parts.append("free") }

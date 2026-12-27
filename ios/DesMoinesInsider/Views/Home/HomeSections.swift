@@ -186,7 +186,8 @@ struct HomeRailsView: View {
                 title: Self.tonightTitle(hour: DesMoinesTime.calendar.component(.hour, from: Date())),
                 systemImage: "moon.stars.fill",
                 tint: .indigo,
-                events: tonightVM.events,
+                // Tonight's own shows first, then what is still running.
+                events: tonightVM.startingInWindowFirst,
                 isLoading: tonightVM.isLoading || !tonightVM.hasLoadedOnce,
                 hideWhenEmpty: true,
                 seeAll: { onSeeAll(.tonight) }
@@ -233,6 +234,7 @@ struct HomeRailsView: View {
                 // "Nothing here right now" before its first fetch
                 // (IOS-DD-EVENTS-12).
                 isLoading: weekendVM.isLoading || !weekendVM.hasLoadedOnce,
+                loadFailed: weekendVM.errorMessage != nil,
                 seeAll: { onSeeAll(.thisWeekend) }
             )
         }
@@ -290,7 +292,13 @@ struct HomeEventRail: View {
     /// Render nothing, header included, when loaded and empty
     /// (IOS-DD-EVENTS-12).
     var hideWhenEmpty: Bool = false
+    /// The last load failed, so an empty rail is not an empty weekend.
+    var loadFailed: Bool = false
     let seeAll: (() -> Void)?
+
+    private var emptyMessage: String {
+        loadFailed ? "Couldn't load this. Pull down to try again." : "Nothing here right now."
+    }
 
     /// Sponsored listings surfaced to the front of the rail (IOS-ADS-011);
     /// organic order is otherwise preserved.
@@ -314,7 +322,7 @@ struct HomeEventRail: View {
             if isLoading && events.isEmpty {
                 HomeRailSkeleton(width: 260, height: 150)
             } else if events.isEmpty {
-                HomeRailEmpty(message: "Nothing here right now.")
+                HomeRailEmpty(message: emptyMessage)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {

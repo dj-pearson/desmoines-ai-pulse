@@ -76,6 +76,20 @@ actor QueryCache {
     /// Returns cached data if within TTL. When `allowStale` is true (e.g. offline),
     /// returns data regardless of expiration.
     func get<T: Codable>(_ key: String, allowStale: Bool = false) -> T? {
+        let cached: Cached<T>? = getWithAge(key, allowStale: allowStale)
+        return cached?.value
+    }
+
+    /// A cached value and when it was written. `savedAt` is nil for an entry
+    /// written before the time was recorded.
+    struct Cached<T> {
+        let value: T
+        let savedAt: Date?
+    }
+
+    /// As `get`, with the entry's age, for a screen that says how old its
+    /// offline rows are.
+    func getWithAge<T: Codable>(_ key: String, allowStale: Bool = false) -> Cached<T>? {
         let fileURL = fileURL(for: key)
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
 
@@ -97,7 +111,7 @@ actor QueryCache {
                 [.modificationDate: Date()],
                 ofItemAtPath: fileURL.path
             )
-            return entry.value
+            return Cached(value: entry.value, savedAt: entry.savedAt)
         } catch {
             AppLogger.cache.error("Cache decode failed for key: \(key) — \(error.localizedDescription)")
             return nil
@@ -106,7 +120,8 @@ actor QueryCache {
 
     /// Stores a value in the cache with the default TTL.
     func set<T: Codable>(_ key: String, value: T, ttl: TimeInterval? = nil) {
-        let entry = CacheEntry(value: value, expiresAt: Date().addingTimeInterval(ttl ?? defaultTTL))
+        let now = Date()
+        let entry = CacheEntry(value: value, expiresAt: now.addingTimeInterval(ttl ?? defaultTTL), savedAt: now)
         let fileURL = fileURL(for: key)
 
         do {
@@ -338,6 +353,8 @@ actor QueryCache {
 private struct CacheEntry<T: Codable>: Codable {
     let value: T
     let expiresAt: Date
+    /// Optional so entries written before it was added still decode.
+    let savedAt: Date?
 
     var isExpired: Bool {
         Date() > expiresAt
