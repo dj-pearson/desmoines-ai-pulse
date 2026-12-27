@@ -36,7 +36,9 @@
     --accent: 225 20% 96%;
     --accent-foreground: 225 87% 21%;
 
-    --destructive: 0 84.2% 60.2%;
+    /* White button and toast text on this fill is 5.8:1, 4.8:1 at the
+     * toast description's 90% opacity; the old 60% lightness was under 4:1. */
+    --destructive: 0 72% 44%;
     --destructive-foreground: 210 40% 98%;
     /* Error TEXT and error outlines (WEB-UX-091), separate from the fill
      * above. tailwind.config.ts points text-destructive and

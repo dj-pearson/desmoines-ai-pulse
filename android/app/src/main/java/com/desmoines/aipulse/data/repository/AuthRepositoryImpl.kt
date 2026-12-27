@@ -195,7 +195,8 @@ class AuthRepositoryImpl @Inject constructor(
         suspendRunCatching { remoteDataSource.hasAcceptedTerms(userId) }
             .onFailure { AppLogger.auth.warning("Terms check failed: ${SafeErrorText.describe(it)}") }
 
-    // The same rows AuthCallback.tsx writes for a Google or Apple sign-in.
+    // The same rows and email choice AuthCallback.tsx writes for a Google or
+    // Apple sign-in.
     override suspend fun finishOAuthSetup(
         userId: String,
         marketingEmail: Boolean,
@@ -203,6 +204,15 @@ class AuthRepositoryImpl @Inject constructor(
     ): Result<Unit> =
         suspendRunCatching {
             val writer = "writer" to JsonPrimitive("oauth_finish_setup")
+            // First, and not optional: the lifecycle emails read this key and
+            // take a missing one as yes, so an unticked box has to be stored as
+            // a "no" before the terms row stops us from asking again. Writing it
+            // twice is harmless; the consent rows below are append-only.
+            remoteDataSource.setCommunicationPreference(
+                userId,
+                CommunicationPreferences.EMAIL_NOTIFICATIONS,
+                marketingEmail,
+            )
             remoteDataSource.recordConsent(
                 userId,
                 CommunicationPreferences.TERMS_CONSENT_TYPE,
@@ -215,9 +225,8 @@ class AuthRepositoryImpl @Inject constructor(
                     writer,
                 ),
             )
-            // Optional choices. Each is off unless it was ticked, and both can
-            // be changed in Settings, so losing one isn't a reason to ask for
-            // the terms again.
+            // The log of both choices. The choices themselves can be changed in
+            // Settings, so losing a row isn't a reason to ask for the terms again.
             listOf(
                 CommunicationPreferences.MARKETING_EMAIL_CONSENT_TYPE to marketingEmail,
                 CommunicationPreferences.PERSONALIZATION_CONSENT_TYPE to personalization,

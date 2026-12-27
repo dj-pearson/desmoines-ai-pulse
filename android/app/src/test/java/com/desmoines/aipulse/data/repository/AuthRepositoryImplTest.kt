@@ -89,4 +89,23 @@ class AuthRepositoryImplTest {
         val broken = FakeSupabase { Response(500, "{}") }
         assertTrue(repository(broken).finishOAuthSetup(USER_ID, false, false).isFailure)
     }
+
+    @Test
+    fun `an unticked email box is stored as a no, next to what was already there`() = runTest {
+        val stored = """[{"communication_preferences":{"taste_preferences":{"music":true}}}]"""
+        val fake = FakeSupabase { Response(if (it.method == "GET") 200 else 201, if (it.method == "GET") stored else "[]") }
+        assertTrue(repository(fake).finishOAuthSetup(USER_ID, marketingEmail = false, personalization = false).isSuccess)
+
+        val bag = Json.parseToJsonElement(fake.sent("PATCH", "/profiles").first().body)
+            .jsonObject["communication_preferences"]!!.jsonObject
+        assertEquals(JsonPrimitive(false), bag["email_notifications"])
+        assertEquals(setOf("email_notifications", "taste_preferences"), bag.keys)
+    }
+
+    @Test
+    fun `an email choice that couldn't be saved is asked again, with no terms row written`() = runTest {
+        val fake = FakeSupabase { if (it.method == "PATCH") Response(500, "{}") else Response(200, "[]") }
+        assertTrue(repository(fake).finishOAuthSetup(USER_ID, marketingEmail = false, personalization = false).isFailure)
+        assertTrue(fake.consentRows().isEmpty())
+    }
 }
