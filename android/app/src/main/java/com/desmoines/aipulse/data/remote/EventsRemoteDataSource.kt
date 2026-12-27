@@ -18,7 +18,12 @@ import io.github.jan.supabase.postgrest.query.Count
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.query.filter.TextSearchType
 import io.github.jan.supabase.postgrest.rpc
+import io.github.jan.supabase.postgrest.query.PostgrestRequestBuilder
+import com.desmoines.aipulse.data.remote.EventFilters.ongoingStart
+import com.desmoines.aipulse.data.remote.EventFilters.upcoming
+import com.desmoines.aipulse.data.remote.EventFilters.visible
 import kotlinx.serialization.Serializable
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
@@ -37,7 +42,6 @@ data class EventsQuery(
     val kidsOnly: Boolean = false,
     /**
      * The web's /events/date-night rule, [DateNightFilter] (AND-AUDIT-046).
-     * Never set with [kidsOnly]: two or() params are not one condition.
      */
     val dateNightOnly: Boolean = false,
     val limit: Int = Config.DEFAULT_PAGE_SIZE,
@@ -81,15 +85,24 @@ class EventsRemoteDataSource @Inject constructor(
     private val supabaseClient: SupabaseClient?,
 ) {
 
+    /** The clock, so a test can pin the instant the filters are built from. */
+    internal var now: () -> Instant = Instant::now
+
     private fun db(): SupabaseClient =
         supabaseClient ?: throw IllegalStateException("Supabase client is not configured.")
 
     /**
-     * The "upcoming" floor: midnight starting today in Des Moines. It was the
+     * The floor for an undated slug: midnight starting today in Des Moines. It was the
      * device's day at UTC midnight, which is 7pm the evening before in Central,
      * so last night's late shows stayed in every list until 7pm (AND-AUDIT-031).
      */
-    private fun todayIso(): String = centralDayStartIso(LocalDate.now(EventSlug.CENTRAL))
+    private fun todayIso(): String = centralDayStartIso(now().atZone(EventSlug.CENTRAL).toLocalDate())
+
+    /** Date, then id, so equal dates page stably and no row repeats or vanishes. */
+    private fun PostgrestRequestBuilder.soonestFirst() {
+        order("date", Order.ASCENDING)
+        order("id", Order.ASCENDING)
+    }
 
     // region Fetch Events
 
@@ -99,14 +112,10 @@ class EventsRemoteDataSource @Inject constructor(
      */
     suspend fun fetchEvents(query: EventsQuery = EventsQuery()): EventsResponse {
         val client = db()
-        val today = todayIso()
 
         val result = client.from("events").select {
             count(Count.EXACT)
-            // Only future events
             filter {
-                gte("date", today)
-
                 // Full-text search
                 if (!query.searchText.isNullOrBlank()) {
                     textSearch("search_vector", query.searchText, textSearchType = TextSearchType.WEBSEARCH, config = "english")
@@ -117,8 +126,6 @@ class EventsRemoteDataSource @Inject constructor(
                     eq("category", query.category)
                 }
 
-                // Date range
-                query.dateStart?.let { gte("date", it) }
                 query.dateEnd?.let { lt("date", it) }
 
                 // Featured only
@@ -126,23 +133,30 @@ class EventsRemoteDataSource @Inject constructor(
                     eq("is_featured", true)
                 }
 
-                // Kids and family: the web's KIDS_EVENTS_FILTER or-group.
-                if (query.kidsOnly) {
-                    or {
-                        KidsEventsFilter.ARMS.forEach { imatch(it.column, it.pattern) }
-                    }
-                }
+                // Every or-group goes in here, so they are AND-ed in one tree.
+                upcoming(now()) {
+                    // A festival that started before the window and is still
+                    // running is in it.
+                    query.dateStart?.let { ongoingStart(it) }
 
-                // Date night: the web's DATE_NIGHT_FILTER or-group.
-                if (query.dateNightOnly) {
-                    or {
-                        isIn("category", DateNightFilter.CATEGORIES)
-                        imatch("title", DateNightFilter.TITLE_PATTERN)
+                    // Kids and family: the web's KIDS_EVENTS_FILTER or-group.
+                    if (query.kidsOnly) {
+                        or {
+                            KidsEventsFilter.ARMS.forEach { imatch(it.column, it.pattern) }
+                        }
+                    }
+
+                    // Date night: the web's DATE_NIGHT_FILTER or-group.
+                    if (query.dateNightOnly) {
+                        or {
+                            isIn("category", DateNightFilter.CATEGORIES)
+                            imatch("title", DateNightFilter.TITLE_PATTERN)
+                        }
                     }
                 }
             }
 
-            order("date", Order.ASCENDING)
+            soonestFirst()
             range(query.offset.toLong(), (query.offset + query.limit - 1).toLong())
         }
 
@@ -195,16 +209,28 @@ class EventsRemoteDataSource @Inject constructor(
 
     /**
      * Fetch a single event by ID, or by the web's slug when the value isn't a
-     * UUID (AND-OVH-022). Matches iOS fetchEvent(id:) for the id case.
+     * UUID (AND-OVH-022).
+     *
+     * An id reaches here from Saved, a series, a notification or an old link,
+     * so the row may be off the lists. [EventListing.classify] decides: a
+     * hidden row is not found, a merged one opens its survivor, and an archived
+     * one opens as itself, with archivedAt set so detail shows it as past.
      */
     suspend fun fetchEvent(id: String): Event {
         if (!SlugLookup.isUuid(id)) return fetchEventBySlug(id)
-        val client = db()
-        return client.from("events").select {
-            filter { eq("id", id) }
-            limit(1)
-            single()
-        }.decodeAs<Event>()
+        var wanted = id
+        repeat(EventListing.MAX_MERGE_HOPS + 1) {
+            val result = db().from("events").select {
+                filter { eq("id", wanted) }
+                limit(1)
+            }
+            when (val listing = EventListing.classify(result.decodeList<EventListingRow>().firstOrNull())) {
+                EventListing.Listed, EventListing.Archived -> return result.decodeList<Event>().first()
+                is EventListing.Merged -> wanted = listing.survivorId
+                EventListing.Gone -> throw EntityNotFoundException("No event to show for id '$id'")
+            }
+        }
+        throw EntityNotFoundException("Merge chain too long for id '$id'")
     }
 
     @Serializable
@@ -236,9 +262,7 @@ class EventsRemoteDataSource @Inject constructor(
             Columns.list("id", "title", "date", "event_start_utc"),
         ) {
             filter {
-                neq("is_merged", true)
-                neq("is_hidden", true)
-                exact("archived_at", null)
+                visible()
                 if (parsed != null) {
                     gte("date", centralDayStartIso(parsed.date.minusDays(1)))
                     lt("date", centralDayStartIso(parsed.date.plusDays(2)))
@@ -276,14 +300,13 @@ class EventsRemoteDataSource @Inject constructor(
      */
     suspend fun fetchFeaturedEvents(limit: Int = 10): List<Event> {
         val client = db()
-        val today = todayIso()
 
         return client.from("events").select {
             filter {
                 eq("is_featured", true)
-                gte("date", today)
+                upcoming(now())
             }
-            order("date", Order.ASCENDING)
+            soonestFirst()
             limit(limit.toLong())
         }.decodeList<Event>()
     }
@@ -298,15 +321,14 @@ class EventsRemoteDataSource @Inject constructor(
      */
     suspend fun fetchRelatedEvents(eventId: String, category: String, limit: Int = 6): List<Event> {
         val client = db()
-        val today = todayIso()
 
         return client.from("events").select {
             filter {
                 eq("category", category)
                 neq("id", eventId)
-                gte("date", today)
+                upcoming(now())
             }
-            order("date", Order.ASCENDING)
+            soonestFirst()
             limit(limit.toLong())
         }.decodeList<Event>()
     }
@@ -323,14 +345,15 @@ class EventsRemoteDataSource @Inject constructor(
 
     /**
      * Fuzzy search events via RPC.
-     * Matches iOS fuzzySearchEvents(query:limit:).
+     * Matches iOS fuzzySearchEvents(query:limit:). The function filters
+     * visibility itself; events that are over are dropped here.
      */
     suspend fun fuzzySearchEvents(query: String, limit: Int = 20): List<Event> {
         val client = db()
         return client.postgrest.rpc(
             function = "fuzzy_search_events",
             parameters = FuzzyParams(search_query = query, search_limit = limit),
-        ).decodeList<Event>()
+        ).decodeList<Event>().filter { EventFilters.isNotOver(it, now()) }
     }
 
     // endregion
@@ -382,7 +405,7 @@ class EventsRemoteDataSource @Inject constructor(
                 radius_meters = (radiusMiles * 1609.34).toInt(),
                 search_limit = limit,
             ),
-        ).decodeList<Event>()
+        ).decodeList<Event>().filter { EventFilters.isNotOver(it, now()) }
     }
 
     private suspend fun fetchNearbyEventsViaTable(
@@ -392,15 +415,14 @@ class EventsRemoteDataSource @Inject constructor(
         limit: Int,
     ): List<Event> {
         val client = db()
-        val today = todayIso()
         val radiusMeters = radiusMiles * 1609.34
 
         // Fetch events with coordinates, filter nulls client-side for compatibility
         val events = client.from("events").select {
             filter {
-                gte("date", today)
+                upcoming(now())
             }
-            order("date", Order.ASCENDING)
+            soonestFirst()
             limit((limit * 3).toLong()) // Over-fetch since we filter client-side
         }.decodeList<Event>().filter { it.latitude != null && it.longitude != null }
 

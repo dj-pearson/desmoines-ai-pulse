@@ -62,6 +62,20 @@ class WeekendViewModelTest {
     }
 
     @Test
+    fun `a festival that started midweek is listed under Friday while it runs`() {
+        val friday = LocalDate.of(2026, 7, 3)
+        val days = WeekendViewModel.groupEventsByDay(
+            listOf(
+                Event(id = "run", title = "Fest", date = "2026-07-01T17:00:00Z", endDate = "2026-07-05T03:00:00Z"),
+                Event(id = "over", title = "Ended", date = "2026-07-01T17:00:00Z", endDate = "2026-07-02T20:00:00Z"),
+            ),
+            friday,
+        )
+        assertEquals(listOf("run"), days.single().events.map { it.id })
+        assertEquals(friday, days.single().date)
+    }
+
+    @Test
     fun `groupEventsByDay returns empty for no events`() {
         val days = WeekendViewModel.groupEventsByDay(emptyList(), LocalDate.of(2026, 7, 3))
         assertTrue(days.isEmpty())

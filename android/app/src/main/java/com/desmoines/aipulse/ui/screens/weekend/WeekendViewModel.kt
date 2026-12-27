@@ -12,6 +12,7 @@ import com.desmoines.aipulse.data.remote.RestaurantsQuery
 import com.desmoines.aipulse.data.repository.AttractionsRepository
 import com.desmoines.aipulse.data.repository.EventsRepository
 import com.desmoines.aipulse.data.repository.RestaurantsRepository
+import com.desmoines.aipulse.util.EventSlug
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.QueryCache
@@ -154,9 +155,18 @@ class WeekendViewModel @Inject constructor(
             else today.plusDays((friday - dow).toLong())
         }
 
-        /** Group events into Fri/Sat/Sun buckets by Des Moines day, dropping empty days. Pure, testable. */
+        /**
+         * Group events into Fri/Sat/Sun buckets by Des Moines day, dropping
+         * empty days. A run that started earlier in the week and is still going
+         * on Friday is listed under Friday, since the query now returns it.
+         * Pure, testable.
+         */
         fun groupEventsByDay(events: List<Event>, friday: LocalDate): List<WeekendDay> {
-            val byDate = EventTimeText.groupByDesMoinesDay(events)
+            val byDate = events.sortedBy { it.parsedDate }.groupBy { event ->
+                val day = EventTimeText.desMoinesDay(event)
+                val lastDay = event.parsedEndDate?.atZoneSameInstant(EventSlug.CENTRAL)?.toLocalDate()
+                if (day != null && day < friday && lastDay != null && lastDay >= friday) friday else day
+            }
             return (0..2L).mapNotNull { offset ->
                 val day = friday.plusDays(offset)
                 val dayEvents = byDate[day].orEmpty()
