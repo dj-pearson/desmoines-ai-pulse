@@ -3,20 +3,8 @@ import CryptoKit
 import Supabase
 import AuthenticationServices
 
-/// Handles authentication flows. Supports email/password, Apple Sign-In and
-/// session management.
-///
-/// DOES NOT MATCH the web app's AuthContext, which the first line used to
-/// claim (XPLAT-003 AC4). Web offers Google as well; this file has no Google
-/// Sign-In at all. The three clients offer DIFFERENT provider sets:
-///
-///   web      email + apple + google
-///   Android  email + google
-///   iOS      email + apple
-///
-/// Measured against auth.identities on 2026-08-23: 5 email-only, 3 apple-only,
-/// 2 apple+google, 1 google-only. One user cannot reach their account here, and
-/// three cannot reach theirs on Android. Both gaps are XPLAT-003.
+/// Handles authentication flows: email/password, Apple, Google and session
+/// management. The same three ways in as the web and Android (XPLAT-003).
 @MainActor
 @Observable
 final class AuthService {
@@ -51,7 +39,7 @@ final class AuthService {
     /// SetNewPasswordView.
     var needsPasswordReset: Bool { links.needsPasswordReset }
 
-    /// Signed in with a password (or Apple, or a link) on an account that has
+    /// Signed in with a password (or Apple, Google or a link) on an account that has
     /// two-step on, and the code has not been given yet. Routes the app to
     /// TwoStepView. `isAuthenticated` stays false meanwhile, so nothing that
     /// loads or shows account data starts.
@@ -559,6 +547,32 @@ final class AuthService {
         await admit(session)
     }
 
+    // MARK: - Google Sign-In
+
+    /// Google through the website's OAuth flow, in the system sign-in sheet.
+    /// Returns without a session when the person backs out. The auth listener
+    /// then loads the account and asks for what Google does not pass on
+    /// (FinishSetupService), as for every other sign-in.
+    ///
+    /// These are the steps of the SDK's signInWithOAuth, taken apart so that
+    /// the redirect is read before its code is exchanged.
+    func signInWithGoogle() async throws {
+        guard let supabase else { throw AuthError.notConfigured }
+        try await links.signInWithProvider(
+            sheet: {
+                let url = try supabase.auth.getOAuthSignInURL(
+                    provider: .google,
+                    redirectTo: AuthCallbackClassifier.providerRedirectURL
+                )
+                return try await WebAuthSheet().open(url, callbackScheme: Config.appBundleId)
+            },
+            exchange: { url in
+                let session = try await supabase.auth.session(from: url)
+                await self.admit(session)
+            }
+        )
+    }
+
     /// Puts a name kept from Apple on a profile that has none.
     private func applyAppleNameIfNeeded() async {
         await appleNames.apply(
@@ -785,6 +799,8 @@ protocol AuthProviding: AnyObject {
     func signUp(email: String, password: String, details: SignUpDetails) async throws -> AuthService.SignUpOutcome
     func resend(email: String) async throws
     func signInWithApple(credential: ASAuthorizationAppleIDCredential) async throws
+    /// Returns without signing in when the person backs out.
+    func signInWithGoogle() async throws
     func signOut(reason: SignOutReason) async throws
     func resetPassword(email: String) async throws
 }

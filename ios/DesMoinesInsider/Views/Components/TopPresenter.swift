@@ -10,13 +10,15 @@ import UIKit
 /// a reminder notification for another event, the new event opens).
 enum TopPresenter {
     @MainActor
-    private static var keyRoot: UIViewController? {
+    static var keyWindow: UIWindow? {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?
-            .rootViewController
+            .first(where: \.isKeyWindow)
     }
+
+    @MainActor
+    private static var keyRoot: UIViewController? { keyWindow?.rootViewController }
 
     /// Closes every sheet and cover without animation. Used when the
     /// biometric lock engages: the lock is an overlay on the root content

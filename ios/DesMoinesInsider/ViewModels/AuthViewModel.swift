@@ -42,6 +42,7 @@ final class AuthViewModel {
 
     var isSigningIn = false
     var isSigningUp = false
+    private(set) var isSigningInWithGoogle = false
     var errorMessage: String?
     var showError = false
     var showVerificationAlert = false
@@ -243,6 +244,29 @@ final class AuthViewModel {
             ]
             if !dismissCodes.contains((error as NSError).code) {
                 setError(error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - Google Sign-In
+
+    static let googleFailed = "Google sign-in didn't finish. Try again, or sign in another way."
+
+    /// Backing out of Google's sheet says nothing: the person knows.
+    func signInWithGoogle() async {
+        guard !isSigningInWithGoogle else { return }
+        isSigningInWithGoogle = true
+        errorMessage = nil
+        defer { isSigningInWithGoogle = false }
+        do {
+            try await auth.signInWithGoogle()
+        } catch {
+            let failure = AuthErrorMapper.classify(error)
+            switch failure {
+            case .network, .rateLimited:
+                setError(AuthErrorMapper.message(for: failure, mode: .signIn))
+            default:
+                setError(Self.googleFailed)
             }
         }
     }

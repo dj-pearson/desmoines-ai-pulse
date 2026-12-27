@@ -35,6 +35,9 @@ final class AuthRoutingTests: XCTestCase {
         var signOutCount = 0
         var resetCount = 0
         var appleCount = 0
+        var googleCount = 0
+        /// How a Google sign-in ends when it does not throw.
+        var onGoogle: () -> Void = {}
 
         /// What signUp returns (IOS-DD-ACCOUNT-01). Confirmation-on is the
         /// production default, so no session comes back.
@@ -74,6 +77,12 @@ final class AuthRoutingTests: XCTestCase {
         func signInWithApple(credential: ASAuthorizationAppleIDCredential) async throws {
             appleCount += 1
             try throwIfNeeded()
+        }
+
+        func signInWithGoogle() async throws {
+            googleCount += 1
+            try throwIfNeeded()
+            onGoogle()
         }
 
         func signOut(reason: SignOutReason) async throws {
@@ -131,6 +140,48 @@ final class AuthRoutingTests: XCTestCase {
         let fake = FakeAuth()
         let prefs = InterestPreferences(defaults: interestDefaults)
         return (AuthViewModel(auth: fake, interestPreferences: prefs), fake)
+    }
+
+    // MARK: - Google
+
+    func testBackingOutOfGoogleSaysNothing() async {
+        let (vm, fake) = makeViewModel()
+        await vm.signInWithGoogle()
+        XCTAssertEqual(fake.googleCount, 1)
+        XCTAssertFalse(vm.showError)
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertFalse(vm.isAuthenticated)
+        XCTAssertFalse(vm.isSigningInWithGoogle, "the button works again")
+    }
+
+    func testAFailedGoogleSignInHasFixedCopy() async {
+        let (vm, fake) = makeViewModel()
+        fake.nextError = FakeAuth.Failure(message: "Database error saving new user")
+        await vm.signInWithGoogle()
+        XCTAssertTrue(vm.showError)
+        XCTAssertEqual(vm.errorMessage, AuthViewModel.googleFailed)
+        XCTAssertFalse(vm.isSigningInWithGoogle)
+        XCTAssertFalse(vm.isLockedOut)
+
+        fake.nextError = URLError(.notConnectedToInternet)
+        await vm.signInWithGoogle()
+        XCTAssertEqual(vm.errorMessage, AuthErrorMapper.message(for: .network, mode: .signIn))
+    }
+
+    /// The sign-in screen closes for either of these.
+    func testGoogleSignsInOrGoesOnToTheTwoStepCode() async {
+        let (vm, fake) = makeViewModel()
+        fake.onGoogle = { fake.isAuthenticated = true }
+        await vm.signInWithGoogle()
+        XCTAssertTrue(vm.isAuthenticated)
+        XCTAssertFalse(vm.showError)
+
+        let (held, heldFake) = makeViewModel()
+        heldFake.onGoogle = { heldFake.needsSecondFactor = true }
+        await held.signInWithGoogle()
+        XCTAssertTrue(held.needsSecondFactor)
+        XCTAssertFalse(held.isAuthenticated, "nothing of the account shows before the code")
+        XCTAssertFalse(held.showError)
     }
 
     // MARK: - Sign in: guards run before the service is touched

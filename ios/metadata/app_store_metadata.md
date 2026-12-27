@@ -147,7 +147,7 @@ SAVE YOUR FAVORITES
 Heart the events and restaurants you love to build your personal list. Keep track of upcoming plans and revisit your favorite spots anytime.
 
 SYNC ACROSS DEVICES
-Sign in with Apple or email to sync your favorites everywhere. Manage your profile, preferences, and saved content — all in one place.
+Sign in with Apple, Google or email to sync your favorites everywhere. Manage your profile, preferences, and saved content — all in one place.
 
 BUILT FOR DES MOINES, BY DES MOINES
 Made by locals, for locals. We cover the entire Greater Des Moines metro including Des Moines, West Des Moines, Ankeny, Urbandale, Johnston, Clive, Waukee, Windsor Heights, Grimes, Altoona, Pleasant Hill, and surrounding communities. Updated daily so you always have the freshest local info.

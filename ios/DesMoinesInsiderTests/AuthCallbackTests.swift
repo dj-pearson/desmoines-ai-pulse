@@ -167,4 +167,72 @@ final class AuthCallbackTests: XCTestCase {
         await links.open(URL(string: "com.desmoines.aipulse://event/42")!, now: now) { _ in XCTFail("not ours") }
         XCTAssertNil(links.problem)
     }
+
+    // MARK: - Google's answer, which uses the same URL
+
+    func testGoogleSignInExchangesTheCodeAndForgetsAPendingReset() async throws {
+        let links = makeLinks()
+        links.noteResetRequested(email: "a@b.com", now: now)
+        var exchanged: URL?
+        let signedIn = try await links.signInWithProvider(
+            sheet: { self.url("?code=google") },
+            exchange: { exchanged = $0 }
+        )
+        XCTAssertTrue(signedIn)
+        XCTAssertEqual(exchanged, url("?code=google"))
+        XCTAssertFalse(links.needsPasswordReset, "a pending reset must not turn this into a new-password screen")
+        XCTAssertNil(defaults.object(forKey: AuthLinkCoordinator.pendingRecoveryKey))
+        XCTAssertNil(links.problem)
+    }
+
+    func testBackingOutOfGoogleIsNotAFailure() async throws {
+        let links = makeLinks()
+        links.noteResetRequested(email: "a@b.com", now: now)
+        let closed = try await links.signInWithProvider(
+            sheet: { throw ProviderSignInError.cancelled },
+            exchange: { _ in XCTFail("nothing to exchange") }
+        )
+        let declined = try await links.signInWithProvider(
+            sheet: { self.url("?error=access_denied&error_description=The+user+denied+access") },
+            exchange: { _ in XCTFail("nothing to exchange") }
+        )
+        XCTAssertFalse(closed)
+        XCTAssertFalse(declined)
+        XCTAssertNil(links.problem)
+        XCTAssertNotNil(defaults.object(forKey: AuthLinkCoordinator.pendingRecoveryKey), "still waiting for that email")
+    }
+
+    /// The sign-in screen is open and shows these; the "that link didn't work"
+    /// alert is about email.
+    func testAGoogleFailureIsThrownAndNotReportedAsALink() async {
+        let links = makeLinks()
+        for suffix in [
+            "?error=server_error&error_description=Database+error+saving+new+user",
+            "?error=access_denied&error_code=user_banned&error_description=User+is+banned",
+        ] {
+            do {
+                try await links.signInWithProvider(
+                    sheet: { self.url(suffix) },
+                    exchange: { _ in XCTFail("no code to exchange") }
+                )
+                XCTFail("\(suffix) should throw")
+            } catch {
+                XCTAssertEqual(error as? ProviderSignInError, .refused)
+            }
+        }
+        do {
+            try await links.signInWithProvider(
+                sheet: { self.url("?code=a") },
+                exchange: { _ in throw URLError(.timedOut) }
+            )
+            XCTFail("a failed exchange should throw")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+        XCTAssertNil(links.problem)
+    }
+
+    func testTheProviderRedirectIsTheAuthCallback() {
+        XCTAssertEqual(AuthCallbackClassifier.providerRedirectURL?.absoluteString, base)
+    }
 }

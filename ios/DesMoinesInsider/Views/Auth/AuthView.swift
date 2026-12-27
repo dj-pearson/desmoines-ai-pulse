@@ -1,7 +1,7 @@
 import SwiftUI
 import AuthenticationServices
 
-/// Authentication view with sign in, sign up tabs, and Apple Sign-In.
+/// Authentication view with sign in, sign up tabs, Apple and Google.
 struct AuthView: View {
     /// True when presented in a sheet (MainTabView), which has no back button,
     /// so the view adds its own Cancel (IOS-DD-ACCOUNT-15).
@@ -146,7 +146,7 @@ struct AuthView: View {
                 .buttonStyle(.brandPrimary)
                 // Announces "Loading", dims, and disables while submitting (UX-008).
                 .brandLoading(viewModel.isSigningIn || viewModel.isSigningUp)
-                .disabled(viewModel.isLockedOut)
+                .disabled(viewModel.isLockedOut || viewModel.isSigningInWithGoogle)
                 .padding(.horizontal)
 
                 // Forgot password
@@ -186,6 +186,9 @@ struct AuthView: View {
                 .frame(height: 50)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal)
+
+                googleButton
+                    .padding(.horizontal)
             }
             .padding(.bottom, 40)
         }
@@ -257,8 +260,6 @@ struct AuthView: View {
             .tint(Color.accentColor)
     }
 
-    /// Reset link, and the way in for someone who has no password.
-    @ViewBuilder
     private var forgotPassword: some View {
         Button {
             Task {
@@ -273,12 +274,44 @@ struct AuthView: View {
                 .foregroundStyle(Color.accentColor)
                 .minHitTarget()
         }
+    }
 
-        Text("Signed up with Google? Tap Forgot Password to set a password for this app.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal)
+    /// Google's own colors for the mark, on a plain outlined button the size
+    /// of Apple's above it.
+    private var googleButton: some View {
+        Button {
+            Task {
+                await viewModel.signInWithGoogle()
+                if viewModel.isAuthenticated || viewModel.needsSecondFactor {
+                    dismiss()
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if viewModel.isSigningInWithGoogle {
+                    ProgressView()
+                } else {
+                    Image("GoogleLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
+                }
+                Text(viewModel.isSigningInWithGoogle ? "Signing in with Google" : "Sign in with Google")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Color.primary)
+            }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color(.secondaryLabel), lineWidth: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(viewModel.isSigningInWithGoogle || viewModel.isSigningIn || viewModel.isSigningUp)
     }
 
     // MARK: - Password field with show/hide toggle (IOS-AUDIT-UX-008)

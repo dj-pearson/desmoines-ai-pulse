@@ -14,6 +14,10 @@ enum AuthCallback: Equatable {
 enum AuthCallbackClassifier {
     static let host = "auth-callback"
 
+    /// Where a provider's web sign-in comes back to. The same URL as
+    /// SupabaseService's default, which the auth server already allows.
+    static let providerRedirectURL = URL(string: "\(Config.appBundleId)://\(host)")
+
     /// The redirect a reset email asks for. `flow=recovery` is what tells the
     /// link apart from a confirmation when it comes back, on a phone that
     /// never recorded the request.
@@ -122,6 +126,12 @@ struct AuthLinkProblem: Equatable, Identifiable {
             ? "Open the newest email on the phone that asked for it. " + next
             : next
     }
+}
+
+/// How a provider's web sign-in ended without an answer to exchange.
+enum ProviderSignInError: Error {
+    case cancelled
+    case refused
 }
 
 /// Why the sign-in screen was opened.
@@ -255,6 +265,40 @@ final class AuthLinkCoordinator {
             AppLogger.auth.warning("Auth link exchange failed: \(error.localizedDescription)")
             fail(Self.kind(of: error), url: url)
         }
+    }
+
+    // MARK: - Provider sign-in
+
+    /// Google's answer comes back on the same URL as an email link, but the
+    /// person is still on the sign-in screen, so a failure is thrown for that
+    /// screen to show instead of becoming a `problem` about a link. It is never
+    /// taken for a reset either, even with one pending on this phone.
+    ///
+    /// Returns false when they backed out, in the sheet or on Google's page.
+    @discardableResult
+    func signInWithProvider(
+        sheet: () async throws -> URL,
+        exchange: (URL) async throws -> Void
+    ) async throws -> Bool {
+        let url: URL
+        do {
+            url = try await sheet()
+        } catch ProviderSignInError.cancelled {
+            return false
+        }
+
+        if case .error(_, let description) = AuthCallbackClassifier.classify(url, recoveryPending: false) {
+            let params = AuthCallbackClassifier.parameters(of: url)
+            // Cancel on Google's page. The auth server's own refusals use the
+            // same word but add an error_code.
+            if params["error"] == "access_denied", params["error_code"] == nil { return false }
+            AppLogger.auth.warning("Provider sign-in refused: \(description)")
+            throw ProviderSignInError.refused
+        }
+
+        try await exchange(url)
+        clear()
+        return true
     }
 
     private func fail(_ kind: AuthLinkProblem.Kind, url: URL) {
