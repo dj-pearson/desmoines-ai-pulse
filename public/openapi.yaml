@@ -139,7 +139,7 @@ paths:
     get:
       operationId: listRestaurants
       summary: Search and list restaurants in Des Moines area
-      description: Get a paginated list of restaurants in Des Moines, Iowa and surrounding suburbs. Search by name, filter by cuisine type, location, price range, or status (open, coming soon). Returns restaurant details including cuisine, rating, price range, and contact info.
+      description: Get a paginated list of restaurants in Des Moines, Iowa and surrounding suburbs. Search by name, filter by cuisine type, location, price range, or status (open, coming soon). Returns restaurant details including cuisine, rating, price range, contact info and a link to the listing. Duplicate listings are left out, and so are places that have closed for good unless you ask for a status.
       parameters:
         - name: limit
           in: query
@@ -183,7 +183,7 @@ paths:
             enum: ["1", "2", "3", "4"]
         - name: status
           in: query
-          description: Filter by restaurant status (open, coming_soon, closed)
+          description: Filter by restaurant status. Without it, places that have closed for good are left out
           required: false
           schema:
             type: string
@@ -196,10 +196,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
+                  restaurants:
                     type: array
                     items:
                       $ref: "#/components/schemas/Restaurant"
@@ -327,6 +324,14 @@ components:
           type: string
           format: uuid
           description: Unique restaurant identifier
+        slug:
+          type: string
+          nullable: true
+          description: Name used in the restaurant's page address
+        url:
+          type: string
+          format: uri
+          description: The restaurant's page on Des Moines Insider
         name:
           type: string
           description: Restaurant name
@@ -371,6 +376,11 @@ components:
           type: string
           enum: [open, coming_soon, closed]
           description: Current restaurant status
+        business_status:
+          type: string
+          nullable: true
+          enum: [OPERATIONAL, CLOSED_TEMPORARILY, CLOSED_PERMANENTLY, null]
+          description: Whether Google lists the place as operating. Null when it has not been checked
         coordinates:
           type: object
           nullable: true
