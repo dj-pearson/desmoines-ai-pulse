@@ -245,7 +245,7 @@ export function OpenAfterShow({ after: { end, picks }, startsAt }: OpenAfterShow
           ? `No end time is listed, so this assumes ${DEFAULT_EVENT_HOURS} hours${
               startsAt ? ` from the ${formatCentralTime(startsAt)} start` : ""
             }, to ${endsAt} CT.`
-          : `The listing ends at ${endsAt} CT.`}{" "}
+          : `Listed to end at ${endsAt} CT.`}{" "}
         These stay open more than an hour past that. Straight-line distance from the venue.
       </p>
       <ShowRestaurantList

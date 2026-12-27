@@ -1,4 +1,3 @@
-import { CheckCircle } from "lucide-react";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
 
 interface LastUpdatedBadgeProps {
@@ -27,23 +26,17 @@ function getRelativeTime(dateStr: string): string {
   return `${diffMonths} months ago`;
 }
 
+/**
+ * When the row last changed, and nothing more. Enrichment and backfills set
+ * updated_at too, so it is not evidence that anyone checked the listing.
+ */
 export function LastUpdatedBadge({ updatedAt, className = "" }: LastUpdatedBadgeProps) {
   if (!updatedAt) return null;
 
-  const daysSinceUpdate = (Date.now() - new Date(updatedAt).getTime()) / (1000 * 60 * 60 * 24);
-  const isRecent = daysSinceUpdate <= 7;
-
   return (
     <div className={`flex items-center gap-1.5 text-xs text-muted-foreground ${className}`}>
-      {isRecent ? (
-        <CheckCircle className="h-3.5 w-3.5 text-emerald-500" />
-      ) : (
-        <SpriteIcon name="clock" className="h-3.5 w-3.5" />
-      )}
-      <span>
-        {isRecent && <span className="text-emerald-600 font-medium">Verified</span>}
-        {isRecent ? " · " : ""}Last updated: {getRelativeTime(updatedAt)}
-      </span>
+      <SpriteIcon name="clock" className="h-3.5 w-3.5" />
+      <span>Last updated: {getRelativeTime(updatedAt)}</span>
     </div>
   );
 }
