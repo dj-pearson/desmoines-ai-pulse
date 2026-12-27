@@ -15,6 +15,7 @@ final class SupportRequestsTests: XCTestCase {
         var ratingResult = SupportRatingResult()
         var fetchedFor: [String] = []
         var replies: [String] = []
+        var replyIds: [String] = []
         var ratings: [(score: Int, comment: String?)] = []
         var duringReply: () -> Void = {}
         var duringFetch: () async -> Void = {}
@@ -26,7 +27,8 @@ final class SupportRequestsTests: XCTestCase {
             if let fetchError { throw fetchError }
             return answer
         }
-        func reply(ticketId: String, body: String) async throws {
+        func reply(ticketId: String, messageId: String, body: String) async throws {
+            replyIds.append(messageId)
             duringReply()
             if let replyError { throw replyError }
             replies.append(body)
@@ -157,6 +159,19 @@ final class SupportRequestsTests: XCTestCase {
         XCTAssertEqual(vm.replies["t1"]?.didFail, true)
         XCTAssertEqual(vm.replies["t1"]?.canSend, true)
         XCTAssertEqual(vm.request("t1")?.messages.count, 2)
+    }
+
+    func testRetryingTheSameTextReusesItsMessageIdAndNewTextDoesNot() async {
+        let (vm, store) = await loaded([answered("escalated")])
+        store.replyError = URLError(.networkConnectionLost)
+        vm.setDraft("Still broken", for: "t1")
+        await vm.send("t1")
+        await vm.send("t1")
+        XCTAssertEqual(store.replyIds.count, 2)
+        XCTAssertEqual(store.replyIds[0], store.replyIds[1])
+        vm.setDraft("Still broken today", for: "t1")
+        await vm.send("t1")
+        XCTAssertNotEqual(store.replyIds[1], store.replyIds[2])
     }
 
     func testTypingWhileAReplyIsSendingIsKept() async {

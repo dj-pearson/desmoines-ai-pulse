@@ -43,11 +43,12 @@ export function useReplyToSupport() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ ticketId, body }: { ticketId: string; body: string }) => {
+    mutationFn: async ({ ticketId, messageId, body }: { ticketId: string; messageId: string; body: string }) => {
       const { error } = await supabase
         .from("support_messages")
-        .insert({ ticket_id: ticketId, sender: "user", body });
-      if (error) throw error;
+        .insert({ id: messageId, ticket_id: ticketId, sender: "user", body });
+      // 23505: the first try got there and its answer didn't come back.
+      if (error && error.code !== "23505") throw error;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: supportRequestsKey(user?.id) }),
     onError: (error) => handleError(error, { component: "useReplyToSupport", action: "reply" }),

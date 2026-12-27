@@ -7,7 +7,8 @@ import { MemoryRouter } from "react-router-dom";
 const db = {
   tickets: [] as Record<string, unknown>[],
   readError: null as null | { message: string },
-  insertError: null as null | { message: string },
+  insertError: null as null | { message: string; code?: string },
+  attempts: [] as { id: string }[],
   inserts: [] as unknown[],
   filters: [] as unknown[][],
 };
@@ -27,7 +28,8 @@ vi.mock("@/integrations/supabase/client", () => ({
         };
       }
       chain.limit = async () => (db.readError ? { data: null, error: db.readError } : { data: db.tickets, error: null });
-      chain.insert = async (row: unknown) => {
+      chain.insert = async (row: { id: string }) => {
+        db.attempts.push(row);
         if (db.insertError) return { error: db.insertError };
         db.inserts.push(row);
         return { error: null };
@@ -70,7 +72,7 @@ function show(path = "/support") {
 }
 
 beforeEach(() => {
-  Object.assign(db, { tickets: [], readError: null, insertError: null, inserts: [], filters: [] });
+  Object.assign(db, { tickets: [], readError: null, insertError: null, inserts: [], attempts: [], filters: [] });
   invoke.mockReset();
   n = 0;
 });
@@ -160,7 +162,24 @@ describe("SupportRequests", () => {
     db.insertError = null;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(box).toHaveValue(""));
-    expect(db.inserts).toEqual([{ ticket_id: "a", sender: "user", body: "Still stuck" }]);
+    expect(db.inserts).toEqual([{ id: expect.any(String), ticket_id: "a", sender: "user", body: "Still stuck" }]);
+    // One id for both tries, so a first try that did land can't post twice.
+    expect(db.attempts.map((a) => a.id)).toEqual([db.attempts[0].id, db.attempts[0].id]);
+  });
+
+  it("a retry the server already has counts as sent, and new text is a new message", async () => {
+    db.tickets = [ticket("a")];
+    db.insertError = { message: "offline" };
+    show("/support?ticket=a");
+    const box = await screen.findByLabelText("Your reply");
+    await userEvent.type(box, "One");
+    await userEvent.click(screen.getByRole("button", { name: "Send reply" }));
+    await screen.findByText(/didn't send/);
+    await userEvent.type(box, " more");
+    db.insertError = { message: "duplicate key", code: "23505" };
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect(db.attempts[1].id).not.toBe(db.attempts[0].id);
   });
 
   it("offers a rating on a resolved, unrated request and keeps the comment box after the score", async () => {

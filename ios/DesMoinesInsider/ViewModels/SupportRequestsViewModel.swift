@@ -4,7 +4,8 @@ import Supabase
 @MainActor
 protocol SupportRequestsStoring {
     func fetch(userId: String) async throws -> [SupportRequest]
-    func reply(ticketId: String, body: String) async throws
+    /// Sending the same `messageId` again after a lost answer adds nothing.
+    func reply(ticketId: String, messageId: String, body: String) async throws
     func rate(ticketId: String, score: Int, comment: String?) async throws -> SupportRatingResult
 }
 
@@ -22,6 +23,8 @@ final class SupportRequestsViewModel {
         fileprivate(set) var isSending = false
         fileprivate(set) var didFail = false
         fileprivate(set) var didSend = false
+        /// Kept while the same text is retried, so a lost answer can't post it twice.
+        fileprivate var messageId: String?
 
         fileprivate var body: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
         /// Over the server's limit. The text is kept and Send waits, rather
@@ -104,6 +107,7 @@ final class SupportRequestsViewModel {
         guard reply.draft != text else { return }
         reply.draft = text
         reply.didSend = false
+        reply.messageId = nil
         replies[id] = reply
     }
 
@@ -111,10 +115,12 @@ final class SupportRequestsViewModel {
         guard let reply = replies[id], reply.canSend else { return }
         let sender = userId
         let body = reply.body
+        let messageId = reply.messageId ?? UUID().uuidString
+        replies[id]?.messageId = messageId
         replies[id]?.isSending = true
         replies[id]?.didFail = false
         do {
-            try await store.reply(ticketId: id, body: body)
+            try await store.reply(ticketId: id, messageId: messageId, body: body)
         } catch {
             guard UserID.same(userId, sender) else { return }
             AppLogger.network.warning("Support reply failed: \(error.localizedDescription)")
@@ -124,6 +130,7 @@ final class SupportRequestsViewModel {
         }
         guard UserID.same(userId, sender) else { return }
         replies[id]?.isSending = false
+        replies[id]?.messageId = nil
         // What was typed while it was sending is the start of the next one.
         if replies[id]?.body == body {
             replies[id]?.draft = ""
@@ -131,7 +138,7 @@ final class SupportRequestsViewModel {
         }
         if let index = requests.firstIndex(where: { $0.id == id }) {
             requests[index].append(SupportMessage(
-                id: UUID().uuidString, sender: .user, body: body, createdAt: DateParser.toISO(now())
+                id: messageId, sender: .user, body: body, createdAt: DateParser.toISO(now())
             ))
         }
         // A reply can reopen the ticket, which the database decides.
@@ -216,17 +223,22 @@ struct SupabaseSupportRequestsStore: SupportRequestsStoring {
             .value
     }
 
-    func reply(ticketId: String, body: String) async throws {
+    func reply(ticketId: String, messageId: String, body: String) async throws {
         guard let supabase = SupabaseService.shared.client else { throw AuthService.AuthError.notConfigured }
         struct Row: Encodable {
+            let id: String
             let ticket_id: String
             let sender = "user"
             let body: String
         }
-        try await supabase
-            .from("support_messages")
-            .insert(Row(ticket_id: ticketId, body: body), returning: .minimal)
-            .execute()
+        do {
+            try await supabase
+                .from("support_messages")
+                .insert(Row(id: messageId, ticket_id: ticketId, body: body), returning: .minimal)
+                .execute()
+        } catch where FavoritesService.errorCode(error) == "23505" {
+            // The first try got there and its answer didn't come back.
+        }
     }
 
     func rate(ticketId: String, score: Int, comment: String?) async throws -> SupportRatingResult {

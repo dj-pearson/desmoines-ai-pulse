@@ -33,6 +33,8 @@ function Thread({ request }: { request: SupportRequest }) {
   // while somebody is using it.
   const [ratedHere, setRatedHere] = useState(false);
   const reply = useReplyToSupport();
+  // The same id while the same text is retried, so a lost answer can't post it twice.
+  const messageId = useRef<string | null>(null);
   const replyId = useId();
   const finished = isFinished(request);
 
@@ -41,7 +43,16 @@ function Thread({ request }: { request: SupportRequest }) {
     const body = draft.trim();
     if (!body || reply.isPending) return;
     // The text stays until it is saved, so a failed send loses nothing.
-    reply.mutate({ ticketId: request.id, body }, { onSuccess: () => setDraft("") });
+    messageId.current ??= crypto.randomUUID();
+    reply.mutate(
+      { ticketId: request.id, messageId: messageId.current, body },
+      {
+        onSuccess: () => {
+          messageId.current = null;
+          setDraft("");
+        },
+      },
+    );
   };
 
   const opening = request.messages.some((m) => m.sender === "user")
@@ -72,7 +83,10 @@ function Thread({ request }: { request: SupportRequest }) {
         <Textarea
           id={replyId}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            messageId.current = null;
+            setDraft(e.target.value);
+          }}
           maxLength={MAX_REPLY_LENGTH}
           rows={3}
         />

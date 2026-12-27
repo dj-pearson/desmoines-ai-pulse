@@ -152,6 +152,17 @@ const MULTI_CLIENT = [
       'src/components/auth/AccountCredentials.tsx',
     ],
   },
+  {
+    // The 1 to 5 rating. Without a ticketId and a score the handler answers 400.
+    fn: 'support-csat-submit/index.ts',
+    documentedActions: [],
+    requestFields: ['ticketId', 'score', 'comment'],
+    clients: [
+      'ios/DesMoinesInsider/ViewModels/SupportRequestsViewModel.swift',
+      'android/app/src/main/java/com/desmoines/aipulse/data/repository/SupportRepository.kt',
+      'src/components/support/SupportRating.tsx',
+    ],
+  },
 ];
 
 Deno.test('every listed client still calls its function', async () => {

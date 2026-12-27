@@ -67,6 +67,19 @@ describe("SignedInDevices", () => {
     expect(screen.getByRole("heading", { name: "Where you're signed in" })).toHaveFocus();
   });
 
+  it("shows five of a long list, and the rest on request", async () => {
+    state.list = {
+      data: Array.from({ length: 8 }, (_, i) => ({ ...SESSIONS()[1], session_id: `x${i}`, is_current: i === 0 })),
+      error: null,
+    };
+    show();
+    expect(await screen.findAllByRole("listitem")).toHaveLength(5);
+    await userEvent.click(screen.getByRole("button", { name: "Show 3 older" }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(8);
+    expect(screen.queryByRole("button", { name: /older/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Where you're signed in" })).toHaveFocus();
+  });
+
   it("keeps the row and says so when the sign-out fails", async () => {
     state.revoke = { data: null, error: { message: "boom" } };
     show();

@@ -37,6 +37,11 @@ BEGIN
     -- Going on would make is_admin() raise for every admin.
     RAISE EXCEPTION 'This role cannot read auth.mfa_factors, which the second-step check needs';
   END IF;
+  -- Supabase turns row security on for auth tables and gives them no policies.
+  -- An owner it applies to would find no factors and let everyone through.
+  IF row_security_active('auth.mfa_factors') THEN
+    RAISE EXCEPTION 'Row security hides auth.mfa_factors from this role, so the second-step check would always pass';
+  END IF;
 END
 $preflight$;
 
