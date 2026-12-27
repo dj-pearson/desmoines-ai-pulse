@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import cases from "../../../tests/fixtures/restaurant-ledger-cases.json";
 import { RESTAURANT_AREAS } from "@/lib/restaurantAreas";
 import { ledgerInArea, ledgerLine, ledgerPath, ledgerSourceName, type LedgerBasis, type LedgerEntry } from "@/lib/restaurantLedger";
@@ -23,6 +23,14 @@ const entry = (over: Partial<LedgerEntry>): LedgerEntry => ({
   ...over,
 });
 const AT = { today: "2026-12-27", stamp: new Date("2026-12-27T18:00:00Z") };
+
+beforeAll(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(AT.stamp);
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 describe("ledger lines, from the shared fixture", () => {
   it.each(cases.lines)("$name", ({ today, line, source, date_basis, ...rest }) => {
