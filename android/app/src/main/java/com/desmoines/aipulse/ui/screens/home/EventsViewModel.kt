@@ -23,8 +23,10 @@ import com.desmoines.aipulse.util.LocationService
 import com.desmoines.aipulse.util.PaginationGuard
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.SoftPaywallService
 import com.desmoines.aipulse.util.onReconnect
+import com.desmoines.aipulse.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -472,7 +474,7 @@ class EventsViewModel @Inject constructor(
                 offset = offset,
             )
             val response = eventsRepository.fetchEvents(query, forceRefresh).getOrElse { error ->
-                AppLogger.ui.error("fetchEvents failed: ${error.message}", error)
+                AppLogger.ui.error("fetchEvents failed: ${SafeErrorText.describe(error)}", error)
                 stop = Stop.FAILED
                 null
             } ?: break
@@ -507,7 +509,7 @@ class EventsViewModel @Inject constructor(
                 _featuredEvents.value = featured
             }
             .onFailure { error ->
-                AppLogger.ui.error("fetchFeaturedEvents failed: ${error.message}", error)
+                AppLogger.ui.error("fetchFeaturedEvents failed: ${SafeErrorText.describe(error)}", error)
                 // Keep existing cached featured events on failure
             }
     }
@@ -526,7 +528,7 @@ class EventsViewModel @Inject constructor(
         ).onSuccess { response ->
             _restaurants.value = response.restaurants
         }.onFailure { error ->
-            AppLogger.ui.error("fetchPopularRestaurants failed: ${error.message}", error)
+            AppLogger.ui.error("fetchPopularRestaurants failed: ${SafeErrorText.describe(error)}", error)
         }
     }
 

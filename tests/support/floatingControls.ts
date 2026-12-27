@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
  * WEB-UX-081: on a phone, the accessibility button (fixed bottom-left) and
@@ -81,4 +81,41 @@ export async function expectStickyBarUncovered(page: Page, { expectBackToTop }: 
     });
     expect(covered, `scrolled to ${where}`).toEqual([]);
   }
+}
+
+/**
+ * On a phone, nothing that floats bottom-left may cover a control on a page
+ * that is mostly a form: the accessibility button sat on the support chat's
+ * input and on a locked-out person's reset link. Hit-tests the left edge of
+ * every visible control inside `scope`, at the top, middle and bottom of the
+ * page. Skips what the site's own fixed bars cover (header and tab bar), which
+ * is what scrolling is for, and toasts, which go away.
+ */
+export async function expectFormControlsUncovered(page: Page, scope: Locator, atLeast: string) {
+  await expect(page.getByRole('button', { name: 'Open accessibility settings' })).toBeHidden();
+  let checked: string[] = [];
+  for (const at of [0, 0.5, 1]) {
+    await page.evaluate((f) => window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * f), at);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+    const { seen, misses } = await scope.evaluate((root) => {
+      const seen: string[] = [];
+      const misses: string[] = [];
+      for (const el of root.querySelectorAll<HTMLElement>('a, button, input, textarea')) {
+        const r = el.getBoundingClientRect();
+        const x = r.left + 8;
+        const y = r.top + r.height / 2;
+        if (r.width < 24 || r.height < 16 || y < 0 || y > innerHeight || x < 0) continue;
+        const hit = document.elementFromPoint(x, y);
+        if (!hit) continue;
+        const name = el.getAttribute('placeholder') || el.textContent?.trim() || el.id;
+        if (el.contains(hit) || hit.contains(el)) seen.push(name);
+        else if (!hit.closest('nav, header, [role="region"][aria-label^="Notifications"]')) misses.push(`${name} under ${hit.closest('button, a')?.getAttribute('aria-label') ?? hit.tagName}`);
+      }
+      return { seen, misses };
+    });
+    expect(misses, `scrolled to ${at}`).toEqual([]);
+    checked = checked.concat(seen);
+  }
+  // Counter-assertion: the control this is about was on screen and tested.
+  expect(checked).toContain(atLeast);
 }

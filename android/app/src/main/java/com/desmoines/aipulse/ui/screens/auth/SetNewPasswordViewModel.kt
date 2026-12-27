@@ -3,9 +3,10 @@ package com.desmoines.aipulse.ui.screens.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.desmoines.aipulse.data.repository.AuthRepository
-import com.desmoines.aipulse.ui.screens.auth.AuthViewModel.PasswordStrength
 import com.desmoines.aipulse.util.AuthCallbackNotices
+import com.desmoines.aipulse.util.AuthAction
 import com.desmoines.aipulse.util.AuthErrorMapper
+import com.desmoines.aipulse.util.PasswordRules
 import com.desmoines.aipulse.util.PasswordRecoveryGate
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.jan.supabase.auth.status.SessionStatus
@@ -45,6 +46,23 @@ class SetNewPasswordViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
+    // In memory rather than saved state, and dropped once the password is set.
+    private val _password = MutableStateFlow("")
+    val password: StateFlow<String> = _password.asStateFlow()
+
+    private val _confirmation = MutableStateFlow("")
+    val confirmation: StateFlow<String> = _confirmation.asStateFlow()
+
+    fun setPassword(value: String) {
+        _password.value = value
+        clearError()
+    }
+
+    fun setConfirmation(value: String) {
+        _confirmation.value = value
+        clearError()
+    }
+
     init {
         // A session can end without this screen's button (the biometric lock's
         // sign-out, an expired refresh token). Without a session there is no
@@ -58,9 +76,10 @@ class SetNewPasswordViewModel @Inject constructor(
         }
     }
 
-    fun save(password: String, confirmation: String) {
+    fun save() {
         if (_uiState.value.isSaving) return
-        validationMessage(password, confirmation)?.let { message ->
+        val password = _password.value
+        PasswordRules.problem(password, _confirmation.value)?.let { message ->
             _uiState.update { it.copy(errorMessage = message) }
             return
         }
@@ -75,7 +94,7 @@ class SetNewPasswordViewModel @Inject constructor(
                     leave(Exit.PASSWORD_SET)
                 }
                 .onFailure { error ->
-                    _uiState.update { it.copy(errorMessage = AuthErrorMapper.map(error).message) }
+                    _uiState.update { it.copy(errorMessage = AuthErrorMapper.message(error, AuthAction.SET_PASSWORD)) }
                 }
             _uiState.update { it.copy(isSaving = false) }
         }
@@ -83,10 +102,13 @@ class SetNewPasswordViewModel @Inject constructor(
 
     fun signOut() {
         viewModelScope.launch {
-            // AuthRepository.signOut tears down local state even when the
-            // remote call fails, so the user is signed out either way.
+            // Succeeds without a connection. A failure means this phone still
+            // holds the session, so the screen stays.
             authRepository.signOut()
-            leave(Exit.SIGNED_OUT)
+                .onSuccess { leave(Exit.SIGNED_OUT) }
+                .onFailure { error ->
+                    _uiState.update { it.copy(errorMessage = AuthErrorMapper.message(error, AuthAction.SIGN_OUT)) }
+                }
         }
     }
 
@@ -96,22 +118,8 @@ class SetNewPasswordViewModel @Inject constructor(
 
     private fun leave(exit: Exit) {
         passwordRecoveryGate.clear()
+        _password.value = ""
+        _confirmation.value = ""
         _uiState.update { if (it.exit == null) it.copy(exit = exit) else it }
-    }
-
-    companion object {
-        const val MIN_LENGTH = 8
-
-        /**
-         * The sign-up rules (AuthViewModel.signUp), so a reset can't set a
-         * password sign-up would refuse. Null when the pair can be saved.
-         */
-        fun validationMessage(password: String, confirmation: String): String? = when {
-            password.length < MIN_LENGTH -> "Use at least $MIN_LENGTH characters."
-            AuthViewModel.strengthOf(password) == PasswordStrength.WEAK ->
-                "Too weak. Mix uppercase, lowercase and numbers."
-            password != confirmation -> "Passwords do not match."
-            else -> null
-        }
     }
 }

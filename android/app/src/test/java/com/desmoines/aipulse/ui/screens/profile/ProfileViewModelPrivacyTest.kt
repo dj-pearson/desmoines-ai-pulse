@@ -4,6 +4,7 @@ import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.util.AnalyticsService
 import com.desmoines.aipulse.util.ConsentService
 import com.desmoines.aipulse.util.OnboardingPreferences
+import com.desmoines.aipulse.util.SecondFactorGate
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -24,11 +25,10 @@ class ProfileViewModelPrivacyTest {
 
     private fun vm(): ProfileViewModel {
         every { consentService.locationConsent } returns MutableStateFlow(false)
-        every { consentService.emailConsent } returns MutableStateFlow(false)
         every { consentService.analyticsConsent } returns MutableStateFlow(true)
         // No session flow → the auth listener returns before touching viewModelScope.
         every { authRepository.sessionStatus } returns null
-        return ProfileViewModel(authRepository, onboardingPreferences, consentService, analyticsService)
+        return ProfileViewModel(authRepository, onboardingPreferences, consentService, analyticsService, mockk(), SecondFactorGate())
     }
 
     @Test
@@ -50,12 +50,10 @@ class ProfileViewModelPrivacyTest {
     }
 
     @Test
-    fun `location and email toggles route to ConsentService`() {
+    fun `the location toggle routes to ConsentService`() {
         val viewModel = vm()
         viewModel.setLocationConsent(false)
-        viewModel.setEmailConsent(true)
 
         verify { consentService.setLocationConsent(false) }
-        verify { consentService.setEmailConsent(true) }
     }
 }

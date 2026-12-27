@@ -1,11 +1,14 @@
 package com.desmoines.aipulse.ui.screens.profile
 
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import com.desmoines.aipulse.ui.components.account.FillOrScrollColumn
+import com.desmoines.aipulse.ui.components.account.InterestChips
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,8 +35,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
@@ -64,23 +65,23 @@ import com.desmoines.aipulse.ui.components.SubscriptionBanner
  * Profile screen matching iOS ProfileView.swift.
  * Shows authenticated user's profile with edit fields, or guest CTA.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     isAuthenticated: Boolean = false,
     displayName: String = "Guest",
     initials: String = "?",
     email: String = "",
-    firstName: String = "",
-    lastName: String = "",
-    phone: String = "",
-    location: String = "",
-    selectedInterests: Set<String> = emptySet(),
+    loadState: ProfileLoadState = ProfileLoadState.Loading,
+    draft: ProfileDraft = ProfileDraft(),
+    canSave: Boolean = false,
     currentTier: SubscriptionTier = SubscriptionTier.FREE,
     isSaving: Boolean = false,
     isDeleting: Boolean = false,
     showSaveSuccess: Boolean = false,
     showDeleteConfirmation: Boolean = false,
+    deletionFailure: AccountDeletionFailure? = null,
+    onDismissDeletionFailure: () -> Unit = {},
     errorMessage: String? = null,
     storeSubscriptionNotice: StoreSubscriptionNotice? = null,
     onOpenStoreSubscription: (String) -> Unit = {},
@@ -91,6 +92,7 @@ fun ProfileScreen(
     onLocationChanged: (String) -> Unit = {},
     onToggleInterest: (String) -> Unit = {},
     onSaveProfile: () -> Unit = {},
+    onRetryLoad: () -> Unit = {},
     onSignOut: () -> Unit = {},
     onRequestDelete: () -> Unit = {},
     onConfirmDelete: () -> Unit = {},
@@ -119,11 +121,9 @@ fun ProfileScreen(
                 displayName = displayName,
                 initials = initials,
                 email = email,
-                firstName = firstName,
-                lastName = lastName,
-                phone = phone,
-                location = location,
-                selectedInterests = selectedInterests,
+                loadState = loadState,
+                draft = draft,
+                canSave = canSave,
                 currentTier = currentTier,
                 isSaving = isSaving,
                 isDeleting = isDeleting,
@@ -133,6 +133,7 @@ fun ProfileScreen(
                 onLocationChanged = onLocationChanged,
                 onToggleInterest = onToggleInterest,
                 onSaveProfile = onSaveProfile,
+                onRetryLoad = onRetryLoad,
                 onSignOut = onSignOut,
                 onRequestDelete = onRequestDelete,
                 onNavigateToSettings = onNavigateToSettings,
@@ -199,6 +200,8 @@ fun ProfileScreen(
         )
     }
 
+    deletionFailure?.let { DeletionFailureDialog(failure = it, onDismiss = onDismissDeletionFailure) }
+
     // Error dialog
     if (errorMessage != null) {
         AlertDialog(
@@ -251,18 +254,15 @@ internal fun StoreSubscriptionNoticeDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AuthenticatedContent(
     modifier: Modifier = Modifier,
     displayName: String,
     initials: String,
     email: String,
-    firstName: String,
-    lastName: String,
-    phone: String,
-    location: String,
-    selectedInterests: Set<String>,
+    loadState: ProfileLoadState,
+    draft: ProfileDraft,
+    canSave: Boolean,
     currentTier: SubscriptionTier,
     isSaving: Boolean,
     isDeleting: Boolean,
@@ -272,6 +272,7 @@ private fun AuthenticatedContent(
     onLocationChanged: (String) -> Unit,
     onToggleInterest: (String) -> Unit,
     onSaveProfile: () -> Unit,
+    onRetryLoad: () -> Unit,
     onSignOut: () -> Unit,
     onRequestDelete: () -> Unit,
     onNavigateToSettings: () -> Unit,
@@ -343,103 +344,24 @@ private fun AuthenticatedContent(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Personal Info Section
-        Text(
-            text = "Personal Info",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = firstName,
-            onValueChange = onFirstNameChanged,
-            label = { Text("First Name") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = lastName,
-            onValueChange = onLastNameChanged,
-            label = { Text("Last Name") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = phone,
-            onValueChange = onPhoneChanged,
-            label = { Text("Phone") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Phone,
-                imeAction = ImeAction.Next,
-            ),
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = location,
-            onValueChange = onLocationChanged,
-            label = { Text("Location") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Interests Section
-        Text(
-            text = "Interests",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ProfileViewModel.availableInterests.forEach { interest ->
-                val isSelected = selectedInterests.contains(interest)
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onToggleInterest(interest) },
-                    label = { Text(interest) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                        selectedLabelColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    modifier = Modifier.semantics {
-                        contentDescription = if (isSelected) "$interest, selected" else interest
-                    },
-                )
-            }
+        // The form is only here once it holds what the server holds. Blank
+        // fields after a failed load looked like an empty profile, and saving
+        // them made it one.
+        when (loadState) {
+            ProfileLoadState.Loading -> ProfileLoading()
+            ProfileLoadState.Failed -> ProfileLoadFailed(onRetry = onRetryLoad)
+            ProfileLoadState.Loaded, ProfileLoadState.Missing -> ProfileForm(
+                draft = draft,
+                canSave = canSave,
+                isSaving = isSaving,
+                onFirstNameChanged = onFirstNameChanged,
+                onLastNameChanged = onLastNameChanged,
+                onPhoneChanged = onPhoneChanged,
+                onLocationChanged = onLocationChanged,
+                onToggleInterest = onToggleInterest,
+                onSaveProfile = onSaveProfile,
+            )
         }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Save Button — migrated to BrandPrimaryButton
-        BrandPrimaryButton(
-            onClick = onSaveProfile,
-            isLoading = isSaving,
-            enabled = !isSaving,
-            text = "Save Changes",
-        )
 
         Spacer(modifier = Modifier.height(24.dp))
 
@@ -509,6 +431,138 @@ private fun AuthenticatedContent(
 }
 
 @Composable
+private fun ProfileForm(
+    draft: ProfileDraft,
+    canSave: Boolean,
+    isSaving: Boolean,
+    onFirstNameChanged: (String) -> Unit,
+    onLastNameChanged: (String) -> Unit,
+    onPhoneChanged: (String) -> Unit,
+    onLocationChanged: (String) -> Unit,
+    onToggleInterest: (String) -> Unit,
+    onSaveProfile: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Personal Info Section
+        Text(
+            text = "Personal Info",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedTextField(
+            value = draft.firstName,
+            onValueChange = onFirstNameChanged,
+            label = { Text("First Name") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedTextField(
+            value = draft.lastName,
+            onValueChange = onLastNameChanged,
+            label = { Text("Last Name") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedTextField(
+            value = draft.phone,
+            onValueChange = onPhoneChanged,
+            label = { Text("Phone") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Phone,
+                imeAction = ImeAction.Next,
+            ),
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedTextField(
+            value = draft.location,
+            onValueChange = onLocationChanged,
+            label = { Text("Location") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // Interests Section
+        Text(
+            text = "Interests",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        InterestChips(selected = draft.interests, onToggle = onToggleInterest)
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        // Save Button — migrated to BrandPrimaryButton
+        BrandPrimaryButton(
+            onClick = onSaveProfile,
+            isLoading = isSaving,
+            enabled = canSave && !isSaving,
+            text = "Save Changes",
+        )
+    }
+}
+
+@Composable
+private fun ProfileLoading() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.semantics { contentDescription = "Loading your profile" },
+        )
+    }
+}
+
+@Composable
+private fun ProfileLoadFailed(onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "Couldn't load your profile",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        Text(
+            text = "Check your connection. Nothing has been changed.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        OutlinedButton(onClick = onRetry) { Text("Try again") }
+    }
+}
+
+@Composable
 private fun GuestContent(
     modifier: Modifier = Modifier,
     currentTier: SubscriptionTier,
@@ -516,15 +570,7 @@ private fun GuestContent(
     onNavigateToSettings: () -> Unit,
     onNavigateToSubscription: () -> Unit,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Spacer(modifier = Modifier.weight(1f))
-
+    FillOrScrollColumn(modifier = modifier) {
         Icon(
             imageVector = Icons.Default.Person,
             contentDescription = null,
@@ -573,7 +619,5 @@ private fun GuestContent(
             Spacer(modifier = Modifier.width(4.dp))
             Text("Settings", style = MaterialTheme.typography.bodyMedium)
         }
-
-        Spacer(modifier = Modifier.weight(1f))
     }
 }

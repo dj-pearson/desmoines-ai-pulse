@@ -92,7 +92,7 @@ class WeatherService(
                 WeatherSnapshot(temp, bucketFor(code), clock(), lat, lon)
             }
         } catch (error: Throwable) {
-            AppLogger.network.warning("WeatherService.fetch failed: ${error.message}")
+            AppLogger.network.warning("WeatherService.fetch failed: ${SafeErrorText.describe(error)}")
             null
         }
     }

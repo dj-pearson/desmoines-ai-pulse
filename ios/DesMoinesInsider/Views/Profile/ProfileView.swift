@@ -33,12 +33,40 @@ struct ProfileView: View {
             } message: {
                 Text(viewModel.postDeletionNotice ?? "")
             }
+            // Out here for the same reason: a sign-out whose request failed has
+            // already swapped the List for the guest screen.
+            // IOS-AUDIT-BUG-018 AC3: a failed deletion gets a retry. Gated on
+            // deletionFailed because this alert is shared with profile-save errors,
+            // so an unconditional Retry would offer to delete the account after a
+            // failed save.
+            .alert(
+                viewModel.errorTitle,
+                isPresented: .init(
+                    get: { viewModel.errorMessage != nil },
+                    set: { if !$0 { viewModel.clearError() } }
+                )
+            ) {
+                if viewModel.lastDeletionError?.offersManageSubscription == true {
+                    // The server refused because a subscription is still live;
+                    // retrying cannot help until it is dealt with.
+                    Button("Manage Subscription") {
+                        openURL(Config.siteURL.appendingPathComponent("subscription"))
+                    }
+                } else if viewModel.deletionFailed {
+                    Button("Try Again") {
+                        Task { await viewModel.deleteAccount() }
+                    }
+                }
+                Button(viewModel.deletionFailed ? "Cancel" : "OK", role: .cancel) {}
+            } message: {
+                Text(viewModel.errorMessage ?? "")
+            }
         }
-        // The view model outlives a sign-out, so the form is reloaded (and
+        // The view model outlives a sign-out, so the form is synced (and
         // emptied) whenever the account changes, as FavoritesViewModel.clear()
         // does for Saved (IOS-DD-ACCOUNT-09).
         .onChange(of: viewModel.isAuthenticated) { _, _ in
-            viewModel.loadProfile()
+            viewModel.sync()
         }
     }
 
@@ -88,6 +116,33 @@ struct ProfileView: View {
                     .listRowBackground(Color.clear)
             }
 
+            if viewModel.didFailToLoad {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Couldn't load your profile", systemImage: "exclamationmark.triangle")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Check your connection. Editing is off until it loads, so nothing you've saved is overwritten.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Button("Try Again") {
+                            Task { await viewModel.retryLoad() }
+                        }
+                        .buttonStyle(.borderless)
+                        .minHitTarget()
+                    }
+                    .padding(.vertical, 4)
+                }
+            } else if viewModel.isLoadingProfile {
+                Section {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Loading your profile...")
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+
             // Interests first: they are what For You is ranked by, so they are
             // the part of the profile worth filling in (IOS-DD-ACCOUNT-09).
             // Ids from InterestCatalog, plus a chip for any id this build does
@@ -102,6 +157,7 @@ struct ProfileView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .disabled(!viewModel.canEdit)
             } header: {
                 Text("Interests")
             } footer: {
@@ -116,6 +172,7 @@ struct ProfileView: View {
                     .keyboardType(.phonePad)
                 TextField("Location", text: $viewModel.location)
             }
+            .disabled(!viewModel.canEdit)
 
             // Save
             Section {
@@ -132,7 +189,7 @@ struct ProfileView: View {
                 .buttonStyle(.brandPrimary)
                 .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
                 .listRowBackground(Color.clear)
-                .disabled(viewModel.isSaving || !viewModel.isDirty)
+                .disabled(!viewModel.canSave)
             }
 
             // For Businesses — advertiser-acquisition funnel (IOS-ADS-016).
@@ -203,44 +260,21 @@ struct ProfileView: View {
         } message: {
             Text(AccountDeletionService.confirmationMessage(hasAppStoreSubscription: storeKit.hasAppStoreSubscription))
         }
-        // IOS-AUDIT-BUG-018 AC3: a failed deletion gets a retry. Gated on
-        // deletionFailed because this alert is shared with profile-save errors,
-        // so an unconditional Retry would offer to delete the account after a
-        // failed save.
-        .alert(
-            viewModel.deletionFailed ? "Couldn't Delete Account" : "Error",
-            isPresented: .init(
-                get: { viewModel.errorMessage != nil },
-                set: { if !$0 { viewModel.clearError() } }
-            )
-        ) {
-            if viewModel.lastDeletionError?.offersManageSubscription == true {
-                // The server refused because a subscription is still live;
-                // retrying cannot help until it is dealt with.
-                Button("Manage Subscription") {
-                    openURL(Config.siteURL.appendingPathComponent("subscription"))
-                }
-            } else if viewModel.deletionFailed {
-                Button("Try Again") {
-                    Task { await viewModel.deleteAccount() }
-                }
-            }
-            Button(viewModel.deletionFailed ? "Cancel" : "OK", role: .cancel) {}
-        } message: {
-            Text(viewModel.errorMessage ?? "")
-        }
         .task {
-            viewModel.loadProfile()
+            viewModel.sync()
         }
         .onChange(of: viewModel.profile?.userId) { _, _ in
-            viewModel.loadProfile()
+            viewModel.sync()
+        }
+        .onChange(of: viewModel.loadState) { _, _ in
+            viewModel.sync()
         }
         // Same account, new interests: the onboarding-interest sync at
         // sign-in refetches after the form has already loaded. Keyed on the
         // interests, not updated_at, because profiles has no updated_at
         // trigger.
         .onChange(of: viewModel.profile?.interests) { _, _ in
-            viewModel.profileRefreshed()
+            viewModel.sync()
         }
     }
 

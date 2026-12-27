@@ -36,7 +36,9 @@
     --accent: 225 20% 96%;
     --accent-foreground: 225 87% 21%;
 
-    --destructive: 0 84.2% 60.2%;
+    /* White button and toast text on this fill is 5.8:1, 4.8:1 at the
+     * toast description's 90% opacity; the old 60% lightness was under 4:1. */
+    --destructive: 0 72% 44%;
     --destructive-foreground: 210 40% 98%;
     /* Error TEXT and error outlines (WEB-UX-091), separate from the fill
      * above. tailwind.config.ts points text-destructive and
@@ -571,6 +573,14 @@ All colors MUST be HSL. Touch targets minimum 44px.
   @media (max-width: 1023.98px) {
     html[data-sticky-cta] .above-sticky-cta {
       bottom: calc(8rem + max(1rem, env(safe-area-inset-bottom)));
+    }
+  }
+
+  /* A phone keyboard halves the screen, which puts the floating accessibility
+     button on top of the field being typed in. */
+  @media (max-width: 1023.98px) {
+    body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, [contenteditable="true"]):focus) .yield-to-text-field {
+      display: none;
     }
   }
 

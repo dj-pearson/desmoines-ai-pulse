@@ -69,7 +69,6 @@ final class EmailPreferencesService {
                 .from("user_email_preferences")
                 .upsert(UpsertRow(user_id: userId, weekly_digest_enabled: on), onConflict: "user_id", returning: .minimal)
                 .execute()
-            ConsentService.shared.emailConsent = on
         } catch {
             weeklyDigestEnabled = previous
             throw error

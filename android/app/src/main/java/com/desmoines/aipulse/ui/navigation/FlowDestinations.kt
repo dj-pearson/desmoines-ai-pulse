@@ -1,5 +1,19 @@
 package com.desmoines.aipulse.ui.navigation
 
+import androidx.activity.compose.LocalActivity
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import com.desmoines.aipulse.ui.screens.profile.AccountSecurityScreen
+import com.desmoines.aipulse.ui.screens.profile.AccountSecurityViewModel
+import com.desmoines.aipulse.ui.screens.profile.EmailPreferencesViewModel
+import com.desmoines.aipulse.ui.screens.profile.SupportRequestsScreen
+import com.desmoines.aipulse.ui.screens.profile.SupportRequestsViewModel
+import com.desmoines.aipulse.ui.screens.profile.TasteSignalsScreen
+import com.desmoines.aipulse.ui.screens.profile.TasteSignalsState
+import com.desmoines.aipulse.ui.screens.profile.TasteSignalsViewModel
+import com.desmoines.aipulse.util.InterestCatalog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -86,6 +100,7 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
                     navController.popBackStack()
                 }
             },
+            onOpenLink = { url -> navController.navigate(Route.WebView.createRoute(url)) },
         )
     }
 
@@ -665,11 +680,14 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
         val pendingExport by profileViewModel.pendingExport.collectAsStateWithLifecycle()
         val exportNotice by profileViewModel.exportNotice.collectAsStateWithLifecycle()
         val locationConsent by profileViewModel.locationConsent.collectAsStateWithLifecycle()
-        val emailConsent by profileViewModel.emailConsent.collectAsStateWithLifecycle()
-        val emailConsentError by profileViewModel.emailConsentError.collectAsStateWithLifecycle()
+        val deletionFailure by profileViewModel.deletionFailure.collectAsStateWithLifecycle()
+        val emailPreferencesViewModel: EmailPreferencesViewModel = hiltViewModel()
+        val emailPreferences by emailPreferencesViewModel.state.collectAsStateWithLifecycle()
+        // Asks the backend once, when Settings opens, whether the screen exists.
+        val tasteSignalsViewModel: TasteSignalsViewModel = hiltViewModel()
+        val tasteSignals by tasteSignalsViewModel.state.collectAsStateWithLifecycle()
         val analyticsConsent by profileViewModel.analyticsConsent.collectAsStateWithLifecycle()
         val personalization by profileViewModel.personalization.collectAsStateWithLifecycle()
-        val personalizationError by profileViewModel.personalizationError.collectAsStateWithLifecycle()
 
         SettingsScreen(
             isAuthenticated = isAuthenticated,
@@ -691,14 +709,22 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
             onExportFinished = { profileViewModel.finishExport(it) },
             onDismissExportNotice = { profileViewModel.dismissExportNotice() },
             locationConsent = locationConsent,
-            emailConsent = emailConsent,
-            emailConsentError = emailConsentError,
+            deletionFailure = deletionFailure,
+            onDismissDeletionFailure = { profileViewModel.dismissDeletionFailure() },
+            emailPreferences = emailPreferences,
             analyticsConsent = analyticsConsent,
             personalization = personalization,
-            personalizationError = personalizationError,
             onToggleLocationConsent = { profileViewModel.setLocationConsent(it) },
-            onToggleEmailConsent = { profileViewModel.setEmailConsent(it) },
+            onToggleWeeklyEmail = { emailPreferencesViewModel.setWeekly(it) },
+            onRetryWeeklyEmail = { emailPreferencesViewModel.loadWeekly() },
+            onToggleAccountEmail = { emailPreferencesViewModel.setAccount(it) },
+            onRetryAccountEmail = { emailPreferencesViewModel.loadAccount() },
+            showTasteSignals = tasteSignals.showsLink,
+            onNavigateToTasteSignals = { navController.navigate(Route.TasteSignals.route) },
+            onNavigateToSupportRequests = { navController.navigate(Route.SupportRequests.route) },
+            onNavigateToAccountSecurity = { navController.navigate(Route.AccountSecurity.route) },
             onTogglePersonalization = { profileViewModel.setPersonalization(it) },
+            onRetryPersonalization = { profileViewModel.loadPersonalization() },
             onToggleAnalyticsConsent = { profileViewModel.setAnalyticsConsent(it) },
             onNavigateBack = { navController.popBackStack() },
             onNavigateToSubscription = {
@@ -716,6 +742,100 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
                 profileViewModel.resetOnboarding()
                 navController.popBackStack()
             },
+        )
+    }
+
+    composable(Route.AccountSecurity.route) {
+        val viewModel: AccountSecurityViewModel = hiltViewModel()
+        val state by viewModel.state.collectAsStateWithLifecycle()
+        val biometricAvailability by viewModel.biometricAvailability.collectAsStateWithLifecycle()
+        val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsStateWithLifecycle()
+        val activity = LocalActivity.current as? FragmentActivity
+
+        LifecycleResumeEffect(viewModel) {
+            viewModel.refreshBiometric()
+            onPauseOrDispose { }
+        }
+
+        AccountSecurityScreen(
+            state = state,
+            biometricAvailability = biometricAvailability,
+            isBiometricEnabled = isBiometricEnabled,
+            onToggleBiometric = { enabled ->
+                activity?.let { viewModel.setBiometricEnabled(enabled, it) }
+            },
+            onSendPasswordCode = { viewModel.sendPasswordCode() },
+            onCodeChange = { viewModel.setCode(it) },
+            onNewPasswordChange = { viewModel.setNewPassword(it) },
+            onConfirmPasswordChange = { viewModel.setConfirmPassword(it) },
+            onChangePassword = { viewModel.changePassword() },
+            onCancelPasswordChange = { viewModel.cancelPasswordChange() },
+            onRequestPasswordLink = { viewModel.requestPasswordLink() },
+            onSignOutOtherDevices = { viewModel.signOutOtherDevices() },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+
+    composable(Route.SupportRequests.route) {
+        val viewModel: SupportRequestsViewModel = hiltViewModel()
+        val state by viewModel.state.collectAsStateWithLifecycle()
+
+        // Coming back to the app is when a reply is most likely to have arrived.
+        LifecycleResumeEffect(viewModel) {
+            viewModel.onResume()
+            onPauseOrDispose { }
+        }
+        LaunchedEffect(state.isSignedOut) {
+            if (state.isSignedOut) navController.popBackStack(Route.SupportRequests.route, inclusive = true)
+        }
+
+        SupportRequestsScreen(
+            state = state,
+            onOpen = { viewModel.open(it) },
+            onClose = { viewModel.close() },
+            onRefresh = { viewModel.refresh(userAsked = true) },
+            onDraftChange = { viewModel.setDraft(it) },
+            onSendReply = { viewModel.sendReply() },
+            onScoreChange = { viewModel.setScore(it) },
+            onCommentChange = { viewModel.setComment(it) },
+            onSubmitRating = { viewModel.submitRating() },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+
+    composable(Route.TasteSignals.route) { entry ->
+        // Settings' own ViewModels: the switch and the link check are the same
+        // state there and here. This screen is only ever opened from Settings.
+        val settingsEntry = remember(entry) { navController.getBackStackEntry(Route.Settings.route) }
+        val viewModel: TasteSignalsViewModel = hiltViewModel(settingsEntry)
+        val profileViewModel: ProfileViewModel = hiltViewModel(settingsEntry)
+        val state by viewModel.state.collectAsStateWithLifecycle()
+        val personalization by profileViewModel.personalization.collectAsStateWithLifecycle()
+        val profile by profileViewModel.profile.collectAsStateWithLifecycle()
+        val isAuthenticated by profileViewModel.isAuthenticated.collectAsStateWithLifecycle()
+
+        LaunchedEffect(isAuthenticated, state.load) {
+            if (!isAuthenticated || state.load == TasteSignalsState.Load.NOT_SUPPORTED) {
+                navController.popBackStack(Route.TasteSignals.route, inclusive = true)
+            }
+        }
+
+        TasteSignalsScreen(
+            state = state,
+            personalization = personalization,
+            interests = InterestCatalog.normalize(profile?.interests),
+            onTogglePersonalization = { profileViewModel.setPersonalization(it) },
+            onRetryPersonalization = { profileViewModel.loadPersonalization() },
+            onRemove = { viewModel.remove(it) },
+            onClearAll = { viewModel.clearAll() },
+            onRetry = { viewModel.load() },
+            onDismissMessage = { viewModel.dismissMessage() },
+            onEditInterests = {
+                if (!navController.popBackStack(Route.Profile.route, inclusive = false)) {
+                    navController.navigate(Route.Profile.route) { launchSingleTop = true }
+                }
+            },
+            onNavigateBack = { navController.popBackStack() },
         )
     }
 

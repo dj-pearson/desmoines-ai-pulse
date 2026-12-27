@@ -2,8 +2,8 @@ import XCTest
 @testable import DesMoinesInsider
 
 /// Unit tests for the auth gate (IOS-AUDIT-TEST-002): Apple Sign-In nonce
-/// generation + SHA-256 hashing, email validation, and password-strength
-/// scoring. These cover the pure/observable logic that every authenticated
+/// generation + SHA-256 hashing and email validation. Password rules are in
+/// PasswordRulesTests, email links in AuthCallbackTests. These cover the pure/observable logic that every authenticated
 /// flow depends on, without hitting Supabase.
 @MainActor
 final class AuthTests: XCTestCase {
@@ -104,34 +104,6 @@ final class AuthTests: XCTestCase {
         XCTAssertTrue(vm.isEmailValid)
     }
 
-    // MARK: - Password strength
-
-    func testEmptyPasswordIsNone() {
-        let vm = AuthViewModel()
-        vm.password = ""
-        XCTAssertEqual(vm.passwordStrength, .none)
-    }
-
-    func testWeakPasswords() {
-        let vm = AuthViewModel()
-        vm.password = "abc"          // short, lower only -> score 1
-        XCTAssertEqual(vm.passwordStrength, .weak)
-        vm.password = "abcdefgh"     // len>=8 + lower -> score 2
-        XCTAssertEqual(vm.passwordStrength, .weak)
-    }
-
-    func testMediumPassword() {
-        let vm = AuthViewModel()
-        vm.password = "Abcdefgh"      // len>=8 + upper + lower -> score 3
-        XCTAssertEqual(vm.passwordStrength, .medium)
-    }
-
-    func testStrongPassword() {
-        let vm = AuthViewModel()
-        vm.password = "Abcd1234!xyz"  // len>=12 + upper + lower + digit + special -> score 6
-        XCTAssertEqual(vm.passwordStrength, .strong)
-    }
-
     // MARK: - Password confirmation
 
     func testPasswordsMatchEmptyConfirmation() {
@@ -148,36 +120,6 @@ final class AuthTests: XCTestCase {
         XCTAssertTrue(vm.passwordsMatch)
         vm.confirmPassword = "secret124"
         XCTAssertFalse(vm.passwordsMatch)
-    }
-
-    // MARK: - Password recovery callback (IOS-DD-ACCOUNT-07)
-
-    private let callbackURL = URL(string: "com.desmoines.aipulse://auth-callback?code=abc")!
-
-    func testRecentResetMarkerAndAuthCallbackIsRecovery() {
-        let now = Date()
-        XCTAssertTrue(AuthService.isRecoveryCallback(
-            url: callbackURL, markedAt: now.addingTimeInterval(-10 * 60), now: now
-        ))
-    }
-
-    func testStaleResetMarkerIsNotRecovery() {
-        let now = Date()
-        XCTAssertFalse(AuthService.isRecoveryCallback(
-            url: callbackURL, markedAt: now.addingTimeInterval(-2 * 60 * 60), now: now
-        ))
-    }
-
-    func testNonCallbackURLIsNotRecovery() {
-        let now = Date()
-        XCTAssertFalse(AuthService.isRecoveryCallback(
-            url: URL(string: "https://desmoinesinsider.com/events/1")!,
-            markedAt: now.addingTimeInterval(-60), now: now
-        ))
-    }
-
-    func testNoMarkerIsNotRecovery() {
-        XCTAssertFalse(AuthService.isRecoveryCallback(url: callbackURL, markedAt: nil, now: Date()))
     }
 
     // MARK: - Admin detection with several role rows (IOS-DD-ACCOUNT-13)

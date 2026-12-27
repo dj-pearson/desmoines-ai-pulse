@@ -119,7 +119,18 @@ const headers = { 'access-control-allow-origin': '*', 'access-control-expose-hea
 const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) });
 
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
+const session = (n: number, user_agent: string | null, is_current = false) => ({
+  session_id: `88888888-0000-4000-8000-00000000000${n}`,
+  signed_in_at: '2025-06-02T15:00:00Z',
+  last_active_at: '2025-06-05T15:00:00Z',
+  user_agent,
+  is_current,
+});
+
 interface Backend {
+  /** What list_my_sessions answers. Omitted: the function isn't deployed. */
+  sessions?: ReturnType<typeof session>[];
   deletion?: Record<string, unknown>;
 }
 
@@ -152,6 +163,17 @@ async function mockAccount(page: Page, backend: Backend = {}): Promise<Request[]
 
     if (request.method() === 'HEAD') {
       return route.fulfill({ status: 200, headers: { ...headers, 'content-range': '*/0' }, body: '' });
+    }
+    if (url.includes('/rest/v1/rpc/list_my_sessions')) {
+      return backend.sessions
+        ? json(route, backend.sessions)
+        : json(route, { code: 'PGRST202', message: 'Could not find the function public.list_my_sessions' }, 404);
+    }
+    if (url.includes('/rest/v1/rpc/revoke_my_session')) {
+      const { p_session_id } = request.postDataJSON() as { p_session_id: string };
+      const before = backend.sessions?.length ?? 0;
+      backend.sessions = backend.sessions?.filter((s) => s.session_id !== p_session_id);
+      return json(route, (backend.sessions?.length ?? 0) < before);
     }
     if (url.includes('/rest/v1/profiles')) {
       const row = {
@@ -242,6 +264,30 @@ test.describe('account settings (account plan WP5)', () => {
 
     await expect(page.locator('.destructive.group')).toHaveCount(0);
     await expect(page.getByText('Failed to Load Sessions')).toHaveCount(0);
+  });
+
+  test('signs one device out and leaves the others', async ({ page }) => {
+    const backend: Backend = {
+      sessions: [session(1, null, true), session(2, IPHONE), session(3, 'okhttp/4.12.0')],
+    };
+    await mockAccount(page, backend);
+    await openSettings(page);
+
+    const devices = page.getByRole('region', { name: "Where you're signed in" });
+    await expect(devices.getByRole('listitem')).toHaveCount(3);
+    await expect(devices.getByText('Last active on Jun 5, 2025, signed in on Jun 2, 2025')).toHaveCount(2);
+    await devices.getByRole('button', { name: /^Sign out Safari on iPhone/ }).click();
+    await expect(devices.getByRole('listitem')).toHaveCount(2);
+    await expect(devices.getByText('Android app')).toBeVisible();
+    expect(backend.sessions?.map((s) => s.user_agent)).toEqual([null, 'okhttp/4.12.0']);
+    await expect(page.getByRole('heading', { name: 'Security checkup' })).toBeVisible();
+  });
+
+  test('without the session function the page keeps its one sign-out button', async ({ page }) => {
+    await mockAccount(page);
+    await openSettings(page);
+    await expect(page.getByRole('button', { name: 'Sign out of other devices' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: "Where you're signed in" })).toHaveCount(0);
   });
 
   test('a null preference bag and no digest row render every opt-in off', async ({ page }) => {

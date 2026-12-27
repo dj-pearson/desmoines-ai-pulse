@@ -140,6 +140,29 @@ const MULTI_CLIENT = [
       'android/app/src/main/java/com/desmoines/aipulse/ui/screens/profile/ProfileViewModel.kt',
     ],
   },
+  {
+    // The "your password was changed" mail. The handler takes the account from
+    // the JWT and answers 400 without an event_type it knows.
+    fn: 'send-security-notification/index.ts',
+    documentedActions: [],
+    requestFields: ['event_type'],
+    clients: [
+      'ios/DesMoinesInsider/Services/AuthService.swift',
+      'android/app/src/main/java/com/desmoines/aipulse/ui/screens/profile/AccountSecurityViewModel.kt',
+      'src/components/auth/AccountCredentials.tsx',
+    ],
+  },
+  {
+    // The 1 to 5 rating. Without a ticketId and a score the handler answers 400.
+    fn: 'support-csat-submit/index.ts',
+    documentedActions: [],
+    requestFields: ['ticketId', 'score', 'comment'],
+    clients: [
+      'ios/DesMoinesInsider/ViewModels/SupportRequestsViewModel.swift',
+      'android/app/src/main/java/com/desmoines/aipulse/data/repository/SupportRepository.kt',
+      'src/components/support/SupportRating.tsx',
+    ],
+  },
 ];
 
 Deno.test('every listed client still calls its function', async () => {

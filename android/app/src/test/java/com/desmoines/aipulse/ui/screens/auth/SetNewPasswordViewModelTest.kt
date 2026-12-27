@@ -4,6 +4,8 @@ import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.ui.screens.auth.SetNewPasswordViewModel.Exit
 import com.desmoines.aipulse.util.AuthCallbackNotices
 import com.desmoines.aipulse.util.PasswordRecoveryGate
+import com.desmoines.aipulse.util.PasswordRules
+import com.desmoines.aipulse.testing.TestSessions
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -35,13 +37,14 @@ class SetNewPasswordViewModelTest {
     private lateinit var gate: PasswordRecoveryGate
     private lateinit var notices: AuthCallbackNotices
 
-    private val goodPassword = "Harbor9Lights"
+    private val goodPassword = "Harbor9Lights!"
 
     @BeforeEach
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         authRepository = mockk(relaxed = true)
         every { authRepository.sessionStatus } returns emptyFlow()
+        coEvery { authRepository.signOut(any()) } returns Result.success(Unit)
         gate = PasswordRecoveryGate().apply { require() }
         notices = AuthCallbackNotices(testDispatcher)
     }
@@ -53,15 +56,21 @@ class SetNewPasswordViewModelTest {
 
     private fun viewModel() = SetNewPasswordViewModel(authRepository, gate, notices)
 
+    private fun SetNewPasswordViewModel.submit(password: String, confirmation: String) {
+        setPassword(password)
+        setConfirmation(confirmation)
+        save()
+    }
+
     @Test
     fun `mismatched confirmation is refused before the server is called`() = runTest {
         val vm = viewModel()
 
-        vm.save(goodPassword, "Harbor9Light")
+        vm.submit(goodPassword, "Harbor9Light!")
         advanceUntilIdle()
 
-        assertEquals("Passwords do not match.", vm.uiState.value.errorMessage)
-        coVerify(exactly = 0) { authRepository.updatePassword(any()) }
+        assertEquals(PasswordRules.MISMATCH_MESSAGE, vm.uiState.value.errorMessage)
+        coVerify(exactly = 0) { authRepository.updatePassword(any(), any()) }
         assertTrue(gate.required.value, "A refused password must leave the user on the screen.")
         assertNull(vm.uiState.value.exit)
     }
@@ -70,11 +79,11 @@ class SetNewPasswordViewModelTest {
     fun `a password under 8 characters is refused before the server is called`() = runTest {
         val vm = viewModel()
 
-        vm.save("Ab1defg", "Ab1defg")
+        vm.submit("Ab1defg", "Ab1defg")
         advanceUntilIdle()
 
         assertEquals("Use at least 8 characters.", vm.uiState.value.errorMessage)
-        coVerify(exactly = 0) { authRepository.updatePassword(any()) }
+        coVerify(exactly = 0) { authRepository.updatePassword(any(), any()) }
         assertTrue(gate.required.value)
     }
 
@@ -82,24 +91,25 @@ class SetNewPasswordViewModelTest {
     fun `a weak password is refused, as sign-up refuses it`() = runTest {
         val vm = viewModel()
 
-        vm.save("aaaaaaaa", "aaaaaaaa")
+        vm.submit("aaaaaaaa", "aaaaaaaa")
         advanceUntilIdle()
 
-        assertEquals("Too weak. Mix uppercase, lowercase and numbers.", vm.uiState.value.errorMessage)
-        coVerify(exactly = 0) { authRepository.updatePassword(any()) }
+        assertEquals("Add an uppercase letter.", vm.uiState.value.errorMessage)
+        coVerify(exactly = 0) { authRepository.updatePassword(any(), any()) }
     }
 
     @Test
     fun `success updates the password, opens the gate, confirms and leaves for Home`() = runTest {
-        coEvery { authRepository.updatePassword(goodPassword) } returns Result.success(Unit)
+        coEvery { authRepository.updatePassword(goodPassword, null) } returns Result.success(Unit)
         val vm = viewModel()
 
-        vm.save(goodPassword, goodPassword)
+        vm.submit(goodPassword, goodPassword)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { authRepository.updatePassword(goodPassword) }
+        coVerify(exactly = 1) { authRepository.updatePassword(goodPassword, null) }
         assertFalse(gate.required.value)
         assertEquals(Exit.PASSWORD_SET, vm.uiState.value.exit)
+        assertEquals("", vm.password.value)
         assertNull(vm.uiState.value.errorMessage)
         assertFalse(vm.uiState.value.isSaving)
         assertEquals(
@@ -110,15 +120,15 @@ class SetNewPasswordViewModelTest {
 
     @Test
     fun `a server error is shown and keeps the user on the screen`() = runTest {
-        coEvery { authRepository.updatePassword(any()) } returns
-            Result.failure(RuntimeException("Too many requests"))
+        coEvery { authRepository.updatePassword(any(), any()) } returns
+            Result.failure(TestSessions.authError("over_request_rate_limit", status = 429))
         val vm = viewModel()
 
-        vm.save(goodPassword, goodPassword)
+        vm.submit(goodPassword, goodPassword)
         advanceUntilIdle()
 
         assertEquals(
-            "Too many attempts. Please wait a moment and try again.",
+            "Too many attempts from this device. Wait a minute and try again.",
             vm.uiState.value.errorMessage,
         )
         assertTrue(gate.required.value)

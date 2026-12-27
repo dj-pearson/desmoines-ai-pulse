@@ -37,6 +37,13 @@ class ForYouViewModel @Inject constructor(
 
     private var hasLoaded = false
 
+    init {
+        viewModelScope.launch {
+            // A rail that never loaded will read the new signals when it does.
+            repository.refreshRequests.collect { if (hasLoaded) load() }
+        }
+    }
+
     /** Load once per ViewModel lifetime (the rail re-composes across scrolls). */
     fun loadIfNeeded() {
         if (hasLoaded) return

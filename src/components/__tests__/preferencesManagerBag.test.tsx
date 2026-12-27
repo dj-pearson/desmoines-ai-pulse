@@ -72,6 +72,10 @@ const logConsent = vi.fn().mockResolvedValue(undefined);
 vi.mock("@/lib/consentLog", () => ({ logConsent: (...args: unknown[]) => logConsent(...args) }));
 vi.mock("@/lib/errorHandler", () => ({ handleError: vi.fn() }));
 
+// Its own section with its own tests; it reads through a QueryClient this file
+// has no use for.
+vi.mock("@/components/account/TasteSignals", () => ({ TasteSignals: () => null }));
+
 const PreferencesManager = (await import("../PreferencesManager")).default;
 
 async function flipSuggestionsAndSave() {

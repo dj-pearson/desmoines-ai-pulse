@@ -42,6 +42,8 @@ export interface SignUpResult {
 export interface ActionResult {
   success: boolean;
   error?: string;
+  /** GoTrue's stable code, for authErrorCopy. */
+  errorCode?: string;
 }
 
 // Login attempt throttling: max 5 failed attempts per email per 15 minutes.
@@ -276,10 +278,10 @@ export async function signInWithOAuthProvider(provider: 'google' | 'apple', redi
 
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
-      options:
-        provider === 'google'
-          ? { redirectTo: callbackUrl.toString(), queryParams: { access_type: 'offline', prompt: 'consent' } }
-          : { redirectTo: callbackUrl.toString() },
+      // No access_type or prompt for Google: they ask for a refresh token
+      // nothing here uses, and made a returning person approve access again on
+      // every sign-in.
+      options: { redirectTo: callbackUrl.toString() },
     });
 
     if (error) {
@@ -322,8 +324,8 @@ export async function changePassword(newPassword: string): Promise<ActionResult>
     const { error } = await supabase.auth.updateUser({ password: newPassword });
 
     if (error) {
-      log.error('updatePassword', 'Password update error', { message: error.message });
-      return { success: false, error: error.message };
+      log.error('updatePassword', 'Password update error', { message: error.message, code: error.code });
+      return { success: false, error: error.message, errorCode: error.code };
     }
 
     // The account holder hears about the change even if the session that made

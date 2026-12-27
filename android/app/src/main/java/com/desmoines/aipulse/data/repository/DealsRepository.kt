@@ -3,6 +3,7 @@ package com.desmoines.aipulse.data.repository
 import com.desmoines.aipulse.data.model.Deal
 import com.desmoines.aipulse.data.remote.DealsRemoteDataSource
 import com.desmoines.aipulse.util.AppLogger
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.suspendRunCatching
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -24,6 +25,6 @@ class DealsRepositoryImpl @Inject constructor(
 
     override suspend fun claimDeal(id: String) {
         suspendRunCatching { remote.claimDeal(id) }
-            .onFailure { AppLogger.network.warning("claimDeal failed: ${it.message}") }
+            .onFailure { AppLogger.network.warning("claimDeal failed: ${SafeErrorText.describe(it)}") }
     }
 }

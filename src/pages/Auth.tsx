@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { Accessibility } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -10,6 +11,7 @@ import { useAuthSecurity } from "@/hooks/useAuthSecurity";
 import { useTurnstile } from "@/hooks/useTurnstile";
 import { MFAVerificationDialog } from "@/components/auth/MFAVerificationDialog";
 import { SignInForm, type SignInValues, type SignInError, EMAIL_FORMAT_MESSAGE } from "@/components/auth/SignInForm";
+import { lockoutReason, type LockoutScope } from "@/lib/loginLockout";
 import { SignUpForm, type SignUpValues, type SignUpFieldError } from "@/components/auth/SignUpForm";
 import { ForgotPasswordForm, type ForgotPasswordValues } from "@/components/auth/ForgotPasswordForm";
 import { EmailSentPanel } from "@/components/auth/EmailSentPanel";
@@ -21,6 +23,7 @@ import { authErrorCopy } from "@/lib/authErrorMessages";
 import { logConsent } from "@/lib/consentLog";
 import { PRIVACY_VERSION, TERMS_VERSION } from "@/lib/policyVersions";
 import { handleError } from "@/lib/errorHandler";
+import { openAccessibilitySettings } from "@/lib/accessibilitySettings";
 
 // Google Logo SVG Component (official colors)
 const GoogleLogo = ({ className }: { className?: string }) => (
@@ -46,6 +49,14 @@ type AuthView = "form" | "forgot" | "email-sent";
 interface LockoutCheck {
   allowed?: boolean;
   lockoutSeconds?: number;
+  scope?: LockoutScope;
+}
+
+/** A pause the server is enforcing. `email` is the address it was asked about. */
+interface Lockout {
+  until: number;
+  scope?: LockoutScope;
+  email: string;
 }
 
 /**
@@ -55,16 +66,17 @@ interface LockoutCheck {
  * the server. Any failure answers "not locked": an outage must never disable
  * the sign-in button.
  */
-async function readServerLockoutSeconds(email: string): Promise<number> {
+async function readServerLockout(email: string): Promise<Lockout | null> {
   try {
     const { data, error } = await supabase.functions.invoke<LockoutCheck>("check-login-attempt", {
       body: { email, action: "check" },
     });
-    if (error || !data || data.allowed !== false) return 0;
+    if (error || !data || data.allowed !== false) return null;
     const seconds = Number(data.lockoutSeconds);
-    return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 0;
+    if (!Number.isFinite(seconds) || seconds <= 0) return null;
+    return { until: Date.now() + Math.ceil(seconds) * 1000, scope: data.scope, email };
   } catch {
-    return 0;
+    return null;
   }
 }
 
@@ -87,7 +99,7 @@ export default function Auth() {
   const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
   const [isResending, setIsResending] = useState(false);
   const [isOAuthPending, setIsOAuthPending] = useState(false);
-  const [lockoutUntil, setLockoutUntil] = useState<number | null>(null);
+  const [lockout, setLockout] = useState<Lockout | null>(null);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   // Set once a code is accepted, so the dialog does not reopen while the
   // context catches up with the aal2 session.
@@ -143,19 +155,19 @@ export default function Auth() {
   // Live countdown for the server lockout. The button re-enables at zero with
   // no reload (WP1 item 3).
   useEffect(() => {
-    if (!lockoutUntil) {
+    if (!lockout) {
       setLockoutSecondsLeft(0);
       return;
     }
     const tick = () => {
-      const left = Math.max(0, Math.ceil((lockoutUntil - Date.now()) / 1000));
+      const left = Math.max(0, Math.ceil((lockout.until - Date.now()) / 1000));
       setLockoutSecondsLeft(left);
-      if (left === 0) setLockoutUntil(null);
+      if (left === 0) setLockout(null);
     };
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [lockoutUntil]);
+  }, [lockout]);
 
   // WP1 item 7. Announce a Turnstile challenge when Cloudflare actually draws
   // one. The container is `empty:hidden`, so its height is zero until then.
@@ -216,7 +228,7 @@ export default function Auth() {
 
       if (result.success) {
         setUnconfirmedEmail(null);
-        setLockoutUntil(null);
+        setLockout(null);
         toast({ title: "Signed in", description: "Welcome back." });
         navigate(redirectTo, { replace: true });
         return;
@@ -228,12 +240,12 @@ export default function Auth() {
       // AuthContext's own throttle and the server lock both answer with a
       // sentence and no code. Ask the server how long, so the button can count
       // down and come back by itself.
-      const lockoutSeconds = copy.action === "resend_confirmation" ? 0 : await readServerLockoutSeconds(address);
-      if (lockoutSeconds > 0) {
-        setLockoutUntil(Date.now() + lockoutSeconds * 1000);
+      const serverLockout = copy.action === "resend_confirmation" ? null : await readServerLockout(address);
+      if (serverLockout) {
+        setLockout(serverLockout);
         toast({
           title: "Too many attempts",
-          description: "Sign-in for this address is paused for a few minutes. The button will come back on its own.",
+          description: `${lockoutReason(serverLockout.scope)} You can reset your password while you wait.`,
           variant: "destructive",
         });
         return;
@@ -266,9 +278,11 @@ export default function Auth() {
 
   const handleMFASuccess = () => {
     setMfaDone(true);
-    setLockoutUntil(null);
+    setLockout(null);
     toast({ title: "Signed in", description: "Welcome back." });
-    navigate(redirectTo, { replace: true });
+    // No navigate here. The effect above leaves once AuthContext has seen the
+    // aal2 session; going now would reach a ProtectedRoute that still reads the
+    // person as signed out and bounce them back.
   };
 
   const handleMFACancel = async () => {
@@ -447,7 +461,7 @@ export default function Auth() {
   const showOAuth = view === "form";
 
   return (
-    <div className="min-h-screen bg-background flex items-start justify-center px-4 py-8 sm:items-center">
+    <div className="min-h-screen bg-background flex flex-col items-center justify-start gap-4 px-4 py-8 sm:justify-center">
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-1 text-center">
           <h1 className="text-2xl font-bold tracking-tight">
@@ -464,7 +478,7 @@ export default function Auth() {
         <CardContent>
           <Tabs value={tab} onValueChange={(value) => { setTab(value as AuthTab); setView("form"); }}>
             {showTabs && (
-              <TabsList className="grid w-full grid-cols-2">
+              <TabsList className="grid h-auto w-full grid-cols-2">
                 <TabsTrigger value="signin">Sign in</TabsTrigger>
                 <TabsTrigger value="signup">Create account</TabsTrigger>
               </TabsList>
@@ -554,6 +568,8 @@ export default function Auth() {
                       onSubmit={handleLogin}
                       onForgotPassword={goToForgot}
                       lockoutSecondsLeft={lockoutSecondsLeft}
+                      lockoutScope={lockout?.scope}
+                      lockoutEmail={lockout?.email}
                       unconfirmedEmail={unconfirmedEmail}
                       onResendConfirmation={handleResendVerification}
                       isResending={isResending}
@@ -568,6 +584,17 @@ export default function Auth() {
           </Tabs>
         </CardContent>
       </Card>
+
+      {/* This page has no header, so no mobile menu, and the floating button
+          stays off it on phones. */}
+      <Button
+        variant="ghost"
+        className="min-h-[44px] text-muted-foreground lg:hidden"
+        onClick={(e) => openAccessibilitySettings(e.currentTarget)}
+      >
+        <Accessibility className="mr-2 h-4 w-4" aria-hidden="true" />
+        Accessibility settings
+      </Button>
 
       {/* WP1 item 4. Open whenever the session still owes a second factor, not
           only after the password form set a factor id: a Google or Apple

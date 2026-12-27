@@ -10,6 +10,7 @@ import com.desmoines.aipulse.data.model.SwipeSessionMatch
 import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.data.repository.GroupSessionManager
 import com.desmoines.aipulse.data.repository.GroupSessionRepository
+import com.desmoines.aipulse.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -102,7 +103,7 @@ class GroupSessionViewModel @Inject constructor(
                     loadLobby(session.id)
                 }
                 .onFailure { e ->
-                    _uiState.update { it.copy(isJoining = false, errorMessage = e.message ?: "Couldn't join that session.") }
+                    _uiState.update { it.copy(isJoining = false, errorMessage = e.userMessage("Couldn't join that session. Try again.")) }
                 }
         }
     }

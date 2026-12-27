@@ -114,7 +114,7 @@ struct VerifyEmailView: View {
                 Spacer()
 
                 Button(role: .destructive) {
-                    Task { try? await auth.signOut() }
+                    Task { try? await auth.signOut(reason: .differentAccount) }
                 } label: {
                     Text("Use a different account")
                         .font(.footnote.weight(.semibold))

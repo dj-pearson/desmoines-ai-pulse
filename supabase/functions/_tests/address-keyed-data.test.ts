@@ -6,6 +6,7 @@ import {
   purgeAddressKeyedData,
   readAddressKeyedData,
   type AddressDataClient,
+  type FilteredSelect,
   type Filtered,
 } from "../_shared/addressKeyedData.ts";
 import { PURGE_TABLES, RETAINED_TABLES } from "../_shared/userDataTables.ts";
@@ -55,7 +56,33 @@ function fakeClient(tables: Record<string, Row[]>, failing: Set<string> = new Se
         };
         return builder;
       };
-      return { select: () => build<Row[]>("select"), delete: () => build<unknown>("delete") };
+      // Selects are paged, so the builder also orders, slices and counts.
+      const buildSelect = (): FilteredSelect => {
+        const inner = build<Row[]>("select");
+        let window: [number, number] = [0, Infinity];
+        const select: FilteredSelect = {
+          eq(column, value) {
+            inner.eq(column, value);
+            return select;
+          },
+          order: () => select,
+          range(from, to) {
+            window = [from, to];
+            return select;
+          },
+          then(onFulfilled, onRejected) {
+            return Promise.resolve(inner)
+              .then((r) => ({
+                data: r.data?.slice(window[0], window[1] + 1) ?? null,
+                error: r.error,
+                count: r.data?.length ?? null,
+              }))
+              .then(onFulfilled, onRejected);
+          },
+        };
+        return select;
+      };
+      return { select: buildSelect, delete: () => build<unknown>("delete") };
     },
   };
   return { client, calls, tables };

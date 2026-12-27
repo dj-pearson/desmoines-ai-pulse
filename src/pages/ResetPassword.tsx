@@ -38,6 +38,7 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
+import { MFAVerificationDialog } from "@/components/auth/MFAVerificationDialog";
 import { PasswordStrengthMeter } from "@/components/PasswordStrengthMeter";
 import { useAuth } from "@/hooks/useAuth";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
@@ -80,13 +81,20 @@ export default function ResetPassword() {
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
-  const { isAuthenticated, isLoading, isPasswordRecovery, updatePassword } = useAuth();
+  const { isAuthenticated, isLoading, isPasswordRecovery, requiresMFA, mfaFactorId, updatePassword, logout } = useAuth();
   useDocumentTitle("Set a New Password");
 
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [done, setDone] = useState<null | { othersSignedOut: boolean }>(null);
   const [notRecovering, setNotRecovering] = useState(false);
+  // A code was accepted: keeps the dialog shut while the context catches up.
+  const [mfaDone, setMfaDone] = useState(false);
+  // The person closed the code step. Their session is gone, and so is the link,
+  // which works once, so this is its own state rather than "link expired".
+  const [codeCancelled, setCodeCancelled] = useState(false);
+  // A session exists, whether or not it still owes a two-step code.
+  const hasSession = isAuthenticated || requiresMFA;
 
   // WEB-AUTH-005's reader, with recovery wording. The fragment is read from
   // window as well: supabase-js can clear it before this lazy page mounts.
@@ -108,20 +116,20 @@ export default function ResetPassword() {
   // visitor. They go to Settings, where the change asks for the current
   // password first.
   useEffect(() => {
-    if (done || linkError || isLoading || !isAuthenticated || isPasswordRecovery) {
+    if (done || linkError || isLoading || !hasSession || isPasswordRecovery) {
       setNotRecovering(false);
       return;
     }
     const timer = setTimeout(() => setNotRecovering(true), RECOVERY_GRACE_MS);
     return () => clearTimeout(timer);
-  }, [done, linkError, isLoading, isAuthenticated, isPasswordRecovery]);
+  }, [done, linkError, isLoading, hasSession, isPasswordRecovery]);
 
   const onSubmit = async (values: PasswordForm) => {
     setIsSubmitting(true);
     try {
       const result = await updatePassword(values.password);
       if (!result.success) {
-        const copy = authErrorCopy(undefined, result.error, "Could not update password");
+        const copy = authErrorCopy(result.errorCode, result.error, "Could not update password");
         toast({ title: copy.title, description: copy.description, variant: "destructive" });
         return;
       }
@@ -184,13 +192,44 @@ export default function ResetPassword() {
     );
   }
 
+  // WEB-SEC-026: GoTrue refuses a new password from a session that still owes a
+  // second factor, so the code comes before the form.
+  const handleCodeCancel = async () => {
+    setCodeCancelled(true);
+    await logout();
+  };
+
+  if (codeCancelled) {
+    return shell(
+      <>
+        <CardHeader className="text-center space-y-3">
+          <h1 className="text-2xl font-semibold leading-none tracking-tight">Your password hasn't changed</h1>
+          <CardDescription>
+            This account has two-step sign-in on, so we need the code from your authenticator app
+            first. You're signed out. A reset link works once, so send yourself a new one when you
+            have the app to hand.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <ResendResetLink />
+          <Button variant="outline" className="w-full h-11" asChild>
+            <Link to="/support">I lost my authenticator</Link>
+          </Button>
+          <Button variant="ghost" className="w-full h-11" asChild>
+            <Link to="/auth">Back to sign in</Link>
+          </Button>
+        </CardContent>
+      </>
+    );
+  }
+
   if (notRecovering) {
     return <Navigate to={SETTINGS_PASSWORD_PATH} replace />;
   }
 
   // A dead link, or a visit with no recovery session at all. Both are fixed by
   // the same thing: send another email.
-  if (linkError || (!isLoading && !isAuthenticated)) {
+  if (linkError || (!isLoading && !hasSession)) {
     const expired = linkError?.code === "otp_expired";
     const title = !linkError
       ? "Reset your password"
@@ -222,7 +261,30 @@ export default function ResetPassword() {
     );
   }
 
-  if (isLoading || (isAuthenticated && !isPasswordRecovery)) {
+  if (requiresMFA && isPasswordRecovery) {
+    return (
+      <>
+        {shell(
+          <CardContent className="py-12 text-center" role="status" aria-live="polite">
+            <h1 className="text-xl font-semibold">
+              {mfaDone ? "Code accepted" : "Enter your two-step code to continue"}
+            </h1>
+          </CardContent>
+        )}
+        <MFAVerificationDialog
+          open={!mfaDone}
+          onOpenChange={() => {
+            /* Open state follows requiresMFA; success and cancel handle the rest. */
+          }}
+          factorId={mfaFactorId}
+          onSuccess={() => setMfaDone(true)}
+          onCancel={() => void handleCodeCancel()}
+        />
+      </>
+    );
+  }
+
+  if (isLoading || (hasSession && !isPasswordRecovery)) {
     return shell(
       <CardContent className="py-12 text-center" role="status" aria-live="polite">
         <h1 className="text-xl font-semibold">Checking your reset link</h1>

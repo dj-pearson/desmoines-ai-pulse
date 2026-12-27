@@ -60,7 +60,7 @@ class VersionCheckService @Inject constructor(
             _state.value = json.decodeFromString(VersionCheckResult.serializer(), body)
         } catch (error: Throwable) {
             // Fail open — leave the default non-blocking state.
-            AppLogger.network.warning("version-check failed (failing open): ${error.message}")
+            AppLogger.network.warning("version-check failed (failing open): ${SafeErrorText.describe(error)}")
         }
     }
 }

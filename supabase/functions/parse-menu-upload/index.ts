@@ -10,6 +10,7 @@ import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getAIConfig, getAnthropicApiKey, defaultModel, shapeClaudeRequest, extractClaudeText } from "../_shared/aiConfig.ts";
 import { isAdminUserId } from "../_shared/apiKeyAuth.ts";
+import { MFA_REQUIRED_BODY, mfaAssuranceSatisfied } from "../_shared/mfaAssurance.ts";
 import { normalizeDietaryTags } from "../_shared/menu/menuNormalize.ts";
 import { serviceKey } from "../_shared/supabaseKeys.ts";
 
@@ -213,6 +214,13 @@ serve(async (req) => {
     if (!(await isAdminUserId(supabase, user.id, 'parse-menu-upload'))) {
       return new Response(
         JSON.stringify({ error: 'Admin access required' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    // WEB-AUTH-013: a password alone is not an admin once two-step is on.
+    if (!mfaAssuranceSatisfied(token, user)) {
+      return new Response(
+        JSON.stringify(MFA_REQUIRED_BODY),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }

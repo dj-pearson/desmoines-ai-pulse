@@ -7,6 +7,7 @@ import SwiftUI
 /// IOS-DISCOVER-2026-002.
 struct ForYouRail: View {
     @State private var service = ForYouService.shared
+    @State private var auth = AuthService.shared
 
     /// The first refresh has finished, so an empty list means "nothing to
     /// show" rather than "not asked yet".
@@ -26,7 +27,8 @@ struct ForYouRail: View {
         .navigationDestination(for: ForYouService.Recommendation.self) { rec in
             ForYouRecommendationDetailView(recommendation: rec)
         }
-        .task {
+        // Again when someone signs in or out: the list is theirs.
+        .task(id: auth.isAuthenticated) {
             await service.refresh()
             hasLoaded = true
         }

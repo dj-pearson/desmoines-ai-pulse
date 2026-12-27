@@ -13,7 +13,6 @@ struct SettingsView: View {
 
     @State private var auth = AuthService.shared
     @State private var storeKit = StoreKitService.shared
-    @State private var biometric = BiometricAuthService.shared
     @State private var notifications = LocalNotificationService.shared
     /// Held as @State so `$consent.x` bindings observe the service; the old
     /// Binding(get:set:) closures read UserDefaults and never redrew
@@ -96,27 +95,11 @@ struct SettingsView: View {
                         }
                     }
 
-                    // Shown when enabled even if biometrics went away (e.g. Face
-                    // ID was reset), so the user can still turn it off
-                    // (IOS-DD-ACCOUNT-05).
-                    if biometric.isAvailable || biometric.isEnabled {
-                        Section("Security") {
-                            Toggle(isOn: Binding(
-                                get: { biometric.isEnabled },
-                                set: { newValue in
-                                    Task {
-                                        if newValue {
-                                            _ = await biometric.enable()
-                                        } else {
-                                            biometric.disable()
-                                        }
-                                    }
-                                }
-                            )) {
-                                Label(biometric.biometricName, systemImage: biometric.biometricIcon)
-                            }
-                            .accessibilityLabel("Sign in with \(biometric.biometricName)")
-                            .accessibilityHint(biometric.isEnabled ? "Currently enabled" : "Currently disabled")
+                    Section {
+                        NavigationLink {
+                            AccountSecurityView()
+                        } label: {
+                            Label("Account Security", systemImage: "lock.shield")
                         }
                     }
                 }
@@ -191,9 +174,9 @@ struct SettingsView: View {
                         Label("Website", systemImage: "safari")
                     }
 
-                    Link(destination: URL(string: "mailto:\(Config.supportEmail)")!) {
-                        Label("Contact Support", systemImage: "envelope")
-                    }
+                    ContactSupportRow()
+
+                    SupportRequestsLink()
 
                     NavigationLink {
                         WebViewPage(
@@ -233,6 +216,8 @@ struct SettingsView: View {
                 } footer: {
                     Text("Help improve the app with anonymous usage and ad-performance analytics. You can turn this off anytime.")
                 }
+
+                locationSection
 
                 // Data & Privacy section (authenticated users only)
                 if auth.isAuthenticated {
@@ -344,21 +329,23 @@ struct SettingsView: View {
         }
     }
 
+    /// Shown signed out too: Surprise Me works for guests, and the switch has
+    /// to be findable before someone signs in to use the assistant.
+    private var locationSection: some View {
+        Section {
+            Toggle(isOn: $consent.locationConsent) {
+                Label("Location Data", systemImage: "location")
+            }
+        } footer: {
+            Text("When on, your approximate location goes with questions to the assistant and with Surprise Me picks, so they can answer \"near me\". The map is separate: when iOS allows location, it asks our server for places around a position rounded to about half a mile. Change that in iOS Settings.")
+        }
+    }
+
     // MARK: - Signed-in sections
 
     /// Split out of `body` to keep its type-check time down.
     @ViewBuilder
     private var signedInPrivacySections: some View {
-        Section {
-            Toggle(isOn: $consent.locationConsent) {
-                Label("Location Data", systemImage: "location")
-            }
-        } header: {
-            Text("Privacy & Data")
-        } footer: {
-            Text("Controls whether your location is sent to our weather provider. Location access itself is set in iOS Settings.")
-        }
-
         // The digest preference the server actually reads
         // (user_email_preferences), replacing a device-only
         // "Email Communications" switch (IOS-DD-ACCOUNT-10).
@@ -426,10 +413,13 @@ struct SettingsView: View {
                 Label("Personalized Suggestions", systemImage: "sparkles")
             }
             .disabled(personalization.enabled == nil)
+
+            TasteSignalsLink(editInterests: { dismiss() })
         } footer: {
             Text("Rank For You from the events you swipe and save. When off, you see what's trending. Also controllable on the website.")
         }
         .task { await personalization.load() }
+        .task { await TasteSignalsService.shared.checkAvailability() }
 
         Section {
             Button {
@@ -611,7 +601,7 @@ struct SettingsView: View {
                 dismiss()
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = AccountDeletionService.message(for: error)
             lastDeletionError = error as? AccountDeletionService.DeletionError
         }
 

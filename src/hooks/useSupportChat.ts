@@ -15,6 +15,8 @@ interface ChatResponse {
   reply?: string;
   sources?: string[];
   escalated?: boolean;
+  /** No ticket yet: a signed-out person has to leave an address first. */
+  needsEmail?: boolean;
   ticketId?: string | null;
   error?: string;
 }
@@ -23,21 +25,32 @@ interface ChatResponse {
  * In-app support chat wired to the CS first-responder (AOS-CS-006). Grounded KB
  * answers; unresolved chats or a human request escalate to a ticket.
  */
-export function useSupportChat() {
+export function useSupportChat(onTicketOpened?: () => void) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [ticketId, setTicketId] = useState<string | null>(null);
+  const [needsEmail, setNeedsEmail] = useState(false);
+  // Kept for the rest of the conversation, so nobody is asked twice.
+  const [contactEmail, setContactEmail] = useState<string | undefined>();
 
-  const call = useCallback(async (history: ChatMessage[], talkToHuman = false) => {
+  const call = useCallback(async (history: ChatMessage[], talkToHuman = false, email?: string) => {
     setLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke("support-chat", {
-        body: { messages: history.map((m) => ({ role: m.role, content: m.content })), talkToHuman },
+        body: {
+          messages: history.map((m) => ({ role: m.role, content: m.content })),
+          talkToHuman,
+          ...(email ? { contactEmail: email } : {}),
+        },
       });
       if (error) throw error;
       const res = data as ChatResponse;
       if (res.error) throw new Error(res.error);
-      if (res.ticketId) setTicketId(res.ticketId);
+      setNeedsEmail(res.needsEmail === true);
+      if (res.ticketId) {
+        setTicketId(res.ticketId);
+        onTicketOpened?.();
+      }
       const assistant: ChatMessage = {
         role: "assistant",
         content: res.reply ?? "Sorry, I couldn't respond just now.",
@@ -57,7 +70,7 @@ export function useSupportChat() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [onTicketOpened]);
 
   const send = useCallback(
     async (text: string) => {
@@ -66,15 +79,29 @@ export function useSupportChat() {
       const userMsg: ChatMessage = { role: "user", content: trimmed };
       const next = [...messages, userMsg];
       setMessages(next);
-      await call(next);
+      await call(next, false, contactEmail);
     },
-    [messages, loading, call],
+    [messages, loading, call, contactEmail],
   );
 
   const talkToHuman = useCallback(async () => {
     if (loading) return;
-    await call(messages, true);
-  }, [messages, loading, call]);
+    await call(messages, true, contactEmail);
+  }, [messages, loading, call, contactEmail]);
 
-  return { messages, loading, ticketId, send, talkToHuman };
+  /**
+   * Resend with the address. As "talk to a human", because by now either they
+   * asked for one or the assistant could not answer; asking it again would
+   * cost another model call to reach the same place.
+   */
+  const leaveEmail = useCallback(
+    async (email: string) => {
+      if (loading) return;
+      setContactEmail(email);
+      await call(messages, true, email);
+    },
+    [messages, loading, call],
+  );
+
+  return { messages, loading, ticketId, needsEmail, send, talkToHuman, leaveEmail };
 }

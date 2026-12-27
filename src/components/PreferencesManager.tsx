@@ -3,6 +3,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useProfile } from "@/hooks/useProfile";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { TasteSignals } from "@/components/account/TasteSignals";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -257,6 +258,9 @@ export default function PreferencesManager() {
         <Button onClick={handleSave} disabled={isUpdating || !dirty}>
           {isUpdating ? "Saving..." : "Save Preferences"}
         </Button>
+
+        {/* The stored answer, not an unsaved flip: it says what is in use now. */}
+        <TasteSignals suggestionsOn={storedRecommendations} />
       </CardContent>
     </Card>
   );

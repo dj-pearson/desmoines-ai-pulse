@@ -88,6 +88,18 @@ describe('useForYouRail honours the personalized-suggestions switch', () => {
     expect(requested).toEqual(['swipe_interactions', 'get_personalized_recommendations_v2']);
   });
 
+  it('opted in with every signal removed: v2 has nothing to rank, so trending', async () => {
+    profileState = { profile: { communication_preferences: { event_recommendations: true } }, isLoading: false };
+    const personalized = answer;
+    answer = (name) =>
+      name === 'get_personalized_recommendations_v2' ? { data: [], error: null } : personalized(name);
+    const { result } = await renderRail();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.source).toBe('trending');
+    expect(result.current.recommendations.map((r) => r.id)).toEqual(['a']);
+  });
+
   it('switched off: trending rows, and the swipe history is never read', async () => {
     profileState = { profile: { communication_preferences: { event_recommendations: false } }, isLoading: false };
     const { result } = await renderRail();

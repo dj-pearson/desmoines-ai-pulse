@@ -116,7 +116,7 @@ class SwipeInteractionService @Inject constructor(
                 else prefs[pendingKey] = json.encodeToString(pendingListSerializer, remaining)
             }
         }.onFailure {
-            AppLogger.network.warning("swipe flush failed: ${it.message}")
+            AppLogger.network.warning("swipe flush failed: ${SafeErrorText.describe(it)}")
         }
     }
 

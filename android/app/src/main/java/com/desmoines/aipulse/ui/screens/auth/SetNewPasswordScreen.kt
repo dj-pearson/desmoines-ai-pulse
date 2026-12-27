@@ -5,22 +5,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,25 +19,22 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.desmoines.aipulse.ui.components.BrandPrimaryButton
+import com.desmoines.aipulse.ui.components.account.InlineError
+import com.desmoines.aipulse.ui.components.account.PasswordChecklist
+import com.desmoines.aipulse.ui.components.account.PasswordField
 import com.desmoines.aipulse.ui.theme.Dimens
+import com.desmoines.aipulse.util.PasswordRules
 
 /**
  * Choose a new password after opening a reset link (AND-OVH-006). Mirrors iOS
@@ -64,32 +52,26 @@ fun SetNewPasswordScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
 
-    var password by rememberSaveable { mutableStateOf("") }
-    var confirmation by rememberSaveable { mutableStateOf("") }
-    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    val password by viewModel.password.collectAsStateWithLifecycle()
+    val confirmation by viewModel.confirmation.collectAsStateWithLifecycle()
+    val autofillManager = LocalAutofillManager.current
 
     BackHandler(enabled = true) { /* intentionally no-op: set a password or sign out */ }
 
     LaunchedEffect(state.exit) {
         when (state.exit) {
-            SetNewPasswordViewModel.Exit.PASSWORD_SET -> onPasswordSet()
+            SetNewPasswordViewModel.Exit.PASSWORD_SET -> {
+                autofillManager?.commit()
+                onPasswordSet()
+            }
             SetNewPasswordViewModel.Exit.SIGNED_OUT -> onSignedOut()
             null -> Unit
         }
     }
 
-    // Inline hint once both fields have something in them; the server's answer
-    // (and a tap on Save with a bad pair) arrives through state.errorMessage.
-    val hint = if (password.isNotEmpty() && confirmation.isNotEmpty()) {
-        SetNewPasswordViewModel.validationMessage(password, confirmation)
-    } else {
-        null
-    }
-    val message = state.errorMessage ?: hint
-
     val save = {
         focusManager.clearFocus()
-        viewModel.save(password, confirmation)
+        viewModel.save()
     }
 
     Scaffold(
@@ -115,70 +97,33 @@ fun SetNewPasswordScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            OutlinedTextField(
+            PasswordField(
                 value = password,
-                onValueChange = {
-                    password = it
-                    viewModel.clearError()
-                },
-                label = { Text("New password") },
-                singleLine = true,
-                visualTransformation = if (passwordVisible) VisualTransformation.None
-                else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                        Icon(
-                            if (passwordVisible) Icons.Filled.VisibilityOff
-                            else Icons.Filled.Visibility,
-                            contentDescription = if (passwordVisible) "Hide password" else "Show password",
-                        )
-                    }
-                },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Next,
-                ),
-                keyboardActions = KeyboardActions(
-                    onNext = { focusManager.moveFocus(FocusDirection.Next) },
-                ),
-                shape = RoundedCornerShape(Dimens.CardCornerRadius),
-                modifier = Modifier.fillMaxWidth(),
+                onValueChange = viewModel::setPassword,
+                label = "New password",
+                contentType = ContentType.NewPassword,
+                keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
             )
-
-            OutlinedTextField(
+            PasswordChecklist(password)
+            PasswordField(
                 value = confirmation,
-                onValueChange = {
-                    confirmation = it
-                    viewModel.clearError()
-                },
-                label = { Text("Confirm new password") },
-                singleLine = true,
-                visualTransformation = if (passwordVisible) VisualTransformation.None
-                else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Done,
-                ),
+                onValueChange = viewModel::setConfirmation,
+                label = "Confirm new password",
+                contentType = ContentType.NewPassword,
+                imeAction = ImeAction.Done,
                 keyboardActions = KeyboardActions(onDone = { save() }),
-                shape = RoundedCornerShape(Dimens.CardCornerRadius),
-                modifier = Modifier.fillMaxWidth(),
+                supportingError = PasswordRules.MISMATCH_MESSAGE
+                    .takeIf { confirmation.isNotEmpty() && confirmation != password },
             )
 
-            if (message != null) {
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
+            state.errorMessage?.let { InlineError(it) }
 
             Spacer(modifier = Modifier.height(Dimens.SpacingSm))
 
             BrandPrimaryButton(
                 onClick = save,
                 isLoading = state.isSaving,
-                enabled = !state.isSaving,
+                enabled = !state.isSaving && PasswordRules.problem(password, confirmation) == null,
                 text = "Save password",
             )
 

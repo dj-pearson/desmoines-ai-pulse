@@ -80,3 +80,9 @@ export function mfaAssuranceSatisfied(
   if (!hasVerifiedFactor(user)) return true;
   return !!token && readAalClaim(token) === 'aal2';
 }
+
+/** The 403 body for a caller mfaAssuranceSatisfied refuses. */
+export const MFA_REQUIRED_BODY = {
+  error: 'This needs your two-step code. Sign out, sign in again and enter the code from your authenticator app.',
+  code: 'MFA_REQUIRED',
+} as const;

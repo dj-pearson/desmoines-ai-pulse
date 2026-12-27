@@ -199,7 +199,7 @@ class EventDetailViewModel @Inject constructor(
                 tier = billingService.currentTier.value,
             )
                 .onSuccess { _isFavorited.value = it }
-                .onFailure { _favoriteError.value = it.message }
+                .onFailure { _favoriteError.value = it.userMessage("Couldn't update your saved events. Try again.") }
         }
     }
 

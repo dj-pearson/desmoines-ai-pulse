@@ -24,6 +24,8 @@ final class InterestPreferences {
         set { defaults.set(InterestCatalog.normalize(newValue), forKey: Self.key) }
     }
 
+    func clear() { defaults.removeObject(forKey: Self.key) }
+
     /// The profile's interests when it has any (they are the user's latest
     /// word, possibly edited on the web), otherwise the device picks.
     func effectiveInterests(profile: UserProfile?) -> [String] {

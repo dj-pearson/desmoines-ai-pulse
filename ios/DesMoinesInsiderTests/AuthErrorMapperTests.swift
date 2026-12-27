@@ -28,11 +28,20 @@ final class AuthErrorMapperTests: XCTestCase {
         XCTAssertEqual(AuthErrorMapper.classify(URLError(.notConnectedToInternet)), .network)
     }
 
+    /// The raw text of a password refusal used to reach the user in an alert.
+    func testPasswordRefusals() {
+        XCTAssertEqual(AuthErrorMapper.classify(error("weak_password")), .weakPassword)
+        XCTAssertEqual(AuthErrorMapper.classify(error("Password should contain at least one character of each")), .weakPassword)
+        XCTAssertEqual(AuthErrorMapper.classify(error("same_password")), .samePassword)
+        XCTAssertEqual(AuthErrorMapper.classify(error("reauthentication_not_valid")), .badReauthenticationCode)
+        XCTAssertFalse(AuthErrorMapper.message(for: .weakPassword, mode: .signUp).contains("character of each"))
+    }
+
     func testOtherPassesTheTextThrough() {
-        XCTAssertEqual(AuthErrorMapper.classify(error("Password should contain a symbol")), .other("Password should contain a symbol"))
+        XCTAssertEqual(AuthErrorMapper.classify(error("Database error saving new user")), .other("Database error saving new user"))
         XCTAssertEqual(
-            AuthErrorMapper.message(for: .other("Password should contain a symbol"), mode: .signUp),
-            "Password should contain a symbol"
+            AuthErrorMapper.message(for: .other("Database error saving new user"), mode: .signUp),
+            "Database error saving new user"
         )
     }
 

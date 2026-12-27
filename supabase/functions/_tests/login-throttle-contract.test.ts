@@ -12,12 +12,13 @@
  *                          deleted every row for an address, so a brute-forcer
  *                          reset their own counter between batches.
  *
- * These are source-level assertions rather than live calls, because the thing
+ * Most are source-level assertions rather than live calls, because the thing
  * that must not come back is a code path, and there is no database here to
  * point a live call at. Each one names the specific line that was the bug.
  */
 
-import { assert, assertFalse } from 'jsr:@std/assert@1';
+import { assert, assertEquals, assertFalse } from 'jsr:@std/assert@1';
+import { decideLockout, LOCKOUT_WINDOW_MS, type LoginAttempt } from '../_shared/loginThrottle.ts';
 
 const REPO = new URL('../../../', import.meta.url);
 const read = (rel: string) => Deno.readTextFile(new URL(rel, REPO));
@@ -29,10 +30,6 @@ Deno.test('a stranger cannot lock out an address they do not own', async () => {
   const src = await read(FN);
 
   // The lock must not be reachable by naming an address in the request body.
-  assert(
-    /const emailLocked = false;/.test(src),
-    'the email-keyed lock must not fire: it is the victim-lockout primitive',
-  );
   assertFalse(
     /const emailLocked = emailCount >= EMAIL_MAX_ATTEMPTS/.test(src),
     'the old email-keyed lock must be gone, not merely raised',
@@ -40,8 +37,84 @@ Deno.test('a stranger cannot lock out an address they do not own', async () => {
 
   // What is left has to key on something the caller cannot choose.
   assert(/cf-connecting-ip/.test(src), 'the surviving key comes from the request headers');
-  assert(/const ipLocked = ipCount >= IP_MAX_ATTEMPTS;/.test(src));
-  assert(/if \(ipLocked\) \{/.test(src), 'only the IP signal may gate');
+  assert(
+    /decideLockout\(\(ipRes\.data \?\? \[\]\) as LoginAttempt\[\], normalizedEmail, now\)/.test(src),
+    'only rows read by client_ip may reach the decision',
+  );
+  assert(
+    /\.select\('email, attempted_at'\)\s*\.eq\('client_ip', clientIp\)/.test(src),
+    'and that read is keyed on the IP',
+  );
+  assert(/if \(decision\.scope\) \{/.test(src), 'only that decision may gate');
+  assert(/clientIp !== 'unknown'\s*\?/.test(src), 'an unknown IP reads no rows, so it cannot lock');
+  assertFalse(/allowed: false/.test(src.slice(0, src.indexOf('if (decision.scope)'))));
+});
+
+// --- the rules themselves --------------------------------------------------
+
+const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
+/** One failure `minutesAgo` before NOW. */
+const failure = (email: string, minutesAgo: number): LoginAttempt => ({
+  email,
+  attempted_at: new Date(NOW - minutesAgo * 60_000).toISOString(),
+});
+const repeat = (n: number, make: (i: number) => LoginAttempt) => Array.from({ length: n }, (_, i) => make(i));
+
+Deno.test('five failures for one address from one IP pause that address there', () => {
+  const rows = repeat(5, (i) => failure('a@example.com', i));
+  assertEquals(decideLockout(rows, 'a@example.com', NOW).scope, 'account');
+  assertEquals(decideLockout(rows.slice(1), 'a@example.com', NOW).scope, null, 'four do not');
+  assertEquals(decideLockout(rows, 'b@example.com', NOW).scope, null, 'the next person at the library is not affected');
+});
+
+Deno.test('five failures over five addresses on one IP pause nobody; thirty do', () => {
+  const spread = (n: number) => repeat(n, (i) => failure(`p${i}@example.com`, i / 10));
+  assertEquals(decideLockout(spread(5), 'p0@example.com', NOW).scope, null);
+  assertEquals(decideLockout(spread(29), 'p0@example.com', NOW).scope, null);
+  assertEquals(decideLockout(spread(30), 'new@example.com', NOW).scope, 'network');
+});
+
+Deno.test('an address alone never pauses anything', () => {
+  // A hundred failures reported from other connections never reach the
+  // decision: it is given this IP's rows only (asserted on the source above).
+  assertEquals(decideLockout([], 'victim@example.com', NOW), {
+    scope: null,
+    lockoutSeconds: 0,
+    accountCount: 0,
+    ipCount: 0,
+  });
+});
+
+Deno.test('the countdown is the time actually left', () => {
+  for (const rows of [
+    repeat(5, (i) => failure('a@example.com', 2 * i + 1)),
+    repeat(9, (i) => failure('a@example.com', 1.5 * i)),
+    repeat(31, (i) => failure(`p${i}@example.com`, i / 3)),
+  ]) {
+    const { scope, lockoutSeconds } = decideLockout(rows, 'a@example.com', NOW);
+    assert(scope !== null && lockoutSeconds > 0 && lockoutSeconds * 1000 <= LOCKOUT_WINDOW_MS);
+    // Open once it runs out, and still closed a second before.
+    assertEquals(decideLockout(rows, 'a@example.com', NOW + lockoutSeconds * 1000).scope, null);
+    assertEquals(decideLockout(rows, 'a@example.com', NOW + (lockoutSeconds - 1) * 1000).scope, scope);
+  }
+});
+
+Deno.test('a lockout is logged under an event type the table accepts', async () => {
+  const src = await read(FN);
+  const constraint = await read('supabase/migrations/20261005000001_role_assignment_precedence.sql');
+  const allowed = constraint.slice(constraint.indexOf('CHECK (event_type IN ('));
+  const used = [...src.matchAll(/event_type: '([a-z_]+)'/g)].map((m) => m[1]);
+  assert(used.length > 0);
+  for (const t of used) assert(allowed.includes(`'${t}'`), `${t} is refused by the CHECK`);
+});
+
+Deno.test('the security email belongs to the account rule alone', async () => {
+  const src = await read(FN);
+  assert(/notifyOwner: crossedAccount,/.test(src));
+  assert(/if \(!ctx\.notifyOwner\) return;/.test(src));
+  assert(/LOCKOUT_EMAIL_GAP_MS/.test(src.slice(src.indexOf('if (!ctx.notifyOwner) return;'))), 'at most one a day');
+  // The page can only be reached by the network rule if its calls get through.
+  assert(/max: 4 \* IP_MAX_ATTEMPTS/.test(src), 'the endpoint limit must sit above the network rule');
 });
 
 Deno.test('clearing a lockout requires a session a correct password produced', async () => {

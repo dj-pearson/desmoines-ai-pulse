@@ -26,7 +26,8 @@
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
-import { requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
+import { isAdminUserId, requireAdminOrApiKey } from '../_shared/apiKeyAuth.ts';
+import { MFA_REQUIRED_BODY, mfaAssuranceSatisfied } from '../_shared/mfaAssurance.ts';
 import { isInternalRequest } from '../_shared/callerKind.ts';
 import { checkRateLimitPersistent } from '../_shared/rateLimit.ts';
 import { runJob } from '../_shared/jobRunner.ts';
@@ -362,11 +363,12 @@ Deno.serve(async (req) => {
     if (!ownerRow) return json({ error: 'Content not found' }, 404, corsHeaders);
 
     if (ownerRow.user_id !== uid) {
-      const { data: roleRow, error: roleError } = await supabase.from('user_roles').select('role').eq('user_id', uid).maybeSingle();
-      if (roleError) console.warn(`[moderate-content] user_roles read failed for ${uid}: ${roleError.message}`);
-      if (!roleRow || !['admin', 'root_admin'].includes(roleRow.role)) {
+      // Logs its own reason when it says no, a failed role read included.
+      if (!(await isAdminUserId(supabase, uid, 'moderate-content'))) {
         return json({ error: 'Not authorized for this content' }, 403, corsHeaders);
       }
+      // WEB-AUTH-013: a password alone is not an admin once two-step is on.
+      if (!mfaAssuranceSatisfied(bearer, userRes.user)) return json(MFA_REQUIRED_BODY, 403, corsHeaders);
     }
     // Bound Claude cost per user.
     const rl = await checkRateLimitPersistent(req, { endpoint: 'moderate-content', userId: uid, windowMs: 60_000, max: 20 });

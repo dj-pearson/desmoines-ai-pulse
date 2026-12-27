@@ -548,6 +548,12 @@ minimum_password_length = 8
 password_requirements = "lower_upper_letters_digits_symbols"
 
 [auth.email]
+# updateUser({ password }) needs the code reauthenticate() emails. With this off
+# GoTrue ignores the code, so "change password" on the web and in both apps asks
+# for one and nobody checks it. GoTrue still skips the check for a session less
+# than 24 hours old. Like the rest of this file it reaches the hosted project
+# only through the dashboard or `supabase config push`.
+secure_password_change = true
 # A new account cannot sign in until the address is confirmed. AuthVerified and
 # the "check your email" step in Auth.tsx assume this.
 enable_confirmations = true

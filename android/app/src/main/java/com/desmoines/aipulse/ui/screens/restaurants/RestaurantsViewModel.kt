@@ -23,6 +23,7 @@ import com.desmoines.aipulse.util.HoursTrust
 import com.desmoines.aipulse.util.LocationService
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.onReconnect
 import com.desmoines.aipulse.util.suspendRunCatching
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -207,7 +208,7 @@ class RestaurantsViewModel @Inject constructor(
         when {
             response == null -> {
                 val error = result.exceptionOrNull()
-                AppLogger.ui.error("fetchRestaurants failed: ${error?.message}", error)
+                AppLogger.ui.error("fetchRestaurants failed: ${error?.let(SafeErrorText::describe)}", error)
                 // The rows on screen answer other filters; scrolling must not
                 // add this query's second page to them.
                 if (!sameList) _uiState.update { it.copy(hasMore = false) }
@@ -258,7 +259,7 @@ class RestaurantsViewModel @Inject constructor(
             val response = result.getOrNull()
             if (response == null) {
                 val error = result.exceptionOrNull()
-                AppLogger.ui.error("fetchRestaurants page failed: ${error?.message}", error)
+                AppLogger.ui.error("fetchRestaurants page failed: ${error?.let(SafeErrorText::describe)}", error)
                 nextPageFailed = true
                 _uiState.update { it.copy(errorMessage = NEXT_PAGE_FAILED) }
                 return false

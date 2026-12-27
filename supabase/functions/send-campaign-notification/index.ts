@@ -29,6 +29,7 @@ import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts"
 import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { sendCampaignEmail } from "../_shared/campaignNotificationEmail.ts";
 import { isAdminUserId, listAdminUserIds } from "../_shared/apiKeyAuth.ts";
+import { mfaAssuranceSatisfied } from "../_shared/mfaAssurance.ts";
 import { decideNotification, planNotification } from "./decision.ts";
 import { serviceKey } from "../_shared/supabaseKeys.ts";
 
@@ -82,7 +83,10 @@ serve(async (req) => {
         // WEB-SEC-023: was profiles.role keyed by the row PK - a column not in
         // the schema, so isAdmin was always false and admins were treated as
         // ordinary users. isAdminUserId is the one shared definition.
-        isAdmin = await isAdminUserId(supabase, userId, "send-campaign-notification");
+        // WEB-AUTH-013: an admin who owes a two-step code gets no more than any
+        // other signed-in user, so a campaign owner can still send their own.
+        isAdmin = mfaAssuranceSatisfied(token, user)
+          && await isAdminUserId(supabase, userId, "send-campaign-notification");
       }
     }
 

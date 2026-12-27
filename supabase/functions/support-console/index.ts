@@ -5,7 +5,7 @@
  *
  * support-console (AOS-CS-008) — the human tier-2/3 ticket workspace backend.
  * Actions: list (filters), thread (full thread + user context), suggest_reply
- * (KB-grounded AI draft), send_reply (audited, updates status), assign,
+ * (KB-grounded AI draft), send_reply (saved, emailed, audited), assign,
  * add_note (internal), merge (duplicate), canned (library).
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -16,6 +16,7 @@ import { retrieveKb } from "../_shared/kbRetrieve.ts";
 import { getAIConfig, getAnthropicApiKey, defaultModel, shapeClaudeRequest } from "../_shared/aiConfig.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { serviceKey } from "../_shared/supabaseKeys.ts";
+import { sendReply } from "./sendReply.ts";
 
 const AGENT_KEY = "support-console";
 
@@ -132,17 +133,19 @@ Deno.serve(async (req) => {
       const text = String(body.body ?? "").trim();
       if (!text) return j({ error: "body required" }, 400, corsHeaders);
       const newStatus = body.status ? String(body.status) : "awaiting_user";
-      await supabase.from("support_messages").insert({ ticket_id: id, sender: "admin", body: text, metadata: { via: "console" } });
-      const patch: Record<string, unknown> = { status: newStatus, updated_at: new Date().toISOString() };
-      await supabase.from("support_tickets").update(patch).eq("id", id);
-      await writeAgentAudit(supabase, { agentKey: AGENT_KEY, actionType: "console_reply_sent", targetRef: `support_tickets:${id}`, actor: body.actorId ? String(body.actorId) : "admin", after: { status: newStatus, chars: text.length } });
-      return j({ ok: true }, 200, corsHeaders);
+      const result = await sendReply(supabase, { id, text, status: newStatus });
+      if ("error" in result.body) return j(result.body, result.status, corsHeaders);
+      await writeAgentAudit(supabase, { agentKey: AGENT_KEY, actionType: "console_reply_sent", targetRef: `support_tickets:${id}`, actor: body.actorId ? String(body.actorId) : "admin", after: { status: newStatus, chars: text.length, emailed: result.body.emailed, emailError: result.body.emailError } });
+      return j(result.body, result.status, corsHeaders);
     }
 
     if (action === "assign") {
       const id = String(body.id ?? "");
       const assignedTo = body.assignedTo ? String(body.assignedTo) : null;
-      await supabase.from("support_tickets").update({ assigned_to: assignedTo, status: assignedTo ? "assigned" : "escalated", updated_at: new Date().toISOString() }).eq("id", id);
+      // assigned_to says who has it. "assigned" is not a support_ticket_status,
+      // so writing it failed the whole update, and the error was dropped.
+      const { error: assignError } = await supabase.from("support_tickets").update({ assigned_to: assignedTo, status: "escalated", updated_at: new Date().toISOString() }).eq("id", id);
+      if (assignError) return j({ error: `The ticket was not assigned: ${assignError.message}` }, 500, corsHeaders);
       await writeAgentAudit(supabase, { agentKey: AGENT_KEY, actionType: "console_assign", targetRef: `support_tickets:${id}`, actor: body.actorId ? String(body.actorId) : "admin", after: { assignedTo } });
       return j({ ok: true }, 200, corsHeaders);
     }

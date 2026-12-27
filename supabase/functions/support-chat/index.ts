@@ -8,7 +8,8 @@
  * support-chat (AOS-CS-006) — in-app support chat wired to the first-responder.
  * Grounds replies in the KB (AOS-CS-003); when it can't resolve, or the user asks
  * for a human, it opens a support_ticket (channel in_app), attaches the full
- * transcript, and escalates to tier-2.
+ * transcript, and escalates to tier-2. A signed-out person has to leave an
+ * address first (contactEmail.ts); without one the reply carries needsEmail.
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handleCors, getCorsHeaders, isOriginAllowed } from "../_shared/cors.ts";
@@ -25,6 +26,7 @@ import { capHistory, transcriptRows, type Msg } from "./history.ts";
 import { guardAi, type QuotaClient } from "../_shared/aiQuota.ts";
 import { resolveEntitledTier } from "../_shared/entitlements.ts";
 import { serviceKey } from "../_shared/supabaseKeys.ts";
+import { NEEDS_EMAIL_REPLY, resolveContact } from "./contactEmail.ts";
 
 const AGENT_KEY = "support-chat";
 const HUMAN_RE = /\b(speak|talk|connect|escalate|transfer)\b.{0,20}\b(human|person|agent|representative|rep|someone|support team)\b|\bhuman\b.{0,10}\bplease\b/i;
@@ -86,6 +88,9 @@ const ANON_TICKET_LIMIT = {
 const ANON_TICKET_CAP_REPLY =
   "I couldn't open another ticket from this connection today. Please sign in, or send us a message through the contact form, and a person will follow up.";
 
+/** Said only once a ticket exists and there is an address to answer. */
+const FOLLOW_UP_REPLY = "A person on our team will answer, and we'll email you when they do.";
+
 /** Counts one anonymous ticket; returns the denial when the day's cap is spent, else null. */
 async function anonTicketDenied(req: Request, userId: string | null) {
   if (userId) return null;
@@ -96,16 +101,18 @@ async function anonTicketDenied(req: Request, userId: string | null) {
 async function openTicket(
   supabase: Client,
   userId: string | null,
+  contactEmail: string | null,
   history: Msg[],
   reason: string,
   serverReply?: string | null,
 ): Promise<string | null> {
   const first = history.find((m) => m.role === "user")?.content ?? "In-app support chat";
-  const { data: ticket } = await supabase
+  const { data: ticket, error } = await supabase
     .from("support_tickets")
-    .insert({ user_id: userId, channel: "in_app", subject: `In-app chat: ${first.slice(0, 80)}`, body: first, status: "escalated", category: "general" })
+    .insert({ user_id: userId, contact_email: contactEmail, channel: "in_app", subject: `In-app chat: ${first.slice(0, 80)}`, body: first, status: "escalated", category: "general" })
     .select("id")
     .single();
+  if (error) console.error(`[support-chat] ticket not opened: ${error.message}`);
   const ticketId = ticket?.id ?? null;
   if (ticketId) {
     // Attach the transcript: the user's turns, plus the reply this request
@@ -171,7 +178,11 @@ Deno.serve(async (req) => {
   // the model, so only the drafting path is metered. Denial is a 429 rather
   // than an escalation: an over-quota caller must not be able to fill the
   // ticket queue instead.
-  const wantsHumanNow = wantsHuman || HUMAN_RE.test(lastUser);
+  const contact = resolveContact(userId, body.contactEmail, lastUser);
+  const wantsHumanNow = wantsHuman || contact.emailOnlyMessage || HUMAN_RE.test(lastUser);
+  if (wantsHumanNow && contact.needsEmail) {
+    return j({ ok: true, escalated: false, ticketId: null, needsEmail: true, reply: NEEDS_EMAIL_REPLY, sources: [] }, 200, corsHeaders);
+  }
   let settleAi: ((costUsd: number) => Promise<void>) | null = null;
   if (!wantsHumanNow) {
     const tier = userId ? await resolveEntitledTier(supabase, userId) : "anon";
@@ -198,10 +209,11 @@ Deno.serve(async (req) => {
   const ledger = await runAgent(AGENT_KEY, async (ctx) => {
     // Explicit "talk to a human" (button or phrasing) → escalate immediately.
     if (wantsHumanNow) {
-      const ticketId = await openTicket(supabase, userId, history, "user requested a human");
+      const ticketId = await openTicket(supabase, userId, contact.contactEmail, history, "user requested a human");
+      if (!ticketId) throw new Error("the ticket could not be opened");
       ctx.escalated(1);
       ctx.summary("in-app chat escalated (human requested)");
-      return { escalated: true, ticketId, reply: "I've connected you with our support team — they'll follow up on this ticket. Is there anything else I can help with in the meantime?", sources: [] };
+      return { escalated: true, ticketId, reply: FOLLOW_UP_REPLY, sources: [] };
     }
 
     // Grounded retrieval + draft.
@@ -220,6 +232,11 @@ Deno.serve(async (req) => {
     }
 
     if (!d || !d.canAnswer) {
+      if (contact.needsEmail) {
+        ctx.processed(1);
+        ctx.summary("in-app chat unresolved; asked for an email address");
+        return { escalated: false, ticketId: null, needsEmail: true, reply: NEEDS_EMAIL_REPLY, sources: [] };
+      }
       // The model has already answered and been paid for, so a spent ticket
       // cap returns that answer un-escalated instead of a 429.
       if (await anonTicketDenied(req, userId)) {
@@ -230,16 +247,18 @@ Deno.serve(async (req) => {
       const ticketId = await openTicket(
         supabase,
         userId,
+        contact.contactEmail,
         history,
         !d ? "assistant unavailable" : "could not resolve from KB",
         d?.reply || null,
       );
+      if (!ticketId) throw new Error("the ticket could not be opened");
       ctx.escalated(1);
       ctx.summary("in-app chat escalated (unresolved)");
       return {
         escalated: true,
         ticketId,
-        reply: d?.reply || "I'm not fully sure on that one — I've opened a ticket so a person can help. You'll hear back soon.",
+        reply: d?.reply ? `${d.reply}\n\n${FOLLOW_UP_REPLY}` : `I'm not sure about that one. ${FOLLOW_UP_REPLY}`,
         sources: d?.sources ?? [],
       };
     }

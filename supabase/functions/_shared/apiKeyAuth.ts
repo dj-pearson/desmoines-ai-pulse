@@ -15,6 +15,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.3';
 import { classifyCaller, expectedSecrets, isMachineCaller, presentedCredentials, timingSafeEqual } from "./callerKind.ts";
 import { highestRole, isFullAdmin } from './roles.ts';
+import { MFA_REQUIRED_BODY, mfaAssuranceSatisfied } from './mfaAssurance.ts';
 import { runtimeEnvironment } from './runtimeEnvironment.ts';
 import { serviceKey as resolveServiceKey } from './supabaseKeys.ts';
 
@@ -250,6 +251,16 @@ export async function requireAdminOrApiKey(
     return new Response(
       JSON.stringify({ error: 'Invalid or expired token' }),
       { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+    );
+  }
+
+  // WEB-SEC-026: an aal1 token is what someone holding only the password has.
+  // The browser hides the console from it; this is what refuses the call. Keys
+  // returned above and never reach it.
+  if (!mfaAssuranceSatisfied(bearer, userRes.user)) {
+    return new Response(
+      JSON.stringify(MFA_REQUIRED_BODY),
+      { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   }
 

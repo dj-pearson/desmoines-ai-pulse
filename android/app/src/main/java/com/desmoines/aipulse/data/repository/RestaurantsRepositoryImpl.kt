@@ -10,6 +10,7 @@ import com.desmoines.aipulse.data.remote.RestaurantQueryBuilder
 import com.desmoines.aipulse.data.remote.RestaurantsQuery
 import com.desmoines.aipulse.data.remote.RestaurantsRemoteDataSource
 import com.desmoines.aipulse.data.remote.RestaurantsResponse
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.suspendRunCatching
 import java.time.Instant
 import javax.inject.Inject
@@ -46,7 +47,7 @@ class RestaurantsRepositoryImpl @Inject constructor(
                 cacheManager.cacheRestaurants(cacheKey, response.restaurants, totalCount = response.totalCount)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchRestaurants failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchRestaurants failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cachedRestaurants(query)?.copy(isStale = true) ?: throw error
         }
     }
@@ -67,7 +68,7 @@ class RestaurantsRepositoryImpl @Inject constructor(
             remoteDataSource.fetchRestaurant(id).also { restaurant ->
                 cacheManager.cacheRestaurants(cacheKey, listOf(restaurant))
             }
-        }.onFailure { error -> AppLogger.network.error("fetchRestaurant($id) failed: ${error.message}", error) }
+        }.onFailure { error -> AppLogger.network.error("fetchRestaurant($id) failed: ${SafeErrorText.describe(error)}", error) }
     }
 
     override suspend fun cachedRestaurant(id: String): Restaurant? =
@@ -86,7 +87,7 @@ class RestaurantsRepositoryImpl @Inject constructor(
                 cacheManager.cacheRestaurants(cacheKey, restaurants)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fuzzySearchRestaurants failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fuzzySearchRestaurants failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cacheManager.getCachedRestaurants(cacheKey, allowStale = true) ?: throw error
         }
     }
@@ -108,29 +109,29 @@ class RestaurantsRepositoryImpl @Inject constructor(
                 cacheManager.cacheRestaurants(cacheKey, restaurants)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchNearbyRestaurants failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchNearbyRestaurants failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cacheManager.getCachedRestaurants(cacheKey, allowStale = true) ?: throw error
         }
     }
 
     override suspend fun fetchDinnerCandidates(latitude: Double, longitude: Double): Result<List<Restaurant>> =
         suspendRunCatching { remoteDataSource.fetchDinnerCandidates(latitude, longitude) }
-            .onFailure { AppLogger.network.error("fetchDinnerCandidates failed: ${it.message}", it) }
+            .onFailure { AppLogger.network.error("fetchDinnerCandidates failed: ${SafeErrorText.describe(it)}", it) }
 
     override suspend fun fetchAvailableCuisines(): Result<List<String>> {
         // Cuisines are a simple list, cache with a fixed key
         return suspendRunCatching {
             remoteDataSource.fetchAvailableCuisines()
-        }.onFailure { AppLogger.network.error("fetchAvailableCuisines failed: ${it.message}", it) }
+        }.onFailure { AppLogger.network.error("fetchAvailableCuisines failed: ${SafeErrorText.describe(it)}", it) }
     }
 
     override suspend fun searchDishes(query: String, limit: Int): Result<List<DishMatch>?> =
         suspendRunCatching { remoteDataSource.searchDishes(query, limit) }
-            .onFailure { AppLogger.network.error("searchDishes failed: ${it.message}", it) }
+            .onFailure { AppLogger.network.error("searchDishes failed: ${SafeErrorText.describe(it)}", it) }
 
     override suspend fun reportClosed(restaurantId: String, note: String?): Result<Unit> =
         suspendRunCatching { remoteDataSource.reportClosed(restaurantId, note) }
-            .onFailure { AppLogger.network.error("reportClosed failed: ${it.message}", it) }
+            .onFailure { AppLogger.network.error("reportClosed failed: ${SafeErrorText.describe(it)}", it) }
 
     companion object {
         /**

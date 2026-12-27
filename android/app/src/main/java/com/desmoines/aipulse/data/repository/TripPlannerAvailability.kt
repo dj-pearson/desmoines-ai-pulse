@@ -3,6 +3,7 @@ package com.desmoines.aipulse.data.repository
 import com.desmoines.aipulse.data.remote.TripPlannerRemoteDataSource
 import com.desmoines.aipulse.data.remote.TripPlannerServerError
 import com.desmoines.aipulse.util.AppLogger
+import com.desmoines.aipulse.util.SafeErrorText
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import kotlinx.coroutines.CancellationException
@@ -109,7 +110,7 @@ class TripPlannerAvailabilityStore @Inject constructor(
                     probed = false
                     throw e
                 }
-                AppLogger.network.warning("trip_plans probe failed: ${e.message}")
+                AppLogger.network.warning("trip_plans probe failed: ${SafeErrorText.describe(e)}")
                 TripPlannerAvailability.classify(e)
             }
             // A report() that landed while the probe ran wins over Unknown.

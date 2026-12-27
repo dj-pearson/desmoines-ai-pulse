@@ -30,6 +30,7 @@ import { getAIConfig, getAnthropicApiKey, defaultModel, shapeClaudeRequest } fro
 import { anthropicCostUsd } from "../_shared/providerUsage.ts";
 import { fetchWithTimeout } from "../_shared/fetchWithTimeout.ts";
 import { crisisMessageText, detectCrisisIntent } from "../_shared/crisisSupport.ts";
+import { sendSupportReplyEmail } from "../_shared/supportReplyEmail.ts";
 import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 const AGENT_KEY = "support-responder";
@@ -175,13 +176,17 @@ Deno.serve(async (req) => {
       // that file in AC6 and its fix landed there only; this copy is the same
       // agent and had no crisis handling at all.
       if (detectCrisisIntent(question)) {
-        await supabase.from("support_messages").insert({
+        const { error: crisisError } = await supabase.from("support_messages").insert({
           ticket_id: t.id,
           sender: "agent",
           body: crisisMessageText(),
           metadata: { auto: true, crisisResources: true },
         });
-        await escalate(supabase, t, null, "crisis resources sent; needs a human", ctx);
+        // Emailed even if the row failed: getting it to them is the point. A
+        // failure goes in the reason a person reads, never in the log here.
+        const crisisMail = await sendSupportReplyEmail(supabase, t.id, crisisMessageText());
+        const reached = crisisMail.sent || !crisisError;
+        await escalate(supabase, t, null, reached ? "crisis resources sent; needs a human" : "crisis resources NOT delivered; needs a human now", ctx);
         escalated++;
         ctx.processed(1);
         continue;
@@ -234,18 +239,25 @@ Deno.serve(async (req) => {
       }
 
       // ── Auto-send (tier-1).
-      await supabase.from("support_messages").insert({
+      const { error: replyError } = await supabase.from("support_messages").insert({
         ticket_id: t.id,
         sender: "agent",
         body: withSources,
         metadata: { auto: true, topSimilarity: topSim, qualityScore: gate.score, sources: drafted.draft.sources },
       });
+      if (replyError) {
+        await escalate(supabase, t, drafted.draft, `reply could not be saved: ${replyError.message}`, ctx);
+        escalated++;
+        continue;
+      }
+      const mail = await sendSupportReplyEmail(supabase, t.id, withSources);
+      if (!mail.sent) console.warn(`[support-responder] reply not emailed for ${t.id}: ${mail.reason}`);
       await supabase.from("support_tickets").update({ status: "awaiting_user", updated_at: new Date().toISOString() }).eq("id", t.id);
       await writeAgentAudit(supabase, {
         agentKey: AGENT_KEY,
         actionType: "support_auto_reply",
         targetRef: `support_tickets:${t.id}`,
-        after: { topSimilarity: topSim, qualityScore: gate.score, sources: drafted.draft.sources },
+        after: { topSimilarity: topSim, qualityScore: gate.score, sources: drafted.draft.sources, emailed: mail.sent, emailError: mail.reason ?? null },
       });
       sent++;
       ctx.processed(1);

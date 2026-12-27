@@ -4,6 +4,7 @@ import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.util.AnalyticsService
 import com.desmoines.aipulse.util.ConsentService
 import com.desmoines.aipulse.util.OnboardingPreferences
+import com.desmoines.aipulse.util.SecondFactorGate
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,8 @@ class ProfileViewModelExportTest {
             mockk<OnboardingPreferences>(relaxed = true),
             consentService,
             mockk<AnalyticsService>(relaxed = true),
+            mockk(),
+            SecondFactorGate(),
         )
     }
 

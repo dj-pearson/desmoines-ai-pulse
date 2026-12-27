@@ -1,6 +1,7 @@
 package com.desmoines.aipulse.data.remote
 
 import com.desmoines.aipulse.util.AppLogger
+import com.desmoines.aipulse.util.SafeErrorText
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,7 +30,7 @@ object ConnectivityTest {
             AppLogger.network.info("Supabase connectivity test PASSED — successfully queried events table.")
             true
         } catch (e: Exception) {
-            AppLogger.network.error("Supabase connectivity test FAILED: ${e.message}", e)
+            AppLogger.network.error("Supabase connectivity test FAILED: ${SafeErrorText.describe(e)}", e)
             false
         }
     }

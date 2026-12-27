@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, act } from '@testing-library/react';
+import { render, act, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 /**
  * WEB-BE-032 — the MFA gate must fail CLOSED.
@@ -27,7 +28,8 @@ const makeSession = (userId = 'u1') => ({
 
 // vi.mock is hoisted above module scope, so anything its factory references has
 // to be created inside vi.hoisted rather than as a plain const.
-const { mfa, signOut } = vi.hoisted(() => ({
+const { mfa, signOut, roleReads } = vi.hoisted(() => ({
+  roleReads: vi.fn(),
   mfa: {
     getAuthenticatorAssuranceLevel: vi.fn(),
     listFactors: vi.fn(),
@@ -42,6 +44,11 @@ vi.mock('@/integrations/supabase/client', () => {
   fromChain.order = () => fromChain;
   fromChain.limit = () => fromChain;
   fromChain.maybeSingle = async () => ({ data: null, error: null });
+  // user_roles is read by awaiting the chain itself.
+  fromChain.then = (ok: (v: unknown) => unknown) => {
+    roleReads();
+    return Promise.resolve({ data: [{ role: 'admin' }], error: null }).then(ok);
+  };
   return {
   supabase: {
     auth: {
@@ -74,20 +81,28 @@ vi.mock('@/lib/safeStorage', () => ({
 
 import { supabase as supabaseMock } from '@/integrations/supabase/client';
 import { AuthProvider, useAuth } from '../AuthContext';
+import { ProtectedRoute } from '@/components/ProtectedRoute';
 
 type LoginResult = { success: boolean; requiresMFA?: boolean; error?: string };
 let doLogin: (email: string, password: string) => Promise<LoginResult>;
 
-let flags: { isAuthenticated: boolean; requiresMFA: boolean };
+let flags: {
+  isAuthenticated: boolean;
+  requiresMFA: boolean;
+  user: { id: string } | null;
+  session: unknown;
+  isAdmin: boolean;
+  isAdminLoading: boolean;
+  isLoading: boolean;
+  isPasswordRecovery: boolean;
+};
+let renders = 0;
 
 function Probe() {
-  const auth = useAuth() as unknown as {
-    login: typeof doLogin;
-    isAuthenticated: boolean;
-    requiresMFA: boolean;
-  };
+  const auth = useAuth() as unknown as typeof flags & { login: typeof doLogin };
   doLogin = auth.login;
-  flags = { isAuthenticated: auth.isAuthenticated, requiresMFA: auth.requiresMFA };
+  flags = auth;
+  renders++;
   return null;
 }
 
@@ -241,6 +256,169 @@ describe('an aal1 session with a pending factor is not authenticated (WEB-SEC-02
     await mount();
     await emit('SIGNED_IN');
 
+    expect(flags.isAuthenticated).toBe(true);
+  });
+});
+
+/**
+ * The branches that skipped the check above: a tab-focus re-emit for a user
+ * already resolved, a reload (getSession), and a recovery link. Each set
+ * isAuthenticated from the mere existence of a session, so a stolen password
+ * plus a reload opened the account.
+ */
+describe('no path admits an aal1 session that owes a code', () => {
+  const session = makeSession();
+  const PENDING = { data: { currentLevel: 'aal1', nextLevel: 'aal2' }, error: null };
+  const VERIFIED = { data: { currentLevel: 'aal2', nextLevel: 'aal2' }, error: null };
+  const NO_FACTOR = { data: { currentLevel: 'aal1', nextLevel: 'aal1' }, error: null };
+
+  async function emit(event: string, next: unknown = session) {
+    const onChange = supabaseMock.auth.onAuthStateChange as unknown as {
+      mock: { calls: Array<[(e: string, s: unknown) => void]> };
+    };
+    const cb = onChange.mock.calls[onChange.mock.calls.length - 1][0];
+    await act(async () => {
+      await cb(event, next);
+      await Promise.resolve();
+    });
+  }
+  const reloadWith = (value: unknown) =>
+    vi.mocked(supabaseMock.auth.getSession).mockResolvedValueOnce({ data: { session: value }, error: null } as never);
+
+  function expectHeldBack() {
+    expect(flags.isAuthenticated).toBe(false);
+    expect(flags.requiresMFA).toBe(true);
+    expect(flags.user).toBeNull();
+    expect(flags.session).toBeNull();
+    expect(flags.isAdmin).toBe(false);
+    expect(flags.isLoading).toBe(false);
+    expect(flags.isAdminLoading).toBe(false);
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    signOut.mockResolvedValue({ error: null });
+  });
+
+  it('a second SIGNED_IN at aal1 (tab focus) stays held back, with no role read', async () => {
+    mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(PENDING);
+    await mount();
+    await emit('SIGNED_IN');
+    await emit('SIGNED_IN');
+    expectHeldBack();
+    expect(roleReads).not.toHaveBeenCalled();
+  });
+
+  it('a reload at aal1 stays held back', async () => {
+    mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(PENDING);
+    reloadWith(session);
+    await mount();
+    expectHeldBack();
+    await emit('INITIAL_SESSION');
+    expectHeldBack();
+    expect(roleReads).not.toHaveBeenCalled();
+  });
+
+  it('a recovery link for an account with a factor owes the code and is still a recovery', async () => {
+    mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(PENDING);
+    await mount();
+    await emit('PASSWORD_RECOVERY');
+    expectHeldBack();
+    expect(flags.isPasswordRecovery).toBe(true);
+    await emit('SIGNED_IN');
+    expect(flags.isPasswordRecovery).toBe(true);
+  });
+
+  it('an accepted code signs in, keeps the recovery, and resolves the role', async () => {
+    mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(PENDING);
+    await mount();
+    await emit('PASSWORD_RECOVERY');
+    mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(VERIFIED);
+    await emit('MFA_CHALLENGE_VERIFIED', { ...session, access_token: 't2' });
+    expect(flags.isAuthenticated).toBe(true);
+    expect(flags.requiresMFA).toBe(false);
+    expect(flags.user?.id).toBe('u1');
+    expect(flags.isPasswordRecovery).toBe(true);
+    expect(flags.isAdmin).toBe(true);
+  });
+
+  it('a resolved session that comes back owing a code is held back again', async () => {
+    mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(NO_FACTOR);
+    await mount();
+    await emit('SIGNED_IN');
+    expect(flags.isAuthenticated).toBe(true);
+    mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(PENDING);
+    await emit('SIGNED_IN');
+    expectHeldBack();
+  });
+
+  it('a sign-out during the level read is not undone by it', async () => {
+    let answer: (v: unknown) => void = () => undefined;
+    mfa.getAuthenticatorAssuranceLevel.mockReturnValue(new Promise((r) => { answer = r; }));
+    await mount();
+    await emitWithoutWaiting('SIGNED_IN');
+    await emit('SIGNED_OUT', null);
+    await act(async () => { answer(NO_FACTOR); });
+    expect(flags.user).toBeNull();
+    expect(flags.isAuthenticated).toBe(false);
+  });
+
+  async function emitWithoutWaiting(event: string) {
+    const onChange = supabaseMock.auth.onAuthStateChange as unknown as {
+      mock: { calls: Array<[(e: string, s: unknown) => void]> };
+    };
+    const cb = onChange.mock.calls[onChange.mock.calls.length - 1][0];
+    await act(async () => { cb(event, session); });
+  }
+
+  function Where() {
+    const { pathname, search } = useLocation();
+    return <p>at {pathname + search}</p>;
+  }
+  async function openAdmin() {
+    await act(async () => {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter initialEntries={['/admin/content?tab=2']}>
+            <AuthProvider>
+              <Probe />
+              <Routes>
+                <Route path="/admin/content" element={<ProtectedRoute requireAdmin><p>console</p></ProtectedRoute>} />
+                <Route path="/auth" element={<Where />} />
+              </Routes>
+            </AuthProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+  }
+
+  it('ProtectedRoute sends a session that owes a code to /auth, keeping the page', async () => {
+    mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(PENDING);
+    reloadWith(session);
+    await openAdmin();
+    expect(screen.queryByText('console')).toBeNull();
+    expect(screen.getByText(`at /auth?redirect=${encodeURIComponent('/admin/content?tab=2')}`)).toBeTruthy();
+  });
+
+  it('ProtectedRoute still opens the console for an admin with no factor', async () => {
+    mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(NO_FACTOR);
+    reloadWith(session);
+    await openAdmin();
+    expect(await screen.findByText('console')).toBeTruthy();
+  });
+
+  it('counter-case: with no factor every path signs in, and a same-token re-emit changes nothing', async () => {
+    mfa.getAuthenticatorAssuranceLevel.mockResolvedValue(NO_FACTOR);
+    reloadWith(session);
+    await mount();
+    expect(flags.isAuthenticated).toBe(true);
+    await emit('INITIAL_SESSION');
+    expect(flags.isAdmin).toBe(true);
+    const before = renders;
+    await emit('SIGNED_IN');
+    // WEB-UX-008: no state change on a tab focus, so nothing re-renders.
+    expect(renders).toBe(before);
     expect(flags.isAuthenticated).toBe(true);
   });
 });

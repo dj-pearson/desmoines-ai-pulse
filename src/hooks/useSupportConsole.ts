@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { readFunctionFailure } from "@/lib/edgeFunctionFailure";
 
 export interface ConsoleTicket {
   id: string;
@@ -32,9 +33,18 @@ export interface CannedResponse {
   category: string | null;
 }
 
+export interface ConsoleActionResult {
+  ok: boolean;
+  /** send_reply only. False: the reply is saved and the person was not told. */
+  emailed?: boolean;
+  emailError?: string | null;
+  /** send_reply only: the reply saved but the ticket kept its old status. */
+  statusError?: string | null;
+}
+
 async function invoke<T>(body: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke("support-console", { body });
-  if (error) throw error;
+  if (error) throw new Error((await readFunctionFailure(error, "The support console didn't answer.")).message);
   if ((data as { error?: string })?.error) throw new Error((data as { error: string }).error);
   return data as T;
 }
@@ -79,7 +89,7 @@ export function useSuggestReply() {
 export function useConsoleAction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: Record<string, unknown>) => invoke<{ ok: boolean }>(body),
+    mutationFn: (body: Record<string, unknown>) => invoke<ConsoleActionResult>(body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["support-console-tickets"] });
       qc.invalidateQueries({ queryKey: ["support-console-thread"] });

@@ -9,6 +9,9 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -92,6 +95,16 @@ class BiometricAuthService @Inject constructor(
             }
         }
 
+    /** The phone can do it, but nobody has set up a fingerprint or face. */
+    val needsEnrollment: Boolean
+        get() = BiometricManager.from(context).canAuthenticate(BIOMETRIC_STRONG) ==
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED
+
+    private val _enabledState by lazy { MutableStateFlow(isEnabled) }
+
+    /** [isEnabled] as it changes, for the window flag that hides the app in Recents. */
+    val enabledState: StateFlow<Boolean> get() = _enabledState.asStateFlow()
+
     // MARK: - Enable / Disable
 
     /**
@@ -100,6 +113,7 @@ class BiometricAuthService @Inject constructor(
      */
     fun enable() {
         secureStorage.save(KEY_BIOMETRIC_ENABLED, "true")
+        _enabledState.value = true
         AppLogger.auth.info("Biometric auth enabled")
     }
 
@@ -108,6 +122,7 @@ class BiometricAuthService @Inject constructor(
      */
     fun disable() {
         secureStorage.delete(KEY_BIOMETRIC_ENABLED)
+        _enabledState.value = false
         AppLogger.auth.info("Biometric auth disabled")
     }
 

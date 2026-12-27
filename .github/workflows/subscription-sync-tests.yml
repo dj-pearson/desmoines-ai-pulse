@@ -302,6 +302,7 @@ jobs:
       # caller-supplied user id: anon could award any account a million XP.
       # Calls them in PGlite as anon, a signed-in user and the service role.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/definer-rpcs-caller-user-id.test.ts
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/admin-second-step.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-rankings.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-changes.test.ts
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-opening-progress.test.ts
@@ -547,7 +548,7 @@ jobs:
       # refusing to render a dashboard stops nobody. This pins the server-side
       # refusal: an admin endpoint must reject a caller who has a verified
       # factor and did not complete it.
-      - run: deno test --allow-read supabase/functions/_tests/mfa-assurance.test.ts
+      - run: deno test --allow-read --allow-env supabase/functions/_tests/mfa-assurance.test.ts
       # WEB-SEC-027 / WEB-SEC-028. Two of the three sign-in throttles took their
       # input from the caller: ten anonymous POSTs locked any address out, and
       # one more cleared the attacker's own counter. Pins both closed.
@@ -820,6 +821,11 @@ jobs:
       # support-chat is anon-callable; these caps are what bound one request's
       # input tokens.
       - run: deno test supabase/functions/support-chat/history.test.ts
+      # Support replies are emailed, a failed email is reported, a signed-out
+      # person is asked for an address, and the thread policies hold.
+      - run: deno test --allow-read --allow-env supabase/functions/_tests/support-replies.test.ts
+      # "What shapes your picks" lists exactly what the For You ranking uses.
+      - run: deno test --allow-read supabase/functions/_tests/taste-signals-contract.test.ts
       # The Ticketmaster scraper keeps source_url the real page and puts the
       # affiliate redirect in affiliate_url (plan WP6).
       - run: deno test supabase/functions/scrape-ticketmaster-events/links.test.ts

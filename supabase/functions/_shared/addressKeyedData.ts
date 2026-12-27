@@ -20,6 +20,8 @@
  * (_tests/address-keyed-data.test.ts).
  */
 
+import { readAllRows, type PageQuery } from "./pagedRead.ts";
+
 export interface AddressKeyedTable {
   /** Column holding the lowercased address. */
   emailColumn: string;
@@ -66,10 +68,15 @@ export interface Filtered<T> extends PromiseLike<QueryResult<T>> {
   eq(column: string, value: string): Filtered<T>;
 }
 
+/** A select that can be filtered, then paged by readAllRows. */
+export interface FilteredSelect extends PageQuery {
+  eq(column: string, value: string): FilteredSelect;
+}
+
 /** The slice of the Supabase client this needs. Narrow on purpose. */
 export interface AddressDataClient {
   from(table: string): {
-    select(columns: string): Filtered<Record<string, unknown>[]>;
+    select(columns: string, options: { count: "exact" }): FilteredSelect;
     delete(): Filtered<unknown>;
   };
 }
@@ -115,13 +122,16 @@ export async function readAddressKeyedData(
     const seen = new Map<string, Record<string, unknown>>();
     let failed = false;
     for (const [column, value] of filtersFor(entry, userId, address)) {
-      const { data: rows, error } = await client.from(table).select("*").eq(column, value);
+      const { rows, error, missing } = await readAllRows(() =>
+        client.from(table).select("*", { count: "exact" }).eq(column, value)
+      );
       if (error) {
         unavailable.push({ table, code: error.code, message: error.message });
         failed = true;
         break;
       }
-      for (const row of rows ?? []) seen.set(rowKey(row), row);
+      if (missing) unavailable.push({ table, code: "TRUNCATED", message: missing });
+      for (const row of rows) seen.set(rowKey(row), row);
     }
     if (!failed && seen.size > 0) data[table] = [...seen.values()];
   }

@@ -14,6 +14,7 @@ import {
   FormMessage,
   useFormField,
 } from "@/components/ui/form";
+import { lockoutReason, type LockoutScope } from "@/lib/loginLockout";
 import { SecurityUtils } from "@/lib/securityUtils";
 
 /**
@@ -62,6 +63,10 @@ interface SignInFormProps {
    * own, no reload needed (WP1 item 3).
    */
   lockoutSecondsLeft: number;
+  /** Which of the server's two limits it is; see lockoutReason. */
+  lockoutScope?: LockoutScope;
+  /** The address an "account" lock is for; any other address may still try. */
+  lockoutEmail?: string;
   /** Set when the only problem is an unconfirmed address. */
   unconfirmedEmail: string | null;
   onResendConfirmation: (email: string) => Promise<void>;
@@ -97,6 +102,8 @@ export function SignInForm({
   onSubmit,
   onForgotPassword,
   lockoutSecondsLeft,
+  lockoutScope,
+  lockoutEmail,
   unconfirmedEmail,
   onResendConfirmation,
   isResending,
@@ -109,7 +116,10 @@ export function SignInForm({
   });
 
   const isSubmitting = form.formState.isSubmitting;
-  const lockedOut = lockoutSecondsLeft > 0;
+  const typedEmail = form.watch("email").trim().toLowerCase();
+  const lockIsForAnotherEmail =
+    lockoutScope === "account" && lockoutEmail !== undefined && typedEmail !== lockoutEmail.toLowerCase();
+  const lockedOut = lockoutSecondsLeft > 0 && !lockIsForAnotherEmail;
 
   const [serverError, setServerError] = useState<SignInError | null>(null);
   const errorId = useId();
@@ -211,9 +221,16 @@ export function SignInForm({
         </Button>
 
         {lockedOut && (
-          <p className="text-sm text-muted-foreground" role="status">
-            Too many tries for this address. The button comes back when the wait is over.
-          </p>
+          <div className="text-sm text-muted-foreground" role="status">
+            <p>{lockoutReason(lockoutScope)} The button comes back when the wait is over.</p>
+            <button
+              type="button"
+              onClick={() => onForgotPassword(form.getValues("email").trim())}
+              className="inline-flex min-h-11 items-center text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+            >
+              Email me a reset link
+            </button>
+          </div>
         )}
 
         {/* WEB-AUTH-008. A sign-in that fails only because the address was

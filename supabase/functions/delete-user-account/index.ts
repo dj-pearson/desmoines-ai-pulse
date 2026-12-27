@@ -346,6 +346,10 @@ serve(async (req) => {
       );
     }
 
+    // Not gated on mfaAssuranceSatisfied: the shipped iOS and Android builds have
+    // no two-step code prompt, so a gate would block account deletion in the app,
+    // which App Review requires. It waits until MIN_SUPPORTED_APP_VERSION passes
+    // a build that has the prompt.
     const token = authHeader.replace("Bearer ", "");
     const {
       data: { user },

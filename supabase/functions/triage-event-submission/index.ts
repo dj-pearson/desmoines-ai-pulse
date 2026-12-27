@@ -21,6 +21,8 @@ import { checkRateLimitPersistent } from '../_shared/rateLimit.ts';
 import { runJob } from '../_shared/jobRunner.ts';
 import { fetchWithTimeout } from '../_shared/fetchWithTimeout.ts';
 import { isInternalRequest } from '../_shared/callerKind.ts';
+import { isAdminUserId } from '../_shared/apiKeyAuth.ts';
+import { MFA_REQUIRED_BODY, mfaAssuranceSatisfied } from '../_shared/mfaAssurance.ts';
 import { getAnthropicApiKey, extractClaudeText, buildLightweightClaudeRequest } from '../_shared/aiConfig.ts';
 // decideTriage is the tested copy in logic.ts. This file used to declare its
 // own as well, and `deno run --no-check` ran the local one, so logic.test.ts
@@ -137,10 +139,11 @@ Deno.serve(async (req) => {
     const uid = userRes?.user?.id;
     if (!uid) return json({ error: 'Invalid token' }, 401, corsHeaders);
     if (uid !== submission.user_id) {
-      const { data: roleRow } = await supabase.from('user_roles').select('role').eq('user_id', uid).maybeSingle();
-      if (!roleRow || !['admin', 'root_admin'].includes(roleRow.role)) {
+      if (!(await isAdminUserId(supabase, uid, 'triage-event-submission'))) {
         return json({ error: 'Not authorized for this submission' }, 403, corsHeaders);
       }
+      // WEB-AUTH-013: a password alone is not an admin once two-step is on.
+      if (!mfaAssuranceSatisfied(bearer, userRes.user)) return json(MFA_REQUIRED_BODY, 403, corsHeaders);
     }
     // Bound Claude cost per submitter.
     const rl = await checkRateLimitPersistent(req, { endpoint: 'triage-event-submission', userId: uid, windowMs: 60_000, max: 10 });

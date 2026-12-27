@@ -4,8 +4,10 @@ import com.desmoines.aipulse.data.model.TripPlan
 import com.desmoines.aipulse.data.model.TripPlanItem
 import com.desmoines.aipulse.data.repository.TripPlannerAvailability
 import com.desmoines.aipulse.util.Config
+import com.desmoines.aipulse.util.UserFacingError
 import com.desmoines.aipulse.util.suspendRunCatching
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.functions.functions
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
@@ -71,7 +73,9 @@ data class GenerateItineraryResponse(
 class TripPlannerServerError(
     override val message: String,
     val code: String? = null,
-) : Exception(message)
+) : Exception(message), UserFacingError {
+    override val userMessage: String get() = message
+}
 
 @Serializable
 internal data class ServerErrorBody(
@@ -147,7 +151,13 @@ class TripPlannerRemoteDataSource @Inject constructor(
                 }
             }
         }
-        val response = db().functions("generate-itinerary", body = payload)
+        val response = try {
+            db().functions("generate-itinerary", body = payload)
+        } catch (error: RestException) {
+            // supabase-kt throws for a non-2xx, so the status check below never
+            // saw the paywall or quota refusal it was written for.
+            throw tripPlannerServerError(isSuccessStatus = false, error.statusCode, error.bodyText(), json) ?: error
+        }
         val body = response.bodyAsText()
 
         // Status first. A 403 or 429 carries a structured {error, code} body that

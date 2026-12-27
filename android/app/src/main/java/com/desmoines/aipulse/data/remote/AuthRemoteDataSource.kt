@@ -2,8 +2,10 @@ package com.desmoines.aipulse.data.remote
 
 import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.util.AuthCallbackRouter
+import com.desmoines.aipulse.util.SafeErrorText
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.OtpType
+import io.github.jan.supabase.auth.SignOutScope
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.Apple
 import io.github.jan.supabase.auth.providers.Google
@@ -11,19 +13,18 @@ import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.providers.builtin.IDToken
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.serialization.json.JsonObject
 import com.desmoines.aipulse.data.model.UserProfile
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
+
 /**
  * Remote data source for authentication operations.
  *
@@ -71,37 +72,27 @@ class AuthRemoteDataSource @Inject constructor(
         }
     }
 
-    suspend fun signUp(
-        email: String,
-        password: String,
-        firstName: String?,
-        lastName: String?,
-        interests: List<String>?,
-    ): SignUpOutcome {
+    suspend fun signUp(request: SignUpRequest): SignUpOutcome {
         val client = supabaseClient ?: throw AuthException.NotConfigured
         client.auth.signUpWith(Email) {
-            this.email = email
-            this.password = password
+            this.email = request.email
+            this.password = request.password
             // handle_new_user builds the profile from this metadata when no
             // session comes back, so it carries everything the form collected.
-            this.data = buildJsonObject {
-                firstName?.let { put("first_name", it) }
-                lastName?.let { put("last_name", it) }
-                interests?.let { list -> put("interests", JsonArray(list.map(::JsonPrimitive))) }
-            }
+            this.data = request.metadata(acceptedAt = Instant.now().toString())
         }
 
         // No session is what email confirmation looks like, not a failure.
         return SignUpOutcome.resolve(
-            email = email,
+            email = request.email,
             sessionUserId = client.auth.currentUserOrNull()?.id,
         ) { userId ->
             createProfile(
                 userId = userId,
-                email = email,
-                firstName = firstName,
-                lastName = lastName,
-                interests = interests,
+                email = request.email,
+                firstName = request.firstName,
+                lastName = request.lastName,
+                interests = request.interests,
             )
         }
     }
@@ -116,9 +107,33 @@ class AuthRemoteDataSource @Inject constructor(
         client.auth.resendEmail(OtpType.Email.SIGNUP, email)
     }
 
-    suspend fun signOut() {
+    /**
+     * End the session. Always leaves this phone signed out unless the call was
+     * cancelled or the stored session could not be deleted.
+     *
+     * supabase-kt tells the server first and rethrows when that fails, which
+     * left the account open on this phone whenever there was no signal. The
+     * local session is what "sign out" means to the person holding the phone,
+     * so it goes either way. The server's copy then lives until the refresh
+     * token expires or is revoked from another device.
+     *
+     * [SignOutScope.OTHERS] keeps this session and has nothing local to fall
+     * back to, so it reports its failure.
+     */
+    suspend fun signOut(scope: SignOutScope) {
         val client = supabaseClient ?: throw AuthException.NotConfigured
-        client.auth.signOut()
+        try {
+            client.auth.signOut(scope)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            if (scope == SignOutScope.OTHERS) throw error
+            AppLogger.auth.warning(
+                "Sign-out did not reach the server, so its session may stay valid until it expires: " +
+                    SafeErrorText.describe(error)
+            )
+            client.auth.clearSession()
+        }
     }
 
     /**
@@ -133,12 +148,40 @@ class AuthRemoteDataSource @Inject constructor(
         client.auth.resetPasswordForEmail(email, redirectUrl = RECOVERY_REDIRECT_URL)
     }
 
-    /** Set a new password for the signed-in user, normally a recovery session. */
-    suspend fun updatePassword(newPassword: String) {
+    /**
+     * Set a new password for the signed-in user. A recovery session needs no
+     * [nonce]; changing it from Account security sends the code
+     * [sendPasswordCode] emailed.
+     */
+    suspend fun updatePassword(newPassword: String, nonce: String? = null) {
         val client = supabaseClient ?: throw AuthException.NotConfigured
         client.auth.updateUser {
             password = newPassword
+            if (nonce != null) this.nonce = nonce
         }
+    }
+
+    /** Email the signed-in user the six-digit code a password change needs. */
+    suspend fun sendPasswordCode() {
+        val client = supabaseClient ?: throw AuthException.NotConfigured
+        client.auth.reauthenticate()
+    }
+
+    // MARK: - Two-Step Sign-In
+
+    suspend fun startTwoStep(factorId: String): TwoStepChallenge {
+        val client = supabaseClient ?: throw AuthException.NotConfigured
+        val challenge = client.auth.mfa.createChallenge(factorId)
+        return TwoStepChallenge(
+            factorId = factorId,
+            id = challenge.id,
+            expiresAtMillis = challenge.expiresAt.toEpochMilliseconds(),
+        )
+    }
+
+    suspend fun verifyTwoStep(challenge: TwoStepChallenge, code: String) {
+        val client = supabaseClient ?: throw AuthException.NotConfigured
+        client.auth.mfa.verifyChallenge(challenge.factorId, challenge.id, code, saveSession = true)
     }
 
     // MARK: - Google Sign-In
@@ -178,20 +221,21 @@ class AuthRemoteDataSource @Inject constructor(
 
     // MARK: - Profile Management
 
+    /**
+     * The profile row, or null when the account has none. A failed read
+     * throws: it used to come back as null too, so a dropped connection looked
+     * like an empty profile and the next save wrote those blanks over the
+     * stored name, phone, location and interests.
+     */
     suspend fun fetchProfile(userId: String): UserProfile? {
-        val client = supabaseClient ?: return null
-        return try {
-            client.from("profiles")
-                .select {
-                    filter {
-                        eq("user_id", userId)
-                    }
+        val client = supabaseClient ?: throw AuthException.NotConfigured
+        return client.from("profiles")
+            .select {
+                filter {
+                    eq("user_id", userId)
                 }
-                .decodeSingle<UserProfile>()
-        } catch (e: Exception) {
-            AppLogger.auth.debug("Profile not found for user $userId: ${e.message}")
-            null
-        }
+            }
+            .decodeSingleOrNull<UserProfile>()
     }
 
     suspend fun createProfile(
@@ -212,27 +256,59 @@ class AuthRemoteDataSource @Inject constructor(
             ))
     }
 
-    suspend fun updateProfile(
-        userId: String,
-        firstName: String?,
-        lastName: String?,
-        phone: String?,
-        location: String?,
-        interests: List<String>?,
-    ) {
+    /**
+     * Write [patch] and return the row as stored. The patch holds only the
+     * columns that changed (see ProfileDraft.patchFrom), so a field this
+     * client never touched can't be overwritten.
+     *
+     * PostgREST answers 200 with no rows when the filter matched nothing or
+     * RLS hid the row, and that used to be reported as saved.
+     */
+    suspend fun updateProfile(userId: String, patch: JsonObject): UserProfile {
         val client = supabaseClient ?: throw AuthException.NotConfigured
-        client.from("profiles")
-            .update(ProfileUpdate(
-                firstName = firstName,
-                lastName = lastName,
-                phone = phone,
-                location = location,
-                interests = interests,
-            )) {
+        return client.from("profiles")
+            .update(patch) {
+                select()
                 filter {
                     eq("user_id", userId)
                 }
             }
+            .decodeSingleOrNull<UserProfile>()
+            ?: throw ProfileNotSavedException()
+    }
+
+    // MARK: - Weekly Picks Email
+
+    @Serializable
+    private data class DigestRow(
+        @SerialName("weekly_digest_enabled") val weeklyDigestEnabled: Boolean? = null,
+    )
+
+    @Serializable
+    private data class DigestUpsert(
+        @SerialName("user_id") val userId: String,
+        @SerialName("weekly_digest_enabled") val weeklyDigestEnabled: Boolean,
+    )
+
+    /**
+     * Whether the Sunday digest is on. No row means off: the sender selects
+     * rows where weekly_digest_enabled is true. A failed read throws, so it is
+     * never shown as off.
+     */
+    suspend fun fetchWeeklyDigestEnabled(userId: String): Boolean {
+        val client = supabaseClient ?: throw AuthException.NotConfigured
+        return client.from("user_email_preferences")
+            .select(Columns.list("weekly_digest_enabled")) {
+                filter { eq("user_id", userId) }
+            }
+            .decodeSingleOrNull<DigestRow>()
+            ?.weeklyDigestEnabled == true
+    }
+
+    suspend fun setWeeklyDigestEnabled(userId: String, enabled: Boolean) {
+        val client = supabaseClient ?: throw AuthException.NotConfigured
+        client.from("user_email_preferences")
+            .upsert(DigestUpsert(userId, enabled)) { onConflict = "user_id" }
     }
 
     // MARK: - Communication Preferences (WEB-LEGAL-012)
@@ -290,7 +366,27 @@ class AuthRemoteDataSource @Inject constructor(
         val granted: Boolean,
         val source: String,
         val metadata: JsonObject,
+        @SerialName("policy_version") val policyVersion: String? = null,
     )
+
+    @Serializable
+    private data class ConsentId(val id: Long)
+
+    /** Whether the account has ever recorded accepting the terms. */
+    suspend fun hasAcceptedTerms(userId: String): Boolean {
+        val client = supabaseClient ?: throw AuthException.NotConfigured
+        return client.from("consent_records")
+            .select(Columns.list("id")) {
+                filter {
+                    eq("user_id", userId)
+                    eq("consent_type", CommunicationPreferences.TERMS_CONSENT_TYPE)
+                    eq("granted", true)
+                }
+                limit(1)
+            }
+            .decodeList<ConsentId>()
+            .isNotEmpty()
+    }
 
     /**
      * Append one consent_records row for the signed-in user, as the web's
@@ -299,15 +395,23 @@ class AuthRemoteDataSource @Inject constructor(
      * caller. Throws on failure; the repository decides that a failed log does
      * not undo the setting itself.
      */
-    suspend fun recordConsent(userId: String, consentType: String, granted: Boolean) {
+    suspend fun recordConsent(
+        userId: String,
+        consentType: String,
+        granted: Boolean,
+        source: String = "profile_settings",
+        policyVersion: String? = null,
+        metadata: Map<String, JsonPrimitive> = emptyMap(),
+    ) {
         val client = supabaseClient ?: throw AuthException.NotConfigured
         client.from("consent_records").insert(
             NewConsentRecord(
                 userId = userId,
                 consentType = consentType,
                 granted = granted,
-                source = "profile_settings",
-                metadata = buildJsonObject { put("platform", "android") },
+                source = source,
+                metadata = JsonObject(metadata + ("platform" to JsonPrimitive("android"))),
+                policyVersion = policyVersion,
             )
         )
     }
@@ -327,12 +431,22 @@ class AuthRemoteDataSource @Inject constructor(
                 }
                 .decodeSingle<RoleRow>()
             return row.role == "admin" || row.role == "root_admin"
+        } catch (cancellation: CancellationException) {
+            throw cancellation
         } catch (_: Exception) {
             // user_roles lookup failed — fall through to profile check
         }
 
-        // Fallback: check profiles table
-        val profile = fetchProfile(userId)
+        // Fallback: check profiles table. Not being able to read it means not
+        // admin; fetchProfile throws for that now, and this answer must not.
+        val profile = try {
+            fetchProfile(userId)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            AppLogger.auth.warning("Role fallback read failed: ${SafeErrorText.describe(error)}")
+            null
+        }
         if (profile != null) {
             val role = profile.userRole
             return role == "admin" || role == "root_admin"
@@ -353,15 +467,6 @@ class AuthRemoteDataSource @Inject constructor(
     )
 
     @Serializable
-    private data class ProfileUpdate(
-        @SerialName("first_name") val firstName: String?,
-        @SerialName("last_name") val lastName: String?,
-        val phone: String?,
-        val location: String?,
-        val interests: List<String>?,
-    )
-
-    @Serializable
     private data class RoleRow(val role: String)
 
     companion object {
@@ -378,3 +483,9 @@ sealed class AuthException(message: String) : Exception(message) {
     data object InvalidToken : AuthException("Invalid authentication token.")
     data object NoUser : AuthException("No user session found.")
 }
+
+/** An open two-step challenge. GoTrue refuses a code for one that has expired. */
+data class TwoStepChallenge(val factorId: String, val id: String, val expiresAtMillis: Long)
+
+/** An update matched no profile row, so nothing was stored. */
+class ProfileNotSavedException : Exception("The profile update matched no row.")

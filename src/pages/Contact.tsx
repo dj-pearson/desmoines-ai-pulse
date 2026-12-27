@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useContactForm, InquiryType } from "@/hooks/useContactForm";
 import { useAuth } from "@/hooks/useAuth";
+import { useProfile } from "@/hooks/useProfile";
 import SEOHead from "@/components/SEOHead";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Mail, Phone, Send, MessageSquare, Megaphone, HelpCircle, ThumbsUp, CheckCircle } from "lucide-react";
@@ -44,19 +45,50 @@ const inquiryTypes: { value: InquiryType; label: string; icon: React.ReactNode; 
   },
 ];
 
+/**
+ * Google and Apple send full_name; email sign-up stores the two parts. Someone
+ * who added their name in Profile has it on the profile row and nowhere else.
+ */
+function accountName(
+  user: { user_metadata?: Record<string, unknown> } | null | undefined,
+  profile: { first_name: string | null; last_name: string | null } | null | undefined,
+): string {
+  const meta = user?.user_metadata ?? {};
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  const parts = (first: unknown, last: unknown) => [text(first), text(last)].filter(Boolean).join(' ');
+  return (
+    text(meta.full_name) ||
+    parts(meta.first_name, meta.last_name) ||
+    parts(profile?.first_name, profile?.last_name)
+  );
+}
+
 export default function Contact() {
   const { user } = useAuth();
+  const { profile } = useProfile();
   const { submitContactForm, loading } = useContactForm();
   const [submitted, setSubmitted] = useState(false);
 
   const [formData, setFormData] = useState({
-    name: user?.user_metadata?.full_name || '',
+    name: accountName(user, profile),
     email: user?.email || '',
     phone: '',
     subject: '',
     message: '',
     inquiry_type: 'general' as InquiryType
   });
+
+  // The session and the profile resolve after the first render. Fill in what they know
+  // then, but never over something the person has typed or cleared.
+  const touched = useRef(new Set<string>());
+  useEffect(() => {
+    if (!user) return;
+    setFormData(prev => ({
+      ...prev,
+      name: touched.current.has('name') ? prev.name : accountName(user, profile),
+      email: touched.current.has('email') ? prev.email : user.email || '',
+    }));
+  }, [user, profile]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,8 +98,9 @@ export default function Contact() {
 
     if (success) {
       setSubmitted(true);
+      touched.current.clear();
       setFormData({
-        name: user?.user_metadata?.full_name || '',
+        name: accountName(user, profile),
         email: user?.email || '',
         phone: '',
         subject: '',
@@ -78,6 +111,7 @@ export default function Contact() {
   };
 
   const handleChange = (field: string, value: string) => {
+    touched.current.add(field);
     setFormData(prev => ({ ...prev, [field]: value }));
   };
 
@@ -112,6 +146,156 @@ export default function Contact() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+              {/* Contact Form. First, so a phone does not scroll past three cards
+                  of addresses to reach it; the desktop layout keeps it on the right. */}
+              <div className="lg:order-2 lg:col-span-2">
+                <Card>
+                  <CardHeader>
+                    <CardTitle as="h2" className="flex items-center gap-2">
+                      <MessageSquare className="w-5 h-5" />
+                      Send Us a Message
+                    </CardTitle>
+                    <CardDescription>
+                      Fill out the form below and we'll get back to you as soon as possible.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    {submitted ? (
+                      <div className="text-center py-12 space-y-4">
+                        <div className="w-16 h-16 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center mx-auto">
+                          <CheckCircle className="w-8 h-8 text-green-600 dark:text-green-400" />
+                        </div>
+                        <h3 className="text-2xl font-bold">Message Sent!</h3>
+                        <p className="text-muted-foreground max-w-md mx-auto">
+                          Thank you for reaching out. We've received your message and will get back to you within 24-48 hours.
+                        </p>
+                        <Button
+                          variant="outline"
+                          onClick={() => setSubmitted(false)}
+                          className="mt-4"
+                        >
+                          Send Another Message
+                        </Button>
+                      </div>
+                    ) : (
+                      <form onSubmit={handleSubmit} className="space-y-6">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div className="space-y-2">
+                            <label htmlFor="name" className="text-sm font-medium">
+                              Name <span className="text-destructive">*</span>
+                            </label>
+                            <Input
+                              id="name"
+                              placeholder="Your name"
+                              value={formData.name}
+                              onChange={(e) => handleChange('name', e.target.value)}
+                              required
+                              autoComplete="name"
+                              aria-required="true"
+                            />
+                          </div>
+
+                          <div className="space-y-2">
+                            <label htmlFor="email" className="text-sm font-medium">
+                              Email <span className="text-destructive">*</span>
+                            </label>
+                            <Input
+                              id="email"
+                              type="email"
+                              placeholder="your@email.com"
+                              value={formData.email}
+                              onChange={(e) => handleChange('email', e.target.value)}
+                              required
+                              autoComplete="email"
+                              aria-required="true"
+                            />
+                          </div>
+
+                          <div className="space-y-2">
+                            <label htmlFor="phone" className="text-sm font-medium">
+                              Phone <span className="text-muted-foreground">(optional)</span>
+                            </label>
+                            <Input
+                              id="phone"
+                              type="tel"
+                              placeholder="(515) 555-0123"
+                              value={formData.phone}
+                              onChange={(e) => handleChange('phone', e.target.value)}
+                              autoComplete="tel"
+                            />
+                          </div>
+
+                          <div className="space-y-2">
+                            <label htmlFor="inquiry_type" className="text-sm font-medium">
+                              Inquiry Type
+                            </label>
+                            <Select
+                              value={formData.inquiry_type}
+                              onValueChange={(value) => handleChange('inquiry_type', value)}
+                            >
+                              <SelectTrigger id="inquiry_type" aria-label="Select inquiry type">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {inquiryTypes.map((type) => (
+                                  <SelectItem key={type.value} value={type.value}>
+                                    {type.label}
+                                  </SelectItem>
+                                ))}
+                                <SelectItem value="other">Other</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          <label htmlFor="subject" className="text-sm font-medium">
+                            Subject <span className="text-muted-foreground">(optional)</span>
+                          </label>
+                          <Input
+                            id="subject"
+                            placeholder="What's this about?"
+                            value={formData.subject}
+                            onChange={(e) => handleChange('subject', e.target.value)}
+                          />
+                        </div>
+
+                        <div className="space-y-2">
+                          <label htmlFor="message" className="text-sm font-medium">
+                            Message <span className="text-destructive">*</span>
+                          </label>
+                          <Textarea
+                            id="message"
+                            placeholder="Tell us what's on your mind..."
+                            value={formData.message}
+                            onChange={(e) => handleChange('message', e.target.value)}
+                            rows={6}
+                            required
+                            aria-required="true"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between">
+                          <p className="text-sm text-muted-foreground">
+                            <span className="text-destructive">*</span> Required fields
+                          </p>
+                          <Button type="submit" disabled={loading} size="lg">
+                            {loading ? (
+                              <>Sending...</>
+                            ) : (
+                              <>
+                                <Send className="w-4 h-4 mr-2" />
+                                Send Message
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+
               {/* Contact Information */}
               <div className="lg:col-span-1 space-y-6">
                 {/* Quick Contact Cards */}
@@ -289,155 +473,6 @@ export default function Contact() {
                       <CheckCircle className="w-4 h-4 inline mr-2" />
                       Subscription Plans
                     </a>
-                  </CardContent>
-                </Card>
-              </div>
-
-              {/* Contact Form */}
-              <div className="lg:col-span-2">
-                <Card>
-                  <CardHeader>
-                    <CardTitle as="h2" className="flex items-center gap-2">
-                      <MessageSquare className="w-5 h-5" />
-                      Send Us a Message
-                    </CardTitle>
-                    <CardDescription>
-                      Fill out the form below and we'll get back to you as soon as possible.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    {submitted ? (
-                      <div className="text-center py-12 space-y-4">
-                        <div className="w-16 h-16 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center mx-auto">
-                          <CheckCircle className="w-8 h-8 text-green-600 dark:text-green-400" />
-                        </div>
-                        <h3 className="text-2xl font-bold">Message Sent!</h3>
-                        <p className="text-muted-foreground max-w-md mx-auto">
-                          Thank you for reaching out. We've received your message and will get back to you within 24-48 hours.
-                        </p>
-                        <Button
-                          variant="outline"
-                          onClick={() => setSubmitted(false)}
-                          className="mt-4"
-                        >
-                          Send Another Message
-                        </Button>
-                      </div>
-                    ) : (
-                      <form onSubmit={handleSubmit} className="space-y-6">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div className="space-y-2">
-                            <label htmlFor="name" className="text-sm font-medium">
-                              Name <span className="text-destructive">*</span>
-                            </label>
-                            <Input
-                              id="name"
-                              placeholder="Your name"
-                              value={formData.name}
-                              onChange={(e) => handleChange('name', e.target.value)}
-                              required
-                              autoComplete="name"
-                              aria-required="true"
-                            />
-                          </div>
-
-                          <div className="space-y-2">
-                            <label htmlFor="email" className="text-sm font-medium">
-                              Email <span className="text-destructive">*</span>
-                            </label>
-                            <Input
-                              id="email"
-                              type="email"
-                              placeholder="your@email.com"
-                              value={formData.email}
-                              onChange={(e) => handleChange('email', e.target.value)}
-                              required
-                              autoComplete="email"
-                              aria-required="true"
-                            />
-                          </div>
-
-                          <div className="space-y-2">
-                            <label htmlFor="phone" className="text-sm font-medium">
-                              Phone <span className="text-muted-foreground">(optional)</span>
-                            </label>
-                            <Input
-                              id="phone"
-                              type="tel"
-                              placeholder="(515) 555-0123"
-                              value={formData.phone}
-                              onChange={(e) => handleChange('phone', e.target.value)}
-                              autoComplete="tel"
-                            />
-                          </div>
-
-                          <div className="space-y-2">
-                            <label htmlFor="inquiry_type" className="text-sm font-medium">
-                              Inquiry Type
-                            </label>
-                            <Select
-                              value={formData.inquiry_type}
-                              onValueChange={(value) => handleChange('inquiry_type', value)}
-                            >
-                              <SelectTrigger id="inquiry_type" aria-label="Select inquiry type">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {inquiryTypes.map((type) => (
-                                  <SelectItem key={type.value} value={type.value}>
-                                    {type.label}
-                                  </SelectItem>
-                                ))}
-                                <SelectItem value="other">Other</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </div>
-
-                        <div className="space-y-2">
-                          <label htmlFor="subject" className="text-sm font-medium">
-                            Subject <span className="text-muted-foreground">(optional)</span>
-                          </label>
-                          <Input
-                            id="subject"
-                            placeholder="What's this about?"
-                            value={formData.subject}
-                            onChange={(e) => handleChange('subject', e.target.value)}
-                          />
-                        </div>
-
-                        <div className="space-y-2">
-                          <label htmlFor="message" className="text-sm font-medium">
-                            Message <span className="text-destructive">*</span>
-                          </label>
-                          <Textarea
-                            id="message"
-                            placeholder="Tell us what's on your mind..."
-                            value={formData.message}
-                            onChange={(e) => handleChange('message', e.target.value)}
-                            rows={6}
-                            required
-                            aria-required="true"
-                          />
-                        </div>
-
-                        <div className="flex items-center justify-between">
-                          <p className="text-sm text-muted-foreground">
-                            <span className="text-destructive">*</span> Required fields
-                          </p>
-                          <Button type="submit" disabled={loading} size="lg">
-                            {loading ? (
-                              <>Sending...</>
-                            ) : (
-                              <>
-                                <Send className="w-4 h-4 mr-2" />
-                                Send Message
-                              </>
-                            )}
-                          </Button>
-                        </div>
-                      </form>
-                    )}
                   </CardContent>
                 </Card>
               </div>

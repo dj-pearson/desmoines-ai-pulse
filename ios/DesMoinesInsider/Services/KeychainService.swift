@@ -2,6 +2,13 @@ import Foundation
 import Security
 import os
 
+/// Small secrets by key. KeychainService in the app, a dictionary in tests.
+protocol SecretStoring: AnyObject {
+    @discardableResult func saveString(key: String, value: String) -> Bool
+    func loadString(key: String) -> String?
+    @discardableResult func delete(key: String) -> Bool
+}
+
 /// A lightweight Keychain wrapper for securely storing small values
 /// (tokens, credentials) using `kSecClassGenericPassword`.
 ///
@@ -11,7 +18,7 @@ import os
 /// Earlier builds used `AfterFirstUnlockThisDeviceOnly`; call
 /// `migrateAccessibilityIfNeeded()` from app launch so existing items are
 /// re-stamped with the new flag.
-final class KeychainService {
+final class KeychainService: SecretStoring {
     static let shared = KeychainService()
 
     private let service = Config.appBundleId
@@ -96,7 +103,14 @@ final class KeychainService {
 
     // MARK: - Cleanup
 
-    /// Delete all items stored by this service. Call on logout.
+    /// Deletes everything this service stored except `kept`. Call on logout.
+    func deleteAll(except kept: [String]) {
+        let saved = kept.compactMap { key in load(key: key).map { (key, $0) } }
+        deleteAll()
+        for (key, data) in saved { save(key: key, data: data) }
+    }
+
+    /// Delete all items stored by this service.
     func deleteAll() {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

@@ -16,6 +16,7 @@ import { escapeHtml } from "../_shared/escapeHtml.ts";
 import { adminAlertEmail, sendEmail } from "../_shared/email.ts";
 import { checkRateLimit } from "../_shared/rateLimit.ts";
 import { isAdminUserId } from "../_shared/apiKeyAuth.ts";
+import { mfaAssuranceSatisfied } from "../_shared/mfaAssurance.ts";
 import { isInternalRequest } from "../_shared/callerKind.ts";
 import { chooseDecisionRecipient, type SubmissionOwner } from "./recipient.ts";
 import { serviceKey } from "../_shared/supabaseKeys.ts";
@@ -146,7 +147,10 @@ serve(async (req) => {
           { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
-      callerIsAdmin = await isAdminUserId(supabase, callerId, "notify-event-submission");
+      // WEB-AUTH-013: an admin who owes a two-step code is not one here. They
+      // can still announce a submission of their own.
+      callerIsAdmin = mfaAssuranceSatisfied(bearer, userRes.user)
+        && await isAdminUserId(supabase, callerId, "notify-event-submission");
     }
 
     // THE RECIPIENT AND THE TITLE COME FROM THE DATABASE, NOT THE CALLER.

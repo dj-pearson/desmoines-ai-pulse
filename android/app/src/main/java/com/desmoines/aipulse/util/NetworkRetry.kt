@@ -71,7 +71,7 @@ object NetworkRetry {
                 val jitter = if (maxJitterMs > 0) Random.nextLong(0, maxJitterMs) else 0L
                 val totalDelay = backoff + jitter
                 AppLogger.network.warning(
-                    "Retry ${attempt + 1}/${maxAttempts - 1} after ${totalDelay}ms: ${error.message}"
+                    "Retry ${attempt + 1}/${maxAttempts - 1} after ${totalDelay}ms: ${SafeErrorText.describe(error)}"
                 )
                 delay(totalDelay)
             }

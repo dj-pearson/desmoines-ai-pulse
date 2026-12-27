@@ -134,6 +134,32 @@
     <string name="shortcut_find_events_disabled">Open the app to find events</string>
     <string name="shortcut_ask_pulse_default_query">What\'s good in Des Moines tonight?</string>
 
+    <!-- What shapes your picks -->
+    <plurals name="taste_likes">
+        <item quantity="one">%d like</item>
+        <item quantity="other">%d likes</item>
+    </plurals>
+    <plurals name="taste_boosts">
+        <item quantity="one">%d boost</item>
+        <item quantity="other">%d boosts</item>
+    </plurals>
+    <plurals name="taste_saves">
+        <item quantity="one">%d save</item>
+        <item quantity="other">%d saves</item>
+    </plurals>
+    <plurals name="taste_opens">
+        <item quantity="one">%d open</item>
+        <item quantity="other">%d opens</item>
+    </plurals>
+    <plurals name="taste_views">
+        <item quantity="one">%d view</item>
+        <item quantity="other">%d views</item>
+    </plurals>
+    <plurals name="taste_skips">
+        <item quantity="one">%d skip</item>
+        <item quantity="other">%d skips</item>
+    </plurals>
+
     <!-- Accessibility -->
     <string name="a11y_tab_format">%1$s, tab %2$d of %3$d</string>
     <string name="a11y_tab_selected">, selected</string>

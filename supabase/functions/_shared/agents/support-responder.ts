@@ -21,6 +21,7 @@ import { retrieveKb, type KbPassage } from "../kbRetrieve.ts";
 import { getAIConfig, defaultModel, shapeClaudeRequest } from "../aiConfig.ts";
 import { anthropicCostUsd } from "../providerUsage.ts";
 import { crisisMessageText, detectCrisisIntent } from "../crisisSupport.ts";
+import { sendSupportReplyEmail } from "../supportReplyEmail.ts";
 import { fetchWithTimeout } from "../fetchWithTimeout.ts";
 import type { AgentRun } from "./types.ts";
 import { serviceKey } from "../supabaseKeys.ts";
@@ -155,13 +156,17 @@ export const run: AgentRun = async (ctx, { supabase, body }) => {
     // for a human, rather than choosing between them. No model call, no KB
     // retrieval, no quality gate - the reply is static.
     if (detectCrisisIntent(question)) {
-      await supabase.from("support_messages").insert({
+      const { error: crisisError } = await supabase.from("support_messages").insert({
         ticket_id: t.id,
         sender: "agent",
         body: crisisMessageText(),
         metadata: { auto: true, crisisResources: true },
       });
-      await escalate(supabase, t, null, "crisis resources sent; needs a human", ctx);
+      // Emailed even if the row failed: getting it to them is the point. A
+      // failure goes in the reason a person reads, never in the log here.
+      const crisisMail = await sendSupportReplyEmail(supabase, t.id, crisisMessageText());
+      const reached = crisisMail.sent || !crisisError;
+      await escalate(supabase, t, null, reached ? "crisis resources sent; needs a human" : "crisis resources NOT delivered; needs a human now", ctx);
       escalated++;
       ctx.processed(1);
       continue;
@@ -214,18 +219,25 @@ export const run: AgentRun = async (ctx, { supabase, body }) => {
     }
 
     // ── Auto-send (tier-1).
-    await supabase.from("support_messages").insert({
+    const { error: replyError } = await supabase.from("support_messages").insert({
       ticket_id: t.id,
       sender: "agent",
       body: withSources,
       metadata: { auto: true, topSimilarity: topSim, qualityScore: gate.score, sources: drafted.draft.sources },
     });
+    if (replyError) {
+      await escalate(supabase, t, drafted.draft, `reply could not be saved: ${replyError.message}`, ctx);
+      escalated++;
+      continue;
+    }
+    const mail = await sendSupportReplyEmail(supabase, t.id, withSources);
+    if (!mail.sent) console.warn(`[support-responder] reply not emailed for ${t.id}: ${mail.reason}`);
     await supabase.from("support_tickets").update({ status: "awaiting_user", updated_at: new Date().toISOString() }).eq("id", t.id);
     await writeAgentAudit(supabase, {
       agentKey: AGENT_KEY,
       actionType: "support_auto_reply",
       targetRef: `support_tickets:${t.id}`,
-      after: { topSimilarity: topSim, qualityScore: gate.score, sources: drafted.draft.sources },
+      after: { topSimilarity: topSim, qualityScore: gate.score, sources: drafted.draft.sources, emailed: mail.sent, emailError: mail.reason ?? null },
     });
     sent++;
     ctx.processed(1);

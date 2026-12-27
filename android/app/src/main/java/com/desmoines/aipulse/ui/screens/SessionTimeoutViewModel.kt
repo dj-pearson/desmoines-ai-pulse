@@ -6,6 +6,7 @@ import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.util.SessionTimeoutService
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.jan.supabase.auth.SignOutScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,7 +47,8 @@ class SessionTimeoutViewModel @Inject constructor(
                 _expiredNotice.value = true
                 // AuthRepository.signOut() runs SignOutCleaner.tearDown(), which
                 // calls stopTracking() -- so this does not re-enter.
-                authRepository.signOut()
+                // This phone only: the admin's other sessions have their own timers.
+                authRepository.signOut(SignOutScope.LOCAL)
             }
         }
     }

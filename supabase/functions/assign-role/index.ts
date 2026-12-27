@@ -27,6 +27,7 @@ import {
   type Role,
   type RoleRow,
 } from '../_shared/roles.ts';
+import { MFA_REQUIRED_BODY, mfaAssuranceSatisfied } from '../_shared/mfaAssurance.ts';
 import { serviceKey as resolveServiceKey } from '../_shared/supabaseKeys.ts';
 
 const VALID_ROLES: readonly Role[] = ROLE_PRECEDENCE;
@@ -70,6 +71,8 @@ serve(async (req) => {
 
   const { data: callerRes, error: callerErr } = await admin.auth.getUser(bearer);
   if (callerErr || !callerRes?.user) return json({ error: 'Invalid or expired token' }, 401, corsHeaders);
+  // An aal1 token from an account with a second factor has not finished signing in.
+  if (!mfaAssuranceSatisfied(bearer, callerRes.user)) return json(MFA_REQUIRED_BODY, 403, corsHeaders);
   const callerId = callerRes.user.id;
 
   // 2) Confirm caller is admin/root_admin server-side (user_roles then profiles)

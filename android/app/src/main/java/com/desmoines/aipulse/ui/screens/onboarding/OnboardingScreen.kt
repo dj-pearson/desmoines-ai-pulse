@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.ui.screens.onboarding
 
+import com.desmoines.aipulse.ui.components.account.FillOrScrollColumn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -247,15 +248,7 @@ fun OnboardingScreen(
  */
 @Composable
 private fun OnboardingPageContent(page: OnboardingPage) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Spacer(modifier = Modifier.weight(1f))
-
+    FillOrScrollColumn {
         // Icon
         Icon(
             imageVector = page.icon,
@@ -310,7 +303,5 @@ private fun OnboardingPageContent(page: OnboardingPage) {
                 }
             }
         }
-
-        Spacer(modifier = Modifier.weight(2f))
     }
 }

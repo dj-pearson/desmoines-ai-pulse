@@ -52,6 +52,12 @@ object CommunicationPreferences {
      */
     const val PERSONALIZATION_CONSENT_TYPE = "personalization_ai"
 
+    /** consent_records.consent_type for both email switches in Settings. */
+    const val MARKETING_EMAIL_CONSENT_TYPE = "marketing_email"
+
+    /** consent_records.consent_type for accepting the terms and privacy policy. */
+    const val TERMS_CONSENT_TYPE = "terms"
+
     /**
      * The bag with one key set, every other key preserved.
      */

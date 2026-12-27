@@ -13,6 +13,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { useToast } from "@/hooks/use-toast";
 import PreferencesManager from "@/components/PreferencesManager";
 import { InviteFriendsCard } from "@/components/account/InviteFriendsCard";
+import { SupportLinkCard } from "@/components/account/SupportLinkCard";
 import { SubscriptionLinkCard } from "@/components/account/SubscriptionLinkCard";
 import { User, Mail, Phone, Settings, Save, Edit, Trophy } from "lucide-react";
 import { useSocialFeatures } from "@/hooks/useSocialFeatures";
@@ -180,6 +181,7 @@ function SettingsTab() {
       <EmailStreams />
       <PreferencesManager />
       <PrivacyControls />
+      <SupportLinkCard />
     </Suspense>
   );
 }

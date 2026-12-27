@@ -34,6 +34,12 @@ type PasswordStep = "form" | "code";
  * session that finishes, at the same assurance level, with no captcha and no
  * token request.
  *
+ * WHO CHECKS THE CODE: GoTrue, and only when "Secure password change" is on in
+ * the hosted project (secure_password_change in supabase/config.toml). Even
+ * then it skips the check for a session that began less than 24 hours ago,
+ * treating the sign-in itself as recent proof. So a wrong code can succeed on a
+ * fresh session, and that is GoTrue's rule rather than a bug here.
+ *
  * The same path lets someone who signed up with Google or Apple set a password,
  * which the current-password field made impossible.
  */
