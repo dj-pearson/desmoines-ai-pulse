@@ -13,6 +13,8 @@ interface FormErrorSummaryProps {
   title?: string;
   className?: string;
   onFieldClick?: (field: string) => void;
+  /** Set false when the form itself moves focus to the first invalid field. */
+  focusOnError?: boolean;
 }
 
 /**
@@ -35,15 +37,16 @@ export function FormErrorSummary({
   title = "Please correct the following errors:",
   className,
   onFieldClick,
+  focusOnError = true,
 }: FormErrorSummaryProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Focus the error summary when errors appear
   useEffect(() => {
-    if (errors.length > 0 && containerRef.current) {
+    if (focusOnError && errors.length > 0 && containerRef.current) {
       containerRef.current.focus();
     }
-  }, [errors]);
+  }, [errors, focusOnError]);
 
   if (errors.length === 0) {
     return null;

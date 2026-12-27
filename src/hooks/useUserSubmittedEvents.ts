@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from '@/integrations/supabase/types';
 import { createLogger } from '@/lib/logger';
@@ -92,6 +92,36 @@ async function sendEventNotification(payload: {
       console.warn('Event notification failed (non-blocking):', err);
     }
   }
+}
+
+/**
+ * Sends a pending submission for review: the notice to the admins and the
+ * automatic check, which publishes, declines or queues it. Neither is waited
+ * for. The organizer's list is read again once the check settles, so the
+ * dashboard shows the decision without a reload.
+ */
+function requestSubmissionReview(
+  submission: Pick<UserSubmittedEvent, 'id' | 'title' | 'date' | 'venue' | 'category'>,
+  user: NonNullable<ReturnType<typeof useAuth>['user']>,
+  queryClient: QueryClient,
+): void {
+  void sendEventNotification({
+    notificationType: 'event_submitted',
+    eventId: submission.id,
+    eventTitle: submission.title,
+    eventDate: formatEventPart(submission, 'MMM d, yyyy') ?? undefined,
+    eventVenue: submission.venue || undefined,
+    eventCategory: submission.category || undefined,
+    submitterEmail: user.email || undefined,
+    submitterName: user.user_metadata?.full_name || user.email || undefined,
+  });
+
+  void supabase.functions
+    .invoke('triage-event-submission', { body: { submissionId: submission.id } })
+    .catch((err) => {
+      if (import.meta.env.DEV) console.error('triage-event-submission failed', err);
+    })
+    .then(() => queryClient.invalidateQueries({ queryKey: ['user-submitted-events'] }));
 }
 
 export function useUserSubmittedEvents() {
@@ -207,25 +237,7 @@ export function useSubmitEvent() {
 
       if (error) throw error;
 
-      // Notify admin (fire-and-forget)
-      sendEventNotification({
-        notificationType: 'event_submitted',
-        eventId: data.id,
-        eventTitle: data.title,
-        eventDate: formatEventPart(data, 'MMM d, yyyy') ?? undefined,
-        eventVenue: data.venue || undefined,
-        eventCategory: data.category || undefined,
-        submitterEmail: user.email || undefined,
-        submitterName: user.user_metadata?.full_name || user.email || undefined,
-      });
-
-      // AI triage (WEB-AUTO-002): auto-approve clean / auto-reject junk / queue
-      // the ambiguous middle. Fire-and-forget — never block the submit UX.
-      supabase.functions
-        .invoke('triage-event-submission', { body: { submissionId: data.id } })
-        .catch((err) => {
-          if (import.meta.env.DEV) console.error('triage-event-submission failed', err);
-        });
+      requestSubmissionReview(data as UserSubmittedEvent, user, queryClient);
 
       return data;
     },
@@ -237,6 +249,7 @@ export function useSubmitEvent() {
 
 export function useUpdateEvent() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   return useMutation({
     // TYPED AS THE TABLE'S OWN Update ROW, not Partial<UserSubmittedEvent>.
@@ -283,6 +296,9 @@ export function useUpdateEvent() {
         if (unpublishError && import.meta.env.DEV) {
           console.error('unpublish_submission failed', unpublishError);
         }
+        // After the unpublish, never beside it: the check can publish within
+        // seconds, and a late unpublish would hide the approved listing again.
+        if (user) requestSubmissionReview(data as UserSubmittedEvent, user, queryClient);
       }
 
       return data;

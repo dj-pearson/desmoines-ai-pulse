@@ -67,6 +67,21 @@ const json = (route: Route, body: unknown) =>
     body: JSON.stringify(body),
   });
 
+/** Answers the auth calls the signed-in page makes. */
+async function mockSignedInAuth(page: Page) {
+  await page.route('**/auth/v1/**', (route) => {
+    if (route.request().url().includes('/factors')) return json(route, { all: [], totp: [], phone: [] });
+    if (route.request().url().includes('/user')) {
+      return json(route, {
+        id: USER_ID, aud: 'authenticated', role: 'authenticated', email: 'organizer@example.com',
+        email_confirmed_at: '2026-01-01T00:00:00Z', app_metadata: {}, user_metadata: {},
+        created_at: '2026-01-01T00:00:00Z',
+      });
+    }
+    return json(route, {});
+  });
+}
+
 test.describe('/submit-event (business WP3)', () => {
   test('signed out: one h1, the real review sentence, and a sign-up link that comes back', async ({ page }) => {
     await installFixtureBackend(page);
@@ -87,23 +102,37 @@ test.describe('/submit-event (business WP3)', () => {
   test('signed in: one h1 and the form', async ({ page }) => {
     await installFixtureBackend(page);
     await seed(page, true);
-    await page.route('**/auth/v1/**', (route) => {
-      if (route.request().url().includes('/factors')) return json(route, { all: [], totp: [], phone: [] });
-      if (route.request().url().includes('/user')) {
-        return json(route, {
-          id: USER_ID, aud: 'authenticated', role: 'authenticated', email: 'organizer@example.com',
-          email_confirmed_at: '2026-01-01T00:00:00Z', app_metadata: {}, user_metadata: {},
-          created_at: '2026-01-01T00:00:00Z',
-        });
-      }
-      return json(route, {});
-    });
+    await mockSignedInAuth(page);
     await page.goto('/submit-event');
 
     await expect(page.getByRole('heading', { name: 'Event details' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-    // The page's own copy only. The form's "48 hours" line is the Account
-    // plan's file (EventSubmissionForm.tsx) and is a hand-off from here.
-    await expect(page.locator('header').getByText(/48 hours|thousands/i)).toHaveCount(0);
+    // The page and the form under it.
+    await expect(page.getByLabel('Event Title *')).toBeVisible();
+    await expect(page.getByText(/48 hours|thousands/i)).toHaveCount(0);
+  });
+
+  test('signed in: a form with no date is not sent, and focus goes to the date', async ({ page }) => {
+    await installFixtureBackend(page);
+    await seed(page, true);
+    await mockSignedInAuth(page);
+    const sent: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().includes('/user_submitted_events')) sent.push(r.url());
+    });
+    await page.goto('/submit-event');
+
+    await page.getByLabel('Event Title *').fill('Jazz in the Park');
+    await page.getByLabel('Description *').fill('An evening of jazz.');
+    await page.getByLabel('Venue Name *').fill('Water Works Park');
+    await page.getByLabel('Category *').click();
+    await page.getByRole('option').first().click();
+    await page.getByRole('button', { name: 'Submit Event for Review' }).click();
+
+    const date = page.getByRole('button', { name: /^Event Date \*/ });
+    await expect(page.locator('#date-error')).toHaveText('Pick a date');
+    await expect(date).toBeFocused();
+    await expect(date).toHaveAttribute('aria-invalid', 'true');
+    expect(sent).toEqual([]);
   });
 });

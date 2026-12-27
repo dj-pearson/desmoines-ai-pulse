@@ -67,6 +67,7 @@ const REQUIRED = [
  * "Hand-offs"), so it is not gated here.
  */
 const OPTIONAL = [
+  'src/components/EventSubmissionForm.tsx',
   'src/lib/businessCopy.ts',
   'src/components/advertising/AdvertiseSummaryBar.tsx',
   'src/components/advertising/PlacementRow.tsx',

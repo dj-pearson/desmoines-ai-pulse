@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { useForm } from "react-hook-form";
+import { useController, useForm } from "react-hook-form";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
@@ -19,7 +19,8 @@ import { useMediaUpload } from "@/hooks/useMediaUpload";
 import { toast } from "@/lib/toast";
 import { createLogger } from '@/lib/logger';
 import { FormErrorSummary, useFormErrors } from "./ui/form-error-summary";
-import { EVENT_CATEGORIES } from "@/lib/eventCategories";
+import { EVENT_CATEGORIES, isCanonicalCategory } from "@/lib/eventCategories";
+import { SUBMISSION_REVIEW_COPY } from "@/lib/businessCopy";
 import { SubmissionNotEditableError } from "@/lib/submissionActions";
 
 const log = createLogger('EventSubmissionForm');
@@ -68,35 +69,48 @@ function copiedDate(value: string | undefined): Date | undefined {
   return date >= new Date(new Date().setHours(0, 0, 0, 0)) ? date : undefined;
 }
 
+/** The form's values for an earlier submission, or empty ones. */
+function formValues(seed?: UserSubmittedEvent, date?: Date) {
+  return {
+    title: seed?.title || '',
+    description: seed?.description || '',
+    // An older label the list no longer offers would sit in the form unseen.
+    category: isCanonicalCategory(seed?.category) ? (seed?.category as string) : '',
+    date,
+    start_time: seed?.start_time || '',
+    end_time: seed?.end_time || '',
+    venue: seed?.venue || '',
+    location: seed?.location || '',
+    address: seed?.address || '',
+    price: seed?.price || '',
+    website_url: seed?.website_url || '',
+    contact_email: seed?.contact_email || '',
+    contact_phone: seed?.contact_phone || '',
+    image_url: seed?.image_url || '',
+  };
+}
+
+type FormValues = ReturnType<typeof formValues>;
+
 export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, organizerVenues = [] }: EventSubmissionFormProps) {
   const isEditing = !!editEvent;
   const seed = editEvent ?? copyFrom;
-  const [selectedDate, setSelectedDate] = useState<Date | undefined>(
-    editEvent?.date ? new Date(editEvent.date) : copiedDate(copyFrom?.date)
-  );
   const [selectedTags, setSelectedTags] = useState<string[]>(seed?.tags || []);
   const [customTag, setCustomTag] = useState("");
   const [imagePreview, setImagePreview] = useState<string | null>(seed?.image_url || null);
   const [uploadedImageUrl, setUploadedImageUrl] = useState<string>(seed?.image_url || '');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { register, handleSubmit, formState: { errors, isSubmitted }, setValue, getValues, watch, reset, setFocus } = useForm({
-    defaultValues: seed ? {
-      title: seed.title,
-      description: seed.description || '',
-      category: seed.category || '',
-      start_time: seed.start_time || '',
-      end_time: seed.end_time || '',
-      venue: seed.venue || '',
-      location: seed.location || '',
-      address: seed.address || '',
-      price: seed.price || '',
-      website_url: seed.website_url || '',
-      contact_email: seed.contact_email || '',
-      contact_phone: seed.contact_phone || '',
-      image_url: seed.image_url || '',
-    } : undefined,
+  const { register, control, handleSubmit, formState: { errors, isSubmitted }, setValue, getValues, reset, setFocus } = useForm<FormValues>({
+    defaultValues: formValues(seed, editEvent?.date ? new Date(editEvent.date) : copiedDate(copyFrom?.date)),
   });
+  // Registered here in page order: a failed submit moves focus to the first
+  // invalid field in registration order, and a field registered in a child
+  // would come after every one below it.
+  const titleField = register("title", { required: "Event title is required", maxLength: { value: 200, message: "Title must be 200 characters or less" } });
+  const descriptionField = register("description", { required: "Please describe your event", maxLength: { value: 5000, message: "Description must be 5000 characters or less" } });
+  const { field: category } = useController({ name: "category", control, rules: { required: "Choose a category" } });
+  const { field: date } = useController({ name: "date", control, rules: { required: "Pick a date" } });
   const submitEvent = useSubmitEvent();
   const updateEvent = useUpdateEvent();
   const { upload, isUploading, progress, error: uploadError } = useMediaUpload();
@@ -112,7 +126,7 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
 
   const focusField = useCallback((field: string) => {
     try {
-      setFocus(field as any);
+      setFocus(field as keyof FormValues);
     } catch {
       const el = document.getElementById(field);
       el?.focus();
@@ -173,11 +187,12 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
     }
   };
 
-  const onSubmit = async (data: any) => {
+  const onSubmit = async (data: FormValues) => {
     try {
       const eventData = {
         ...data,
-        date: selectedDate ? pickedDayToSubmissionDate(selectedDate) : undefined,
+        // Required by the date field's own rule, so it is always set here.
+        date: pickedDayToSubmissionDate(data.date as Date),
         tags: selectedTags,
         image_url: uploadedImageUrl || data.image_url || null,
       };
@@ -189,15 +204,14 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
           status: 'pending',
           admin_notes: undefined,
         });
-        toast.success("Event updated and resubmitted for review!");
+        toast.success("Saved. Your event is off the site while we check the changes.");
       } else {
         await submitEvent.mutateAsync(eventData);
         toast.success("Event submitted successfully!");
       }
 
       // Reset form
-      reset();
-      setSelectedDate(undefined);
+      reset(formValues());
       setSelectedTags([]);
       setCustomTag("");
       setImagePreview(null);
@@ -223,17 +237,17 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
         <Info className="h-4 w-4" />
         <AlertDescription>
           {isEditing
-            ? "Update your event details below. Once saved, it will be resubmitted for review."
+            ? "Update your event details below. If the event is live, saving takes it off the site until the changes are checked."
             : copyFrom
             ? `This starts a new submission from "${copyFrom.title}". Change what you need and submit it; the original stays as it was.`
             : organizerVenues.length > 0
             ? `You're the approved organizer for ${organizerVenues.join(", ")}. Events there publish once our automatic checks pass, usually within a few minutes. Events anywhere else go through normal review.`
-            : "All events are reviewed within 48 hours. We'll email you when your event is approved or if we need more information."}
+            : `${SUBMISSION_REVIEW_COPY} We'll email you when it's approved or if we need more information.`}
         </AlertDescription>
       </Alert>
 
       {isSubmitted && formErrors.length > 0 && (
-        <FormErrorSummary errors={formErrors} onFieldClick={focusField} />
+        <FormErrorSummary errors={formErrors} onFieldClick={focusField} focusOnError={false} />
       )}
 
       {/* Basic Information */}
@@ -246,14 +260,14 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
                 <Label htmlFor="title">Event Title *</Label>
                 <Input
                   id="title"
-                  {...register("title", { required: "Event title is required", maxLength: { value: 200, message: "Title must be 200 characters or less" } })}
+                  {...titleField}
                   placeholder="e.g., Summer Jazz in the Park"
                   maxLength={200}
                   aria-invalid={!!errors.title}
                   aria-describedby={errors.title ? "title-error" : undefined}
                 />
                 {errors.title && (
-                  <p id="title-error" className="text-sm text-red-500 mt-1" role="alert">{errors.title.message as string}</p>
+                  <p id="title-error" className="text-sm text-destructive mt-1" role="alert">{errors.title.message as string}</p>
                 )}
               </div>
 
@@ -261,7 +275,7 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
                 <Label htmlFor="description">Description *</Label>
                 <Textarea
                   id="description"
-                  {...register("description", { required: "Please describe your event", maxLength: { value: 5000, message: "Description must be 5000 characters or less" } })}
+                  {...descriptionField}
                   placeholder="Tell people what your event is about, what to expect, who should attend..."
                   rows={5}
                   maxLength={5000}
@@ -269,26 +283,33 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
                   aria-describedby={errors.description ? "description-error" : undefined}
                 />
                 {errors.description && (
-                  <p id="description-error" className="text-sm text-red-500 mt-1" role="alert">{errors.description.message as string}</p>
+                  <p id="description-error" className="text-sm text-destructive mt-1" role="alert">{errors.description.message as string}</p>
                 )}
               </div>
 
               <div>
                 <Label htmlFor="category">Category *</Label>
-                <Select defaultValue={seed?.category || undefined} onValueChange={(value) => setValue("category", value)}>
-                  <SelectTrigger id="category" aria-invalid={!!errors.category} aria-describedby={errors.category ? "category-error" : undefined}>
+                <Select value={category.value} onValueChange={category.onChange}>
+                  <SelectTrigger
+                    id="category"
+                    ref={category.ref}
+                    onBlur={category.onBlur}
+                    aria-required="true"
+                    aria-invalid={!!errors.category}
+                    aria-describedby={errors.category ? "category-error" : undefined}
+                  >
                     <SelectValue placeholder="Select a category" />
                   </SelectTrigger>
                   <SelectContent>
-                    {EVENT_CATEGORIES.map((category) => (
-                      <SelectItem key={category} value={category}>
-                        {category}
+                    {EVENT_CATEGORIES.map((label) => (
+                      <SelectItem key={label} value={label}>
+                        {label}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
                 {errors.category && (
-                  <p id="category-error" className="text-sm text-red-500 mt-1" role="alert">Please select a category</p>
+                  <p id="category-error" className="text-sm text-destructive mt-1" role="alert">{errors.category.message}</p>
                 )}
               </div>
 
@@ -299,28 +320,34 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
                   <PopoverTrigger asChild>
                     <Button
                       id="event-date"
+                      ref={date.ref}
                       type="button"
                       aria-labelledby="event-date-label event-date"
+                      aria-invalid={!!errors.date}
+                      aria-describedby={errors.date ? "date-error" : undefined}
                       variant="outline"
                       className={cn(
                         "w-full justify-start text-left font-normal",
-                        !selectedDate && "text-muted-foreground"
+                        !date.value && "text-muted-foreground"
                       )}
                     >
                       <CalendarIcon className="mr-2 h-4 w-4" aria-hidden="true" />
-                      {selectedDate ? format(selectedDate, "PPP") : "Pick a date"}
+                      {date.value ? format(date.value, "PPP") : "Pick a date"}
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent className="w-auto p-0">
                     <Calendar
                       mode="single"
-                      selected={selectedDate}
-                      onSelect={setSelectedDate}
-                      disabled={(date) => date < new Date(new Date().setHours(0, 0, 0, 0))}
+                      selected={date.value}
+                      onSelect={date.onChange}
+                      disabled={(day) => day < new Date(new Date().setHours(0, 0, 0, 0))}
                       initialFocus
                     />
                   </PopoverContent>
                 </Popover>
+                {errors.date && (
+                  <p id="date-error" className="text-sm text-destructive mt-1" role="alert">{errors.date.message}</p>
+                )}
               </div>
 
               <div>
@@ -362,7 +389,7 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
                   aria-describedby={errors.venue ? "venue-error" : undefined}
                 />
                 {errors.venue && (
-                  <p id="venue-error" className="text-sm text-red-500 mt-1" role="alert">{errors.venue.message as string}</p>
+                  <p id="venue-error" className="text-sm text-destructive mt-1" role="alert">{errors.venue.message as string}</p>
                 )}
               </div>
 
@@ -452,7 +479,7 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
           />
 
           {uploadError && (
-            <p className="text-sm text-red-500 mt-2" role="alert">{uploadError}</p>
+            <p className="text-sm text-destructive mt-2" role="alert">{uploadError}</p>
           )}
 
           {/* Fallback: paste URL */}
@@ -522,7 +549,7 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
                   id="contact_phone"
                   type="tel"
                   {...register("contact_phone", { maxLength: { value: 20, message: "Phone number must be 20 characters or less" }, pattern: { value: /^[0-9()+\-.\s]*$/, message: "Please enter a valid phone number" } })}
-                  placeholder="(515) 555-0123"
+                  placeholder="Area code and number"
                   maxLength={20}
                   autoComplete="tel"
                 />
