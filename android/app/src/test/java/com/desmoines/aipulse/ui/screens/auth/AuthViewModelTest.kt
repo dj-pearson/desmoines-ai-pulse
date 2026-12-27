@@ -6,6 +6,7 @@ import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.data.remote.SignUpRequest
 import com.desmoines.aipulse.testing.TestSessions
 import com.desmoines.aipulse.util.AuthErrorMapper
+import com.desmoines.aipulse.util.Config
 import com.desmoines.aipulse.util.SecondFactorGate
 import com.desmoines.aipulse.util.SessionTimeoutService
 import io.mockk.coEvery
@@ -19,7 +20,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -151,6 +154,31 @@ class AuthViewModelTest {
 
             assertTrue(viewModel.isLockedOut)
             assertTrue(viewModel.lockoutSecondsRemaining.value > 0)
+        }
+
+        @Test
+        fun `the lockout is announced when it starts and when it ends, not every second`() = runTest {
+            coEvery { authRepository.signIn(any(), any()) } returns Result.failure(TestSessions.authError("invalid_credentials"))
+            val announced = mutableListOf<String?>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.lockoutNotice.collect { announced += it }
+            }
+
+            repeat(5) {
+                viewModel.signIn("bad@test.com", "wrongpass")
+                advanceTimeBy(1)
+            }
+            // Typing during the wait must not take the notice away.
+            viewModel.onFormChanged()
+            advanceTimeBy(Config.AUTH_LOCKOUT_SECONDS * 1000L + 1)
+
+            assertFalse(viewModel.isLockedOut)
+            assertEquals(
+                listOf(null, AuthViewModel.LOCKOUT_STARTED_MESSAGE, AuthViewModel.LOCKOUT_ENDED_MESSAGE),
+                announced,
+            )
+            viewModel.onFormChanged()
+            assertNull(viewModel.lockoutNotice.value)
         }
 
         @Test

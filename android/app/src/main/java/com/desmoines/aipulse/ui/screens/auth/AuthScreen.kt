@@ -111,6 +111,7 @@ fun AuthScreen(
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val pendingConfirmationEmail by viewModel.pendingConfirmationEmail.collectAsStateWithLifecycle()
     val lockoutSeconds by viewModel.lockoutSecondsRemaining.collectAsStateWithLifecycle()
+    val lockoutNotice by viewModel.lockoutNotice.collectAsStateWithLifecycle()
     val recoveryAction by viewModel.recoveryAction.collectAsStateWithLifecycle()
 
     val password by viewModel.password.collectAsStateWithLifecycle()
@@ -361,30 +362,42 @@ fun AuthScreen(
                     )
                 }
 
-                // Lockout warning
-                if (lockoutSeconds > 0) {
+                // The countdown is on screen but not in the live region, which
+                // speaks once when the lockout starts and once when it ends.
+                lockoutNotice?.let { notice ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics {
-                                liveRegion = LiveRegionMode.Polite
-                                contentDescription = "Too many attempts. Try again in $lockoutSeconds seconds."
-                            },
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
                     ) {
-                        Icon(
-                            Icons.Filled.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(Dimens.IconSizeSmall),
-                        )
+                        val isLocked = lockoutSeconds > 0
+                        val color = if (isLocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                        if (isLocked) {
+                            Icon(
+                                Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = Modifier.size(Dimens.IconSizeSmall),
+                            )
+                        }
                         Text(
-                            text = "Too many attempts. Try again in ${lockoutSeconds}s",
+                            text = notice,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.error,
+                            color = color,
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
                         )
+                        if (isLocked) {
+                            Text(
+                                text = "${lockoutSeconds}s left",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = color,
+                                modifier = Modifier.semantics { contentDescription = "$lockoutSeconds seconds left" },
+                            )
+                        }
                     }
                 }
 

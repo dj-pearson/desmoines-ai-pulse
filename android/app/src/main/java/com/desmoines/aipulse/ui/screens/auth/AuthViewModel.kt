@@ -115,6 +115,7 @@ class AuthViewModel @Inject constructor(
         _errorMessage.value = null
         _recoveryAction.value = null
         _resetRequestedFor.value = null
+        if (!isLockedOut) _lockoutNotice.value = null
     }
 
     private val _recoveryAction = MutableStateFlow<AuthErrorMapper.RecoveryAction?>(null)
@@ -124,6 +125,14 @@ class AuthViewModel @Inject constructor(
 
     private val _lockoutSecondsRemaining = MutableStateFlow(0)
     val lockoutSecondsRemaining: StateFlow<Int> = _lockoutSecondsRemaining.asStateFlow()
+
+    /**
+     * What a screen reader is told about the lockout: one sentence when it
+     * starts and one when it ends. The seconds are kept out of it, or TalkBack
+     * reads the row again every second.
+     */
+    private val _lockoutNotice = MutableStateFlow<String?>(null)
+    val lockoutNotice: StateFlow<String?> = _lockoutNotice.asStateFlow()
 
     private val failedAttemptTimestamps = mutableListOf<Long>()
     private var lockoutJob: Job? = null
@@ -455,6 +464,7 @@ class AuthViewModel @Inject constructor(
 
     private fun startLockout() {
         _lockoutSecondsRemaining.value = Config.AUTH_LOCKOUT_SECONDS
+        _lockoutNotice.value = LOCKOUT_STARTED_MESSAGE
         lockoutJob?.cancel()
         lockoutJob = viewModelScope.launch {
             while (_lockoutSecondsRemaining.value > 0) {
@@ -462,10 +472,15 @@ class AuthViewModel @Inject constructor(
                 _lockoutSecondsRemaining.value -= 1
             }
             failedAttemptTimestamps.clear()
+            _lockoutNotice.value = LOCKOUT_ENDED_MESSAGE
         }
     }
 
     companion object {
+        const val LOCKOUT_STARTED_MESSAGE =
+            "Too many attempts. Wait ${Config.AUTH_LOCKOUT_SECONDS} seconds, then try again."
+        const val LOCKOUT_ENDED_MESSAGE = "You can try again now."
+
         /** No browser to open, or no Supabase client in this build. */
         const val APPLE_SIGN_IN_FAILED_MESSAGE =
             "Couldn't open Sign in with Apple. Check that a web browser is installed, then try again."
