@@ -101,7 +101,10 @@ class DeepLinkHandlerTest {
     @Test
     fun restaurantLandingPagesLandOnDining() {
         assertEquals(Destination.RestaurantsOpenNow, parse("https://desmoinesinsider.com/restaurants/open-now"))
-        assertEquals(Destination.Tab(TabDestination.DINING), parse("https://desmoinesinsider.com/restaurants/new"))
+        assertEquals(
+            Destination.RestaurantsFiltered(DeepLinkHandler.RestaurantFilterLink.NewOpenings),
+            parse("https://desmoinesinsider.com/restaurants/new"),
+        )
     }
 
     @Test

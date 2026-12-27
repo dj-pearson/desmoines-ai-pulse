@@ -63,6 +63,7 @@ private val StarGold = Color(0xFFFFC107)
  * ("event" / "restaurant" / "attraction" / "playground").
  *
  * @param onNavigateToSubscription invoked when a non-premium user taps "Write a review".
+ * @param canWrite false hides the write button, for a place that has closed; reviews stay readable.
  * @param onNavigateToAuth invoked when a signed-out user taps "Write a review" / "Report".
  */
 @Composable
@@ -72,6 +73,7 @@ fun ReviewsSection(
     modifier: Modifier = Modifier,
     onNavigateToSubscription: () -> Unit = {},
     onNavigateToAuth: () -> Unit = {},
+    canWrite: Boolean = true,
 ) {
     val viewModel: ReviewsViewModel = hiltViewModel(key = "reviews-$contentType-$contentId")
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -103,11 +105,13 @@ fun ReviewsSection(
         ReviewsHeader(aggregate = state.aggregate)
         Spacer(Modifier.height(8.dp))
 
-        WriteReviewButton(
-            isEditing = state.userReview != null,
-            onClick = viewModel::onWriteReviewClicked,
-        )
-        Spacer(Modifier.height(10.dp))
+        if (canWrite) {
+            WriteReviewButton(
+                isEditing = state.userReview != null,
+                onClick = viewModel::onWriteReviewClicked,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
 
         when {
             state.isLoading -> Box(
@@ -120,7 +124,7 @@ fun ReviewsSection(
             state.errorMessage != null -> RetryBanner(state.errorMessage!!, onRetry = viewModel::retry)
 
             state.isEmpty -> Text(
-                text = "No reviews yet. Be the first to share your experience.",
+                text = if (canWrite) "No reviews yet. Be the first to share your experience." else "No reviews.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -133,6 +137,7 @@ fun ReviewsSection(
                         review = review,
                         currentUserId = state.currentUserId,
                         isOwn = isOwn,
+                        canEdit = canWrite,
                         onEdit = viewModel::onWriteReviewClicked,
                         onDelete = viewModel::requestDeleteOwnReview,
                         onReport = { viewModel.reportReview(review.id) },
@@ -142,7 +147,7 @@ fun ReviewsSection(
         }
     }
 
-    if (state.isComposerVisible) {
+    if (canWrite && state.isComposerVisible) {
         ReviewComposerDialog(
             isEditing = state.isEditing,
             rating = state.draftRating,
@@ -212,6 +217,7 @@ private fun ReviewRow(
     review: Review,
     currentUserId: String?,
     isOwn: Boolean,
+    canEdit: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onReport: () -> Unit,
@@ -227,7 +233,7 @@ private fun ReviewRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            ReviewRowMenu(isOwn = isOwn, onEdit = onEdit, onDelete = onDelete, onReport = onReport)
+            ReviewRowMenu(isOwn = isOwn, canEdit = canEdit, onEdit = onEdit, onDelete = onDelete, onReport = onReport)
         }
 
         if (review.hasText) {
@@ -266,6 +272,7 @@ private fun ReviewRow(
 @Composable
 private fun ReviewRowMenu(
     isOwn: Boolean,
+    canEdit: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onReport: () -> Unit,
@@ -282,11 +289,13 @@ private fun ReviewRowMenu(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             if (isOwn) {
-                DropdownMenuItem(
-                    text = { Text("Edit") },
-                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                    onClick = { expanded = false; onEdit() },
-                )
+                if (canEdit) {
+                    DropdownMenuItem(
+                        text = { Text("Edit") },
+                        leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                        onClick = { expanded = false; onEdit() },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("Delete") },
                     leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },

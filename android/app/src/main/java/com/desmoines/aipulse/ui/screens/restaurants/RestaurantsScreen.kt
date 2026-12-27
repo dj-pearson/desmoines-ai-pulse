@@ -1,110 +1,106 @@
 package com.desmoines.aipulse.ui.screens.restaurants
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import com.desmoines.aipulse.util.rememberHapticPerformer
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.desmoines.aipulse.data.model.PriceRange
-import com.desmoines.aipulse.data.model.Restaurant
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.desmoines.aipulse.data.model.RestaurantSortOption
-import com.desmoines.aipulse.data.model.SubscriptionTier
 import com.desmoines.aipulse.ui.components.AdBannerView
-import com.desmoines.aipulse.ui.components.CachedAsyncImage
 import com.desmoines.aipulse.ui.components.EmptyStateView
 import com.desmoines.aipulse.ui.components.InlineLoadingView
-import com.desmoines.aipulse.ui.components.rememberShimmerBrush
-import java.util.Locale
+import com.desmoines.aipulse.util.rememberHapticPerformer
+import kotlinx.coroutines.delay
 
-// region Main Screen
+/** Everything the Dining tab can ask its host or view model to do. */
+data class RestaurantsActions(
+    val onOpenRestaurant: (String) -> Unit = {},
+    val onNavigateToSubscription: () -> Unit = {},
+    val onShowFilters: () -> Unit = {},
+    val onSearchTextChanged: (String) -> Unit = {},
+    val onSortBySelected: (RestaurantSortOption) -> Unit = {},
+    val onToggleOpenNow: () -> Unit = {},
+    val onFiltersChanged: (RestaurantFilters) -> Unit = {},
+    val onClearFilters: () -> Unit = {},
+    val onRefresh: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+    /** The index of the last restaurant on screen. */
+    val onLoadMore: (Int) -> Unit = {},
+    val onCheckMore: () -> Unit = {},
+    val onRetryDishes: () -> Unit = {},
+    val onTick: () -> Unit = {},
+    val onLocationRequested: () -> Unit = {},
+    val onLocationPermissionResult: (Boolean) -> Unit = {},
+)
 
-/**
- * Restaurants screen (Dining tab) matching iOS RestaurantsView.swift.
- */
+/** Restaurants screen (Dining tab) matching iOS RestaurantsView.swift. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RestaurantsScreen(
     state: RestaurantsScreenState,
-    onNavigateToRestaurantDetail: (String) -> Unit = {},
-    onNavigateToSubscription: () -> Unit = {},
-    onShowFilters: () -> Unit = {},
-    onSortBySelected: (RestaurantSortOption) -> Unit = {},
-    onToggleOpenNow: () -> Unit = {},
-    onClearFilters: () -> Unit = {},
-    onRefresh: () -> Unit = {},
-    onLoadMore: () -> Unit = {},
+    actions: RestaurantsActions,
     onFavoriteClick: ((String) -> Unit)? = null,
     scrollToTopTrigger: Int = 0,
 ) {
@@ -117,16 +113,35 @@ fun RestaurantsScreen(
         if (scrollToTopTrigger > 0) listState.animateScrollToItem(0)
     }
 
-    // Load more detection
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val totalItems = listState.layoutInfo.totalItemsCount
-            lastVisible >= totalItems - 5 && state.hasMore && !state.isLoadingMore
+    // Open or closed goes stale while the screen sits there: re-answer it on
+    // resume and once a minute.
+    val onTick by rememberUpdatedState(actions.onTick)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                onTick()
+                delay(60_000L)
+            }
         }
     }
-    LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore) onLoadMore()
+
+    LoadMoreEffect(state, actions.onLoadMore) {
+        val info = listState.layoutInfo
+        (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 5
+    }
+
+    // Location is asked for only after Nearest is chosen.
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { granted -> actions.onLocationPermissionResult(granted.values.any { it }) }
+    LaunchedEffect(state.requestLocation) {
+        if (state.requestLocation) {
+            actions.onLocationRequested()
+            permissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+            )
+        }
     }
 
     Scaffold(
@@ -134,24 +149,9 @@ fun RestaurantsScreen(
             LargeTopAppBar(
                 title = { Text("Restaurants") },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            haptic.light()
-                            onShowFilters()
-                        }
-                    ) {
-                        BadgedBox(
-                            badge = {
-                                if (state.activeFilterCount > 0) {
-                                    Badge { Text("${state.activeFilterCount}") }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                Icons.Filled.FilterList,
-                                contentDescription = "Filters",
-                            )
-                        }
+                    FiltersButton(state.activeFilterCount) {
+                        haptic.light()
+                        actions.onShowFilters()
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -159,110 +159,184 @@ fun RestaurantsScreen(
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     ) { paddingValues ->
-        @Suppress("DEPRECATION")
         PullToRefreshBox(
             isRefreshing = state.isRefreshing,
-            onRefresh = onRefresh,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
+            onRefresh = actions.onRefresh,
+            modifier = Modifier.fillMaxSize().padding(paddingValues),
         ) {
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(horizontal = 16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                // Sort picker
-                item {
+                item(key = "search") { SearchField(state.searchText, actions.onSearchTextChanged) }
+                item(key = "sort") {
                     SortPicker(
                         selectedSort = state.sortBy,
                         showOpenNowOnly = state.showOpenNowOnly,
                         onSortSelected = {
                             haptic.light()
-                            onSortBySelected(it)
+                            actions.onSortBySelected(it)
                         },
                         onToggleOpenNow = {
                             haptic.light()
-                            onToggleOpenNow()
+                            actions.onToggleOpenNow()
                         },
                     )
                 }
-
-                // Ad banner
-                item {
-                    AdBannerView(
-                        currentTier = state.currentTier,
-                        onUpgradeClick = onNavigateToSubscription,
-                    )
+                if (state.activeFilterCount > 0) {
+                    item(key = "filters") { ActiveFilters(state.filters, actions) }
                 }
-
-                // Active filters bar with animated entrance/exit
-                item {
-                    AnimatedVisibility(
-                        visible = state.activeFilterCount > 0,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
-                    ) {
-                        ActiveFiltersBar(
-                            count = state.activeFilterCount,
-                            onClearAll = {
-                                haptic.light()
-                                onClearFilters()
-                            },
-                        )
+                state.locationMessage?.let { message ->
+                    item(key = "location") { Notice(message, Icons.Filled.Info, "Choose area", actions.onShowFilters) }
+                }
+                state.holiday?.let { holiday ->
+                    item(key = "holiday") {
+                        Notice("$holiday: places may keep different hours today. Call ahead.", Icons.Filled.Info)
                     }
                 }
-
-                // Error banner
-                if (state.errorMessage != null) {
-                    item {
-                        ErrorBanner(
-                            message = state.errorMessage,
-                            onRetry = onRefresh,
-                        )
+                item(key = "ad") {
+                    AdBannerView(currentTier = state.currentTier, onUpgradeClick = actions.onNavigateToSubscription)
+                }
+                state.errorMessage?.let { message ->
+                    item(key = "error") { Notice(message, Icons.Filled.Warning, "Retry", actions.onRetry) }
+                }
+                when (val dishes = state.dishes) {
+                    DishSearchState.Hidden -> Unit
+                    DishSearchState.Failed -> item(key = "dishes") { DishSearchFailed(actions.onRetryDishes) }
+                    is DishSearchState.Shown -> item(key = "dishes") {
+                        DishMatchesSection(dishes.matches, state.now, actions.onOpenRestaurant)
                     }
                 }
-
-                // Content
-                if (state.isLoading) {
-                    items(4) { RestaurantCardSkeleton() }
-                } else if (state.restaurants.isEmpty()) {
-                    item {
-                        EmptyStateView(
-                            icon = Icons.Outlined.Restaurant,
-                            title = "No Restaurants Found",
-                            message = "Try adjusting your filters.",
-                            actionTitle = if (state.activeFilterCount > 0) "Clear Filters" else null,
-                            onAction = onClearFilters,
-                            modifier = Modifier.padding(top = 40.dp),
-                        )
-                    }
-                } else {
-                    itemsIndexed(state.restaurants, key = { _, r -> r.id }) { index, restaurant ->
-                        RestaurantCard(
-                            restaurant = restaurant,
-                            isFavorited = false, // Wired in AND-024
-                            onFavoriteClick = onFavoriteClick?.let { callback -> { callback(restaurant.id) } },
-                            onClick = { onNavigateToRestaurantDetail(restaurant.id) },
-                        )
-                    }
-
-                    if (state.isLoadingMore) {
-                        item { InlineLoadingView() }
-                    }
-                }
-
-                // Bottom spacing
-                item { Spacer(modifier = Modifier.height(8.dp)) }
+                resultRows(state, actions, onFavoriteClick)
             }
         }
     }
 }
 
-// endregion
+/**
+ * Keyed on what a load changes, so a page that leaves the end in view asks for
+ * the next. The old effect captured the first state it saw, whose hasMore was
+ * false, and never fired.
+ */
+@Composable
+private fun LoadMoreEffect(state: RestaurantsScreenState, onLoadMore: (Int) -> Unit, isNearEnd: () -> Boolean) {
+    val nearEnd by remember { derivedStateOf(isNearEnd) }
+    LaunchedEffect(nearEnd, state.hasMore, state.isLoadingMore, state.isCheckingMore, state.isRefiltering, state.restaurants.size) {
+        if (nearEnd && state.hasMore && !state.isLoadingMore) onLoadMore(state.restaurants.lastIndex)
+    }
+}
 
-// region Sort Picker
+private fun LazyListScope.resultRows(
+    state: RestaurantsScreenState,
+    actions: RestaurantsActions,
+    onFavoriteClick: ((String) -> Unit)?,
+) {
+    if (state.isRefiltering) {
+        item(key = "refiltering") {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Updating results" },
+            )
+        }
+    }
+    if (state.isLoading) {
+        items(4) { RestaurantCardSkeleton() }
+        return
+    }
+    state.countText?.let { count ->
+        item(key = "count") {
+            Text(
+                count,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+    }
+    items(state.restaurants, key = { it.id }) { restaurant ->
+        Box(modifier = Modifier.alpha(if (state.isRefiltering) 0.5f else 1f)) {
+            RestaurantCard(
+                restaurant = restaurant,
+                now = state.now,
+                onFavoriteClick = onFavoriteClick?.let { save -> { save(restaurant.id) } },
+                onClick = { actions.onOpenRestaurant(restaurant.id) },
+            )
+        }
+    }
+    when {
+        state.isCheckingMore -> item(key = "checking") { CheckingMoreRow() }
+        state.isLoadingMore -> item(key = "more") { InlineLoadingView() }
+        state.isEmptyResult -> item(key = "empty") {
+            EmptyStateView(
+                icon = Icons.Outlined.Restaurant,
+                title = if (state.showOpenNowOnly) "No open restaurants found" else "No restaurants found",
+                message = state.emptyMessage,
+                actionTitle = when {
+                    state.canCheckMore -> "Check more"
+                    state.activeFilterCount > 0 -> "Clear filters"
+                    else -> null
+                },
+                onAction = if (state.canCheckMore) actions.onCheckMore else actions.onClearFilters,
+                modifier = Modifier.padding(top = 24.dp),
+            )
+        }
+        state.canCheckMore && !state.isRefiltering && state.errorMessage == null -> item(key = "check") {
+            OutlinedButton(onClick = actions.onCheckMore, modifier = Modifier.fillMaxWidth()) {
+                Text("Check more", color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CheckingMoreRow() {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+        Text("Checking more restaurants...", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun FiltersButton(count: Int, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        BadgedBox(badge = { if (count > 0) Badge { Text("$count") } }) {
+            Icon(
+                Icons.Filled.FilterList,
+                contentDescription = if (count > 0) "Filters, $count active" else "Filters",
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchField(text: String, onChange: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    OutlinedTextField(
+        value = text,
+        onValueChange = onChange,
+        label = { Text("Search restaurants or dishes") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = if (text.isEmpty()) {
+            null
+        } else {
+            {
+                IconButton(onClick = { onChange("") }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                }
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
 
 @Composable
 private fun SortPicker(
@@ -271,538 +345,72 @@ private fun SortPicker(
     onSortSelected: (RestaurantSortOption) -> Unit,
     onToggleOpenNow: () -> Unit,
 ) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            DiningChip(
+                text = "Open Now",
+                selected = showOpenNowOnly,
+                leadingIcon = {
+                    Icon(Icons.Filled.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+                },
+                onClick = onToggleOpenNow,
+            )
+        }
+        items(RestaurantSortOption.entries.toList()) { option ->
+            DiningChip(
+                text = option.displayName,
+                selected = selectedSort == option,
+                spoken = "Sort by ${option.displayName}",
+                onClick = { onSortSelected(option) },
+            )
+        }
+    }
+}
+
+/** One chip per filter, each removed with a tap, and Clear all at the end. */
+@Composable
+private fun ActiveFilters(filters: RestaurantFilters, actions: RestaurantsActions) {
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Open Now toggle
-        item {
-            FilterChip(
-                selected = showOpenNowOnly,
-                onClick = onToggleOpenNow,
-                label = { Text("Open Now", style = MaterialTheme.typography.labelMedium) },
-                leadingIcon = {
-                    Icon(
-                        Icons.Filled.AccessTime,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = Color(0xFF4CAF50),
-                    selectedLabelColor = Color.White,
-                    selectedLeadingIconColor = Color.White,
-                ),
-                modifier = Modifier.semantics {
-                    contentDescription = if (showOpenNowOnly) "Open Now filter active, tap to show all" else "Open Now filter, tap to show only open restaurants"
-                },
-            )
-        }
-
-        // Sort options
-        items(RestaurantSortOption.entries.toList()) { option ->
-            FilterChip(
-                selected = selectedSort == option,
-                onClick = { onSortSelected(option) },
-                label = { Text(option.displayName, style = MaterialTheme.typography.labelMedium) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-            )
-        }
-    }
-}
-
-// endregion
-
-// region Active Filters Bar
-
-@Composable
-private fun ActiveFiltersBar(
-    count: Int,
-    onClearAll: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "$count filter${if (count > 1) "s" else ""} active",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TextButton(onClick = onClearAll) {
-            Text(
-                "Clear All",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+        items(filters.chips) { (label, without) ->
+            InputChip(
+                selected = false,
+                onClick = { actions.onFiltersChanged(without) },
+                label = { Text(label) },
+                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.semantics { contentDescription = "Remove filter: $label" },
             )
+        }
+        item {
+            TextButton(onClick = actions.onClearFilters) {
+                Text("Clear all", color = MaterialTheme.colorScheme.onSurface)
+            }
         }
     }
 }
 
-// endregion
-
-// region Error Banner
-
 @Composable
-private fun ErrorBanner(
-    message: String,
-    onRetry: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-    ) {
+private fun Notice(message: String, icon: ImageVector, actionLabel: String? = null, onAction: () -> Unit = {}) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                Icons.Filled.Warning,
+                icon,
                 contentDescription = null,
-                tint = Color(0xFFFFC107),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onRetry) {
-                Text(
-                    "Retry",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                )
+            Column(modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
+                Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            }
+            if (actionLabel != null) {
+                TextButton(onClick = onAction) { Text(actionLabel, color = MaterialTheme.colorScheme.onSurface) }
             }
         }
     }
 }
-
-// endregion
-
-// region Restaurant Card
-
-/**
- * Restaurant card matching iOS RestaurantCardView.swift.
- * Horizontal layout: image | content (name, cuisine, rating, location, open status).
- */
-@Composable
-fun RestaurantCard(
-    restaurant: Restaurant,
-    isFavorited: Boolean = false,
-    onFavoriteClick: (() -> Unit)? = null,
-    onClick: () -> Unit = {},
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .semantics {
-                contentDescription = "${restaurant.name}, ${restaurant.cuisine ?: "restaurant"}, ${restaurant.ratingText}"
-            },
-        shape = RoundedCornerShape(14.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // Image
-            CachedAsyncImage(
-                url = restaurant.imageUrl,
-                contentDescription = restaurant.name,
-                modifier = Modifier
-                    .size(100.dp)
-                    .clip(RoundedCornerShape(12.dp)),
-            )
-
-            // Content
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                // Name + Favorite
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = restaurant.name,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (onFavoriteClick != null) {
-                        IconButton(
-                            onClick = onFavoriteClick,
-                            modifier = Modifier.size(24.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (isFavorited) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = if (isFavorited) "Remove from saved" else "Save restaurant",
-                                tint = if (isFavorited) Color.Red else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-
-                // Cuisine & Price
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    restaurant.cuisine?.let { cuisine ->
-                        Text(
-                            text = cuisine,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    restaurant.priceRange?.let { price ->
-                        Text(
-                            text = price,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = Color(0xFF4CAF50),
-                        )
-                    }
-                }
-
-                // Rating
-                restaurant.rating?.let { rating ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.semantics {
-                            contentDescription = "${String.format(Locale.US, "%.1f", rating)} out of 5 stars"
-                        }
-                    ) {
-                        for (star in 1..5) {
-                            val starVal = star.toDouble()
-                            Icon(
-                                Icons.Filled.Star,
-                                contentDescription = null,
-                                tint = when {
-                                    starVal <= rating -> Color(0xFFFFC107)
-                                    starVal - 0.5 <= rating -> Color(0xFFFFC107).copy(alpha = 0.5f)
-                                    else -> Color.Gray.copy(alpha = 0.3f)
-                                },
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
-                        Text(
-                            text = String.format(Locale.US, "%.1f", rating),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                // Location + Open Status
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (restaurant.displayLocation.isNotBlank()) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                Icons.Filled.LocationOn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Text(
-                                text = restaurant.displayLocation,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
-                    restaurant.isOpenNow()?.let { isOpen ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.semantics {
-                                contentDescription = if (isOpen) "Currently open" else "Currently closed"
-                            },
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isOpen) Color(0xFF4CAF50) else Color(0xFFF44336)),
-                            )
-                            Text(
-                                text = if (isOpen) "Open" else "Closed",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = if (isOpen) Color(0xFF4CAF50) else Color(0xFFF44336),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// endregion
-
-// region Restaurant Card Skeleton
-
-@Composable
-fun RestaurantCardSkeleton() {
-    val shimmerBrush = rememberShimmerBrush()
-
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // Image placeholder
-            Box(
-                modifier = Modifier
-                    .size(100.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(shimmerBrush),
-            )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                // Name row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(16.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(shimmerBrush),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(shimmerBrush),
-                    )
-                }
-
-                // Cuisine + price row
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .width(70.dp)
-                            .height(12.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(shimmerBrush),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(30.dp)
-                            .height(12.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(shimmerBrush),
-                    )
-                }
-
-                // Rating row
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    repeat(5) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(shimmerBrush),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .width(24.dp)
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(shimmerBrush),
-                    )
-                }
-
-                // Location row
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(shimmerBrush),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(100.dp)
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(shimmerBrush),
-                    )
-                }
-            }
-        }
-    }
-}
-
-// endregion
-
-// region Restaurant Filter Sheet
-
-/**
- * Filter sheet for restaurants matching iOS RestaurantFilterSheet.
- * Cuisine horizontal scroll multi-select + Price range grid.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun RestaurantFilterSheet(
-    availableCuisines: List<String>,
-    selectedCuisines: Set<String>,
-    selectedPriceRanges: Set<String>,
-    onToggleCuisine: (String) -> Unit,
-    onTogglePriceRange: (String) -> Unit,
-    onClearFilters: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-
-    // Flag backdrop blur scope so MainNavHost picks up a real RenderEffect
-    // blur on Android 12+ while the filter sheet is presented.
-    val backdrop = com.desmoines.aipulse.ui.theme.LocalBackdropBlurState.current
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        backdrop.isBlurred = true
-        onDispose { backdrop.isBlurred = false }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        scrimColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onClearFilters) {
-                    Text("Clear")
-                }
-                Text(
-                    "Filters",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    modifier = Modifier.semantics { heading() }
-                )
-                TextButton(onClick = onDismiss) {
-                    Text("Done", fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Cuisine section
-            Text(
-                "Cuisine",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
-
-            if (availableCuisines.isNotEmpty()) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(availableCuisines) { cuisine ->
-                        FilterChip(
-                            selected = selectedCuisines.contains(cuisine),
-                            onClick = { onToggleCuisine(cuisine) },
-                            label = {
-                                Text(
-                                    cuisine,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                        )
-                    }
-                }
-            } else {
-                Text(
-                    "Loading cuisines...",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Price Range section
-            Text(
-                "Price Range",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PriceRange.entries.forEach { range ->
-                    val isSelected = selectedPriceRanges.contains(range.symbol)
-                    Surface(
-                        onClick = { onTogglePriceRange(range.symbol) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            text = range.symbol,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(vertical = 10.dp)
-                                .fillMaxWidth(),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-// endregion

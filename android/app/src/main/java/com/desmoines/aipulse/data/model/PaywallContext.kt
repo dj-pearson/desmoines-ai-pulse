@@ -24,11 +24,6 @@ enum class PaywallContext(
         headline = "Get the insider edge",
         body = "Insider tips, advanced filters, and premium recommendations — unlock with Insider.",
     ),
-    DINING_TIPS(
-        id = "dining_tips",
-        headline = "Dine like a local",
-        body = "Unlock dining tips and premium picks for every restaurant with Insider.",
-    ),
     PREMIUM_FILTERS(
         id = "premium_filters",
         headline = "Filter like an Insider",

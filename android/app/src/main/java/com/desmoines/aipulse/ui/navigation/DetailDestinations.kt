@@ -15,6 +15,7 @@ import com.desmoines.aipulse.ui.screens.eventdetail.EventDetailScreen
 import com.desmoines.aipulse.ui.screens.eventdetail.EventDetailViewModel
 import com.desmoines.aipulse.ui.screens.attractiondetail.AttractionDetailScreen
 import com.desmoines.aipulse.ui.screens.attractiondetail.AttractionDetailViewModel
+import com.desmoines.aipulse.ui.screens.restaurantdetail.RestaurantDetailActions
 import com.desmoines.aipulse.ui.screens.restaurantdetail.RestaurantDetailScreen
 import com.desmoines.aipulse.ui.screens.restaurantdetail.RestaurantDetailViewModel
 import com.desmoines.aipulse.ui.screens.subscription.SubscriptionViewModel
@@ -143,8 +144,8 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
         val restaurantId = backStackEntry.arguments?.getString("restaurantId") ?: return@composable
         val viewModel: RestaurantDetailViewModel = hiltViewModel()
         val restSubViewModel: SubscriptionViewModel = hiltViewModel()
-        val restaurant by viewModel.restaurant.collectAsStateWithLifecycle()
-        val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+        val restaurantState by viewModel.state.collectAsStateWithLifecycle()
+        val closureReport by viewModel.report.collectAsStateWithLifecycle()
         val isFavorited by viewModel.isFavorited.collectAsStateWithLifecycle()
         val restSubState by restSubViewModel.uiState.collectAsStateWithLifecycle()
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -163,56 +164,77 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
         }
 
         RestaurantDetailScreen(
-            restaurant = restaurant,
-            isLoading = isLoading,
+            state = restaurantState,
+            report = closureReport,
             isFavorited = isFavorited,
             currentTier = restSubState.currentTier,
             distanceText = viewModel.formattedDistance(),
-            onNavigateBack = { navController.popBackStack() },
-            onShare = {
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, viewModel.shareText)
-                }
-                context.startActivity(Intent.createChooser(shareIntent, "Share Restaurant"))
-            },
-            onToggleFavorite = { viewModel.toggleFavorite() },
-            onCall = {
-                viewModel.createCallIntent()?.let { intent ->
-                    // A device with no dialer (most tablets) throws
-                    // ActivityNotFoundException here rather than doing nothing.
-                    runCatching { context.startActivity(intent) }.onFailure {
-                        android.widget.Toast.makeText(
-                            context,
-                            "No phone app available.",
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
+            actions = RestaurantDetailActions(
+                onNavigateBack = { navController.popBackStack() },
+                onShare = {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, viewModel.shareText)
                     }
-                }
-            },
-            onOpenWebsite = {
-                viewModel.createWebsiteIntent()?.let { intent ->
-                    runCatching { context.startActivity(intent) }.onFailure {
+                    context.startActivity(Intent.createChooser(shareIntent, "Share Restaurant"))
+                },
+                onToggleFavorite = { viewModel.toggleFavorite() },
+                onCall = {
+                    viewModel.createCallIntent()?.let { intent ->
+                        // A device with no dialer (most tablets) throws
+                        // ActivityNotFoundException here rather than doing nothing.
+                        runCatching { context.startActivity(intent) }.onFailure {
+                            android.widget.Toast.makeText(
+                                context,
+                                "No phone app available.",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                },
+                onOpenWebsite = {
+                    viewModel.createWebsiteIntent()?.let { intent ->
+                        runCatching { context.startActivity(intent) }.onFailure {
+                            android.widget.Toast.makeText(
+                                context,
+                                "No browser available.",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                },
+                onOpenDirections = {
+                    // Both hops go through the safe launcher: the old catch block
+                    // called startActivity again unguarded, so a device with neither
+                    // Google Maps nor a geo: handler crashed from inside the handler.
+                    if (!com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsIntent())) {
+                        com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsFallbackIntent())
+                    }
+                },
+                onShowSubscription = {
+                    navController.navigate(Route.Subscription.route)
+                },
+                onNavigateToAuth = { navController.navigate(Route.Auth.route) },
+                onBrowse = {
+                    // Off the page that has nothing on it, so Back from Dining skips it.
+                    navController.popBackStack()
+                    navController.navigate(Route.Dining.route) { launchSingleTop = true }
+                },
+                onRetry = viewModel::retry,
+                onOpenLink = { url ->
+                    if (!com.desmoines.aipulse.util.SafeLinkLauncher.openUrl(context, url)) {
                         android.widget.Toast.makeText(
                             context,
                             "No browser available.",
                             android.widget.Toast.LENGTH_SHORT,
                         ).show()
                     }
-                }
-            },
-            onOpenDirections = {
-                // Both hops go through the safe launcher: the old catch block
-                // called startActivity again unguarded, so a device with neither
-                // Google Maps nor a geo: handler crashed from inside the handler.
-                if (!com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsIntent())) {
-                    com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsFallbackIntent())
-                }
-            },
-            onShowSubscription = {
-                navController.navigate(Route.Subscription.route)
-            },
-            onNavigateToAuth = { navController.navigate(Route.Auth.route) },
+                },
+                onOpenReport = viewModel::openReport,
+                onReportNote = viewModel::setReportNote,
+                onSendReport = viewModel::sendReport,
+                onDismissReport = viewModel::dismissReport,
+            ),
         )
     }
 

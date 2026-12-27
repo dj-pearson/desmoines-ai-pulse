@@ -197,9 +197,10 @@ fun MainScreen(
                     restoreState = true
                 }
             }
-            // The filter waits in DeepLinkHandler.pendingRestaurantsOpenNow
-            // until RestaurantsViewModel picks it up.
-            is DeepLinkHandler.Destination.RestaurantsOpenNow -> {
+            // The filter waits in DeepLinkHandler.pendingRestaurantsOpenNow or
+            // pendingRestaurantFilter until RestaurantsViewModel picks it up.
+            is DeepLinkHandler.Destination.RestaurantsOpenNow,
+            is DeepLinkHandler.Destination.RestaurantsFiltered -> {
                 navController.navigate(Route.Dining.route) {
                     popUpTo(navController.graph.findStartDestination().id) {
                         saveState = true

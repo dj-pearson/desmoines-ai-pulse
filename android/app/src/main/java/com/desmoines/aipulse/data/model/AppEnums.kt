@@ -137,7 +137,10 @@ enum class RestaurantSortOption(val displayName: String) {
     NEWEST("Newest"),
     ALPHABETICAL("A-Z"),
     PRICE_LOW("Price: Low"),
-    PRICE_HIGH("Price: High");
+    PRICE_HIGH("Price: High"),
+
+    /** Needs the user's location; the Dining screen asks for it only when this is chosen. */
+    NEAREST("Nearest");
 }
 
 // endregion

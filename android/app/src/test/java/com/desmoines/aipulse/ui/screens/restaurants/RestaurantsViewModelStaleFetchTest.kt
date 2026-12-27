@@ -6,6 +6,7 @@ import com.desmoines.aipulse.data.remote.BillingService
 import com.desmoines.aipulse.data.remote.RestaurantsResponse
 import com.desmoines.aipulse.data.repository.RestaurantsRepository
 import com.desmoines.aipulse.util.DeepLinkHandler
+import com.desmoines.aipulse.util.LocationService
 import com.desmoines.aipulse.util.NetworkMonitor
 import io.mockk.coEvery
 import io.mockk.every
@@ -44,6 +45,7 @@ class RestaurantsViewModelStaleFetchTest {
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         repository = mockk(relaxed = true)
+        coEvery { repository.fetchAvailableCuisines() } returns Result.success(emptyList())
         networkMonitor = mockk(relaxed = true)
         billingService = mockk(relaxed = true)
         every { billingService.currentTier } returns MutableStateFlow(SubscriptionTier.FREE)
@@ -60,11 +62,13 @@ class RestaurantsViewModelStaleFetchTest {
 
     private val deepLinkHandler = DeepLinkHandler()
 
-    private fun vm() = RestaurantsViewModel(repository, networkMonitor, billingService, deepLinkHandler)
+    private fun vm() = RestaurantsViewModel(
+        repository, networkMonitor, billingService, deepLinkHandler, mockk<LocationService>(relaxed = true),
+    )
 
     @Test
     fun `an open-now link turns Open now on once and is consumed`() = runTest(testDispatcher) {
-        coEvery { repository.fetchRestaurants(any()) } returns response("A")
+        coEvery { repository.fetchRestaurants(any(), any()) } returns response("A")
         deepLinkHandler.publish(DeepLinkHandler.Destination.RestaurantsOpenNow)
 
         val viewModel = vm()
@@ -77,7 +81,7 @@ class RestaurantsViewModelStaleFetchTest {
 
     @Test
     fun `without a link the Dining tab opens unfiltered`() = runTest(testDispatcher) {
-        coEvery { repository.fetchRestaurants(any()) } returns response("A")
+        coEvery { repository.fetchRestaurants(any(), any()) } returns response("A")
 
         val viewModel = vm()
         backgroundScope.launch { viewModel.uiState.collect {} }
@@ -90,7 +94,7 @@ class RestaurantsViewModelStaleFetchTest {
     fun `a slow superseded refresh does not overwrite the latest result`() = runTest(testDispatcher) {
         // First (older) refresh is slow and returns [A]; second (newer) is fast and returns [B].
         val pending = ArrayDeque(listOf(100L to response("A"), 10L to response("B")))
-        coEvery { repository.fetchRestaurants(any()) } coAnswers {
+        coEvery { repository.fetchRestaurants(any(), any()) } coAnswers {
             val (delayMs, result) = pending.removeFirst()
             delay(delayMs)
             result

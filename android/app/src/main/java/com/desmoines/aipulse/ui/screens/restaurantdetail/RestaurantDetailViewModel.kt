@@ -6,18 +6,44 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.remote.BillingService
+import com.desmoines.aipulse.data.remote.EntityNotFoundException
+import com.desmoines.aipulse.data.remote.ReportLimitException
 import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.data.repository.RestaurantsRepository
+import com.desmoines.aipulse.ui.components.DetailLoadState
 import com.desmoines.aipulse.util.LocationService
+import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.PlaceShareLinks
+import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
+import com.desmoines.aipulse.util.onReconnect
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import java.util.Locale
+
+/** The "Has this place closed?" dialog. */
+data class ClosureReportState(
+    val isOpen: Boolean = false,
+    val note: String = "",
+    val isSending: Boolean = false,
+    val sentMessage: String? = null,
+    val error: String? = null,
+) {
+    companion object {
+        const val MAX_NOTE = 500
+        const val FAILED = "We couldn't send that. Please try again in a minute."
+
+        fun sent(name: String): String =
+            "Thanks. We received your report and will check $name. The listing hasn't been changed."
+    }
+}
 
 /**
  * ViewModel for the Restaurant Detail screen.
@@ -30,16 +56,19 @@ class RestaurantDetailViewModel @Inject constructor(
     private val favoritesRepository: FavoritesRepository,
     private val authRepository: AuthRepository,
     private val billingService: BillingService,
+    private val networkMonitor: NetworkMonitor,
 ) : ViewModel() {
 
-    private val _restaurant = MutableStateFlow<Restaurant?>(null)
-    val restaurant: StateFlow<Restaurant?> = _restaurant.asStateFlow()
+    private val _state = MutableStateFlow<DetailLoadState<Restaurant>>(DetailLoadState.Loading())
+    val state: StateFlow<DetailLoadState<Restaurant>> = _state.asStateFlow()
 
-    private val _isLoading = MutableStateFlow(false)
-    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+    private val _report = MutableStateFlow(ClosureReportState())
+    val report: StateFlow<ClosureReportState> = _report.asStateFlow()
 
-    private val _errorMessage = MutableStateFlow<String?>(null)
-    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+    private val restaurant: Restaurant? get() = _state.value.itemOrPreview
+
+    private var requestedId: String? = null
+    private var loadJob: Job? = null
 
     private val _isFavorited = MutableStateFlow(false)
     val isFavorited: StateFlow<Boolean> = _isFavorited.asStateFlow()
@@ -47,21 +76,79 @@ class RestaurantDetailViewModel @Inject constructor(
     private val _favoriteError = MutableStateFlow<String?>(null)
     val favoriteError: StateFlow<String?> = _favoriteError.asStateFlow()
 
-    fun loadRestaurant(id: String) {
+    init {
         viewModelScope.launch {
-            _isLoading.value = true
-            _errorMessage.value = null
-
-            restaurantsRepository.fetchRestaurant(id)
-                .onSuccess {
-                    _restaurant.value = it
-                    refreshFavoriteState(it.id)
-                }
-                .onFailure { _errorMessage.value = it.message }
-
-            _isLoading.value = false
+            networkMonitor.isConnected.onReconnect().collect {
+                delay(RECONNECT_DEBOUNCE_MS)
+                val current = _state.value
+                val incomplete = current is DetailLoadState.Failed ||
+                    (current is DetailLoadState.Loaded && current.isSavedCopy)
+                if (incomplete && networkMonitor.isConnected.value) retry()
+            }
         }
     }
+
+    /** Shows the best saved copy at once, then the full row, or says why there is none. */
+    fun loadRestaurant(id: String) {
+        val current = restaurant.takeIf { requestedId == id }
+        requestedId = id
+        loadJob?.cancel()
+        _state.value = DetailLoadState.Loading(current)
+        loadJob = viewModelScope.launch {
+            if (current == null) {
+                restaurantsRepository.cachedRestaurant(id)?.let { _state.value = DetailLoadState.Loading(it) }
+            }
+            restaurantsRepository.fetchRestaurant(id)
+                .onSuccess {
+                    _state.value = DetailLoadState.Loaded(it, isSavedCopy = !networkMonitor.isConnected.value)
+                    refreshFavoriteState(it.id)
+                }
+                .onFailure { error ->
+                    _state.value =
+                        if (error is EntityNotFoundException) DetailLoadState.NotFound else DetailLoadState.Failed
+                }
+        }
+    }
+
+    fun retry() {
+        requestedId?.let(::loadRestaurant)
+    }
+
+    // region Closure report
+
+    fun openReport() {
+        _report.value = ClosureReportState(isOpen = true)
+    }
+
+    fun dismissReport() {
+        if (!_report.value.isSending) _report.value = ClosureReportState()
+    }
+
+    fun setReportNote(note: String) {
+        if (note.length <= ClosureReportState.MAX_NOTE) _report.update { it.copy(note = note) }
+    }
+
+    /** Sends the report. The listing itself is never changed from here, and the reply says so. */
+    fun sendReport() {
+        val place = restaurant ?: return
+        if (_report.value.isSending || _report.value.sentMessage != null) return
+        _report.update { it.copy(isSending = true, error = null) }
+        viewModelScope.launch {
+            val note = _report.value.note.trim().ifEmpty { null }
+            val result = restaurantsRepository.reportClosed(place.id, note)
+            val error = result.exceptionOrNull()
+            _report.update {
+                when {
+                    result.isSuccess -> it.copy(isSending = false, sentMessage = ClosureReportState.sent(place.name))
+                    error is ReportLimitException ->
+                        it.copy(isSending = false, error = error.message?.takeIf(String::isNotBlank) ?: ClosureReportState.FAILED)
+                    else -> it.copy(isSending = false, error = ClosureReportState.FAILED)
+                }
+            }
+        }
+    }
+
+    // endregion
 
     /**
      * Reads the persisted favorite state for [restaurantId].
@@ -84,7 +171,7 @@ class RestaurantDetailViewModel @Inject constructor(
     }
 
     fun toggleFavorite() {
-        val restaurantId = _restaurant.value?.id ?: return
+        val restaurantId = restaurant?.id ?: return
         val userId = authRepository.currentUserId
         if (userId == null) {
             _favoriteError.value = "Sign in to save restaurants."
@@ -113,25 +200,25 @@ class RestaurantDetailViewModel @Inject constructor(
      * Returns null if location unavailable or restaurant has no coordinates.
      */
     fun formattedDistance(): String? {
-        val coord = _restaurant.value?.coordinate ?: return null
+        val coord = restaurant?.coordinate ?: return null
         return locationService.formattedDistance(coord.latitude, coord.longitude)
     }
 
     // MARK: - Intents
 
     fun createCallIntent(): Intent? {
-        val uri = _restaurant.value?.callUri ?: return null
+        val uri = restaurant?.callUri ?: return null
         return Intent(Intent.ACTION_DIAL, uri)
     }
 
     fun createWebsiteIntent(): Intent? {
-        val uri = _restaurant.value?.websiteUri ?: return null
+        val uri = restaurant?.websiteUri ?: return null
         return Intent(Intent.ACTION_VIEW, uri)
     }
 
     fun createDirectionsIntent(): Intent? {
-        val coord = _restaurant.value?.coordinate ?: return null
-        val name = _restaurant.value?.name?.let {
+        val coord = restaurant?.coordinate ?: return null
+        val name = restaurant?.name?.let {
             Uri.encode(it)
         } ?: ""
         val uri = Uri.parse("google.navigation:q=${coord.latitude},${coord.longitude}&q=$name")
@@ -141,7 +228,7 @@ class RestaurantDetailViewModel @Inject constructor(
     }
 
     fun createDirectionsFallbackIntent(): Intent? {
-        val coord = _restaurant.value?.coordinate ?: return null
+        val coord = restaurant?.coordinate ?: return null
         val uri = Uri.parse("geo:${coord.latitude},${coord.longitude}?q=${coord.latitude},${coord.longitude}")
         return Intent(Intent.ACTION_VIEW, uri)
     }
@@ -151,49 +238,11 @@ class RestaurantDetailViewModel @Inject constructor(
     /** Ends with the restaurant's page, by slug or id as iOS shareURL (AND-AUDIT-034). */
     val shareText: String
         get() {
-            val r = _restaurant.value ?: return ""
+            val r = restaurant ?: return ""
             val parts = mutableListOf(r.name)
             r.cuisine?.let { parts.add("($it)") }
             parts.add("- ${r.displayLocation}")
             r.rating?.let { parts.add("\u2B50 ${String.format(Locale.US, "%.1f", it)}") }
             return parts.joinToString(" ") + "\n\n" + PlaceShareLinks.footer(PlaceShareLinks.restaurantUrl(r.slug, r.id))
         }
-
-    // MARK: - Dining Tips
-
-    fun getDiningTipText(): String {
-        val r = _restaurant.value ?: return ""
-        val tips = mutableListOf<String>()
-
-        r.priceRange?.let { price ->
-            when (price) {
-                "$" -> tips.add("Great value spot! Perfect for a casual meal without breaking the bank.")
-                "$$" -> tips.add("Moderately priced with generous portions \u2014 a solid pick for date night or group dinners.")
-                "$$$" -> tips.add("Upscale dining experience. Reservations recommended, especially on weekends.")
-                "$$$$" -> tips.add("Fine dining at its best. Consider the tasting menu for the full experience.")
-            }
-        }
-
-        r.cuisine?.let { cuisine ->
-            val lower = cuisine.lowercase()
-            when {
-                lower.contains("italian") || lower.contains("pizza") ->
-                    tips.add("Ask about daily pasta specials \u2014 they're often not on the menu.")
-                lower.contains("mexican") || lower.contains("taco") ->
-                    tips.add("Try the house salsa and ask if they have off-menu specials.")
-                lower.contains("bbq") || lower.contains("barbecue") ->
-                    tips.add("Get there early \u2014 the best cuts sell out fast!")
-                lower.contains("asian") || lower.contains("sushi") || lower.contains("chinese") || lower.contains("thai") ->
-                    tips.add("Don't skip the appetizers \u2014 they're often the hidden gems here.")
-                lower.contains("breakfast") || lower.contains("brunch") ->
-                    tips.add("Weekend brunch gets busy. Arrive before 10 AM or expect a wait.")
-            }
-        }
-
-        if (tips.isEmpty()) {
-            tips.add("Local favorite! Ask your server for their personal recommendation \u2014 you won't be disappointed.")
-        }
-
-        return tips.joinToString(" ")
-    }
 }

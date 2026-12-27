@@ -2,11 +2,17 @@ package com.desmoines.aipulse.data.repository
 
 import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.data.local.CacheManager
+import com.desmoines.aipulse.data.local.CachedRestaurantsPage
+import com.desmoines.aipulse.data.model.DishMatch
 import com.desmoines.aipulse.data.model.Restaurant
+import com.desmoines.aipulse.data.model.RestaurantSortOption
+import com.desmoines.aipulse.data.remote.EntityNotFoundException
+import com.desmoines.aipulse.data.remote.RestaurantQueryBuilder
 import com.desmoines.aipulse.data.remote.RestaurantsQuery
 import com.desmoines.aipulse.data.remote.RestaurantsRemoteDataSource
 import com.desmoines.aipulse.data.remote.RestaurantsResponse
 import com.desmoines.aipulse.util.suspendRunCatching
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 /**
@@ -20,42 +26,59 @@ class RestaurantsRepositoryImpl @Inject constructor(
     private val cacheManager: CacheManager,
 ) : RestaurantsRepository {
 
-    override suspend fun fetchRestaurants(query: RestaurantsQuery): Result<RestaurantsResponse> {
-        val cacheKey = CacheManager.restaurantsKey(
-            "list", query.searchText, query.cuisines?.joinToString(","),
-            query.priceRanges?.joinToString(","), query.locations?.joinToString(","),
-            query.minRating, query.isFeatured, query.sortBy, query.limit, query.offset,
-        )
+    override suspend fun fetchRestaurants(
+        query: RestaurantsQuery,
+        forceRefresh: Boolean,
+    ): Result<RestaurantsResponse> {
+        // A nearest list is about where the user stood; it is never saved.
+        if (query.sortBy == RestaurantSortOption.NEAREST) {
+            return suspendRunCatching { remoteDataSource.fetchRestaurants(query) }
+        }
+        val cacheKey = listKey(query)
 
-        if (cacheManager.isCacheFresh(cacheKey)) {
-            cacheManager.getCachedRestaurants(cacheKey)?.let { cached ->
-                return Result.success(RestaurantsResponse(restaurants = cached, totalCount = cached.size, hasMore = false))
+        if (!forceRefresh) {
+            cacheManager.getCachedRestaurantsPage(cacheKey)?.let { page ->
+                return Result.success(cachedRestaurantsResponse(page, query))
             }
         }
 
         return suspendRunCatching {
             remoteDataSource.fetchRestaurants(query).also { response ->
-                cacheManager.cacheRestaurants(cacheKey, response.restaurants)
+                cacheManager.cacheRestaurants(cacheKey, response.restaurants, totalCount = response.totalCount)
             }
         }.recoverCatching { error ->
             AppLogger.network.error("fetchRestaurants failed, trying stale cache: ${error.message}", error)
-            val stale = cacheManager.getCachedRestaurants(cacheKey, allowStale = true)
-                ?: throw error
-            RestaurantsResponse(restaurants = stale, totalCount = stale.size, hasMore = false)
+            cachedRestaurants(query)?.copy(isStale = true) ?: throw error
         }
+    }
+
+    override suspend fun cachedRestaurants(query: RestaurantsQuery): RestaurantsResponse? {
+        if (query.sortBy == RestaurantSortOption.NEAREST) return null
+        return cacheManager.getCachedRestaurantsPage(listKey(query), allowStale = true)
+            ?.let { cachedRestaurantsResponse(it, query) }
     }
 
     override suspend fun fetchRestaurant(id: String): Result<Restaurant> {
-        cacheManager.getCachedRestaurant(id)?.let { cached ->
-            return Result.success(cached)
-        }
+        val cacheKey = CacheManager.singleRestaurantKey(id)
+        // Only a full row fetched for this page counts as an answer. A copy
+        // left by the map or a search has no phone, hours or photo.
+        cacheManager.getCachedRestaurants(cacheKey)?.firstOrNull()?.let { return Result.success(it) }
 
         return suspendRunCatching {
             remoteDataSource.fetchRestaurant(id).also { restaurant ->
-                cacheManager.cacheRestaurants(CacheManager.restaurantsKey("single", id), listOf(restaurant))
+                cacheManager.cacheRestaurants(cacheKey, listOf(restaurant))
             }
-        }.onFailure { AppLogger.network.error("fetchRestaurant($id) failed: ${it.message}", it) }
+        }.recoverCatching { error ->
+            // No such row is an answer from the server, not a failure to reach it.
+            if (error is EntityNotFoundException) throw error
+            AppLogger.network.error("fetchRestaurant($id) failed, trying saved copies: ${error.message}", error)
+            cachedRestaurant(id) ?: throw error
+        }
     }
+
+    override suspend fun cachedRestaurant(id: String): Restaurant? =
+        cacheManager.getCachedRestaurants(CacheManager.singleRestaurantKey(id), allowStale = true)?.firstOrNull()
+            ?: cacheManager.findCachedRestaurant(id)
 
     override suspend fun fuzzySearchRestaurants(query: String, limit: Int): Result<List<Restaurant>> {
         val cacheKey = CacheManager.restaurantsKey("fuzzy", query, limit)
@@ -102,4 +125,55 @@ class RestaurantsRepositoryImpl @Inject constructor(
             remoteDataSource.fetchAvailableCuisines()
         }.onFailure { AppLogger.network.error("fetchAvailableCuisines failed: ${it.message}", it) }
     }
+
+    override suspend fun searchDishes(query: String, limit: Int): Result<List<DishMatch>?> =
+        suspendRunCatching { remoteDataSource.searchDishes(query, limit) }
+            .onFailure { AppLogger.network.error("searchDishes failed: ${it.message}", it) }
+
+    override suspend fun reportClosed(restaurantId: String, note: String?): Result<Unit> =
+        suspendRunCatching { remoteDataSource.reportClosed(restaurantId, note) }
+            .onFailure { AppLogger.network.error("reportClosed failed: ${it.message}", it) }
+
+    companion object {
+        /**
+         * Every field is labelled: the parts used to be joined with nulls
+         * dropped, so a cuisine and a location of the same name shared a key.
+         */
+        internal fun listKey(query: RestaurantsQuery): String = CacheManager.restaurantsKey(
+            "list",
+            "q=${query.searchText?.trim().orEmpty()}",
+            "cuisine=${query.cuisines.orEmpty().sorted().joinToString(",")}",
+            "price=${query.priceRanges.orEmpty().sorted().joinToString(",")}",
+            "location=${query.locations.orEmpty().sorted().joinToString(",")}",
+            "area=${query.areas.sorted().joinToString(",") { it.slug }}",
+            "diet=${query.diets.sorted().joinToString(",") { it.key }}",
+            "status=${query.statuses.sorted().joinToString(",")}",
+            "rating=${query.minRating}",
+            "featured=${query.isFeatured == true}",
+            "sort=${query.sortBy}",
+            "seed=${seedFor(query)}",
+            query.limit,
+            query.offset,
+        )
+
+        private fun seedFor(query: RestaurantsQuery): Long? =
+            if (RestaurantQueryBuilder.usesRotation(query)) {
+                query.rotationSeed ?: RestaurantQueryBuilder.rotationSeed(Instant.now())
+            } else {
+                null
+            }
+    }
+}
+
+/**
+ * Turns a cached page back into a response, as cachedEventsResponse does. A
+ * cached page that said hasMore = false ended the Dining list at 30 places.
+ */
+internal fun cachedRestaurantsResponse(page: CachedRestaurantsPage, query: RestaurantsQuery): RestaurantsResponse {
+    val total = page.totalCount ?: (query.offset + page.restaurants.size)
+    return RestaurantsResponse(
+        restaurants = page.restaurants,
+        totalCount = total,
+        hasMore = if (page.totalCount != null) query.offset + query.limit < total else page.restaurants.size >= query.limit,
+    )
 }

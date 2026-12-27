@@ -3,6 +3,7 @@ package com.desmoines.aipulse.util
 import android.content.Intent
 import android.net.Uri
 import com.desmoines.aipulse.data.model.Neighborhood as NeighborhoodGuide
+import com.desmoines.aipulse.data.model.RestaurantDiet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,6 +73,12 @@ class DeepLinkHandler @Inject constructor() {
         data object RestaurantsOpenNow : Destination()
 
         /**
+         * The Dining tab with another filter on: /restaurants/new and
+         * /restaurants/dietary. The filter waits in [pendingRestaurantFilter].
+         */
+        data class RestaurantsFiltered(val filter: RestaurantFilterLink) : Destination()
+
+        /**
          * Search on Events with the kids-and-family filter on: /events/kids
          * (iOS kidsDestination, AND-AUDIT-041). The flag waits in
          * [pendingKidsEvents] until SearchViewModel applies it.
@@ -85,6 +92,15 @@ class DeepLinkHandler @Inject constructor() {
          * SearchViewModel applies them.
          */
         data class DateNight(val times: DateNightFilter.Times) : Destination()
+    }
+
+    /** What a restaurants landing link asks the Dining tab to show. */
+    sealed interface RestaurantFilterLink {
+        data object NewOpenings : RestaurantFilterLink
+        data class Diet(val diet: RestaurantDiet) : RestaurantFilterLink
+
+        /** /restaurants/dietary names no diet, so the filter sheet opens to pick one. */
+        data object ChooseDiet : RestaurantFilterLink
     }
 
     enum class TabDestination {
@@ -117,6 +133,10 @@ class DeepLinkHandler @Inject constructor() {
     // reason: the Dining view model may not exist when MainScreen navigates.
     private val _pendingRestaurantsOpenNow = MutableStateFlow(false)
     val pendingRestaurantsOpenNow: StateFlow<Boolean> = _pendingRestaurantsOpenNow.asStateFlow()
+
+    // A /restaurants/new or /restaurants/dietary link's filter, likewise.
+    private val _pendingRestaurantFilter = MutableStateFlow<RestaurantFilterLink?>(null)
+    val pendingRestaurantFilter: StateFlow<RestaurantFilterLink?> = _pendingRestaurantFilter.asStateFlow()
 
     // An /events/kids link, held for SearchViewModel for the same reason.
     private val _pendingKidsEvents = MutableStateFlow(false)
@@ -200,6 +220,13 @@ class DeepLinkHandler @Inject constructor() {
         return pending
     }
 
+    /** Consumes a restaurants landing link's filter: it once, then null. */
+    fun consumeRestaurantFilter(): RestaurantFilterLink? {
+        val pending = _pendingRestaurantFilter.value
+        _pendingRestaurantFilter.value = null
+        return pending
+    }
+
     /** Consumes an /events/kids link's filter: true once, then false. */
     fun consumeKidsEvents(): Boolean {
         val pending = _pendingKidsEvents.value
@@ -218,6 +245,7 @@ class DeepLinkHandler @Inject constructor() {
     internal fun publish(destination: Destination) {
         if (destination is Destination.Search) _pendingSearchQuery.value = destination.query
         if (destination is Destination.RestaurantsOpenNow) _pendingRestaurantsOpenNow.value = true
+        if (destination is Destination.RestaurantsFiltered) _pendingRestaurantFilter.value = destination.filter
         if (destination is Destination.KidsEvents) _pendingKidsEvents.value = true
         if (destination is Destination.DateNight) _pendingDateNight.value = destination.times
         _pendingDestination.value = destination
@@ -310,6 +338,10 @@ class DeepLinkHandler @Inject constructor() {
 
         /** /restaurants/<segment> landing pages on the web. */
         val RESTAURANT_LANDING_SEGMENTS: Set<String> = setOf("open-now", "new", "dietary")
+
+        /** A diet we don't know opens the sheet rather than an unfiltered list. */
+        private fun dietLink(key: String?): RestaurantFilterLink =
+            RestaurantDiet.fromKey(key)?.let { RestaurantFilterLink.Diet(it) } ?: RestaurantFilterLink.ChooseDiet
 
         /**
          * https on desmoinesinsider.com or www. only, by equality. The substring
@@ -505,9 +537,10 @@ class DeepLinkHandler @Inject constructor() {
                     if (segment == "open-now") {
                         // A shared "open now" page used to open every restaurant.
                         Destination.RestaurantsOpenNow
-                    } else if (segment in RESTAURANT_LANDING_SEGMENTS) {
-                        // No new-openings or dietary filter on Android yet.
-                        Destination.Tab(TabDestination.DINING)
+                    } else if (segment == "new") {
+                        Destination.RestaurantsFiltered(RestaurantFilterLink.NewOpenings)
+                    } else if (segment == "dietary") {
+                        Destination.RestaurantsFiltered(dietLink(segments.getOrNull(2)))
                     } else {
                         webLinkId(segment)?.let { Destination.Restaurant(it) }
                             ?: Destination.Tab(TabDestination.DINING)
