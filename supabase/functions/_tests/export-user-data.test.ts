@@ -1,4 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
+import { type PageQuery, PAGE_SIZE, readAllRows } from "../_shared/pagedRead.ts";
 import { PURGE_TABLES, RETAINED_TABLES } from "../_shared/userDataTables.ts";
 
 const SOURCE = await Deno.readTextFile(
@@ -79,4 +80,96 @@ Deno.test("access and erasure cover the same ground", () => {
   assertEquals(covered.size, PURGE_TABLES.length + Object.keys(RETAINED_TABLES).length,
     "a table in both lists would be exported twice and is a classification bug");
   assert(PURGE_TABLES.length > 50, `expected the full purge list, got ${PURGE_TABLES.length}`);
+});
+
+type Row = Record<string, unknown>;
+
+/** A table behind PostgREST: missing order columns are 42703, `cap` is its row limit. */
+function table(
+  rows: Row[],
+  opts: { columns?: string[]; cap?: number; failFrom?: number; error?: { code?: string; message: string } } = {},
+) {
+  const asked: string[] = [];
+  const columns = opts.columns ?? ["id", "created_at"];
+  const query = (): PageQuery => {
+    let order: string | null = null;
+    let from = 0;
+    let to = Infinity;
+    const builder: PageQuery = {
+      order(column) {
+        order = column;
+        return builder;
+      },
+      range(a, b) {
+        [from, to] = [a, b];
+        return builder;
+      },
+      then(ok, bad) {
+        asked.push(`${order}:${from}`);
+        const answer = opts.error || (opts.failFrom !== undefined && from >= opts.failFrom)
+          ? { data: null, error: opts.error ?? { message: "statement timeout" }, count: null }
+          : order && !columns.includes(order)
+          ? { data: null, error: { code: "42703", message: `column ${order} does not exist` }, count: null }
+          : {
+            data: rows.slice(from, Math.min(to + 1, from + (opts.cap ?? PAGE_SIZE))),
+            error: null,
+            count: rows.length,
+          };
+        return Promise.resolve(answer).then(ok, bad);
+      },
+    };
+    return builder;
+  };
+  return { query, asked };
+}
+const many = (n: number, extra: (i: number) => Row = () => ({})) =>
+  Array.from({ length: n }, (_, i) => ({ id: `r${i}`, ...extra(i) }));
+
+Deno.test("a 2,500-row history is exported whole", async () => {
+  const t = table(many(2500));
+  const got = await readAllRows(t.query);
+  assertEquals(got.rows.length, 2500);
+  assertEquals(new Set(got.rows.map((r) => r.id)).size, 2500);
+  assertEquals(got.missing, undefined);
+  assertEquals(t.asked, ["id:0", "id:1000", "id:2000"]);
+});
+
+Deno.test("a server cap below the page size does not lose rows", async () => {
+  const got = await readAllRows(table(many(950), { cap: 200 }).query);
+  assertEquals(got.rows.length, 950);
+  assertEquals(got.missing, undefined);
+});
+
+Deno.test("a table without an id falls back to created_at", async () => {
+  const rows = Array.from({ length: 1500 }, (_, i) => ({ created_at: `t${i}`, n: i }));
+  const t = table(rows, { columns: ["created_at"] });
+  const got = await readAllRows(t.query);
+  assertEquals(got.rows.length, 1500);
+  assertEquals(got.missing, undefined);
+  assertEquals(t.asked[1], "created_at:0");
+});
+
+Deno.test("a table that cannot be ordered is whole in one page or says it is not", async () => {
+  const small = await readAllRows(table([{ n: 1 }, { n: 2 }], { columns: [] }).query);
+  assertEquals(small.rows.length, 2);
+  assertEquals(small.missing, undefined);
+  const long = await readAllRows(table(many(1200), { columns: [] }).query);
+  assertEquals(long.rows.length, 1000);
+  assertEquals(long.missing, "Read 1000 of 1200 rows.");
+});
+
+Deno.test("a failing table is an error; a failure part way keeps what was read", async () => {
+  const gone = await readAllRows(table([], { error: { code: "42P01", message: "no such table" } }).query);
+  assertEquals(gone.error?.code, "42P01");
+  assertEquals(gone.rows, []);
+  const cut = await readAllRows(table(many(2500), { failFrom: 1000 }).query);
+  assertEquals(cut.rows.length, 1000);
+  assertEquals(cut.error, undefined);
+  assert(cut.missing?.startsWith("Read 1000 of 2500 rows"), cut.missing);
+});
+
+Deno.test("the handler reports a shortfall as TRUNCATED and keeps the rows", () => {
+  assert(SOURCE.includes("readAllRows("));
+  assert(SOURCE.includes('unavailable.push({ table, code: "TRUNCATED", message: missing })'));
+  assert(SOURCE.includes('{ count: "exact" }'));
 });

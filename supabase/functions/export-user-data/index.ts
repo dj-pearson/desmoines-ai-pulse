@@ -36,6 +36,10 @@
  * instead of quietly shrinking - which is exactly how the client-side version
  * came to omit three tables nobody noticed for months.
  *
+ * SO IS A TABLE READ ONLY IN PART. Rows are read in pages against an exact
+ * count; a shortfall keeps what was read and adds an `unavailable` entry with
+ * code TRUNCATED (_shared/pagedRead.ts).
+ *
  * MAIL DATA KEYED BY ADDRESS is read from _shared/addressKeyedData.ts
  * (newsletter_subscribers, email_log, email_suppressions), the list erasure
  * also walks. Those rows land in `data` under their table names; no name there
@@ -51,6 +55,7 @@ import {
   type AddressDataClient,
   type TableFailure,
 } from "../_shared/addressKeyedData.ts";
+import { readAllRows, type PageQuery } from "../_shared/pagedRead.ts";
 import { serviceKey } from "../_shared/supabaseKeys.ts";
 
 Deno.serve(async (req) => {
@@ -80,6 +85,11 @@ Deno.serve(async (req) => {
     const { data: { user }, error: authError } = await supabase.auth.getUser(token);
     if (authError || !user) return json({ error: "Invalid authentication" }, 401);
 
+    // Not gated on mfaAssuranceSatisfied, though an aal1 token from an account
+    // with two-step sign-in on can call this. The shipped iOS and Android builds
+    // have no code prompt, so gating it would take the export away from their
+    // users. It waits until MIN_SUPPORTED_APP_VERSION passes a build that has one.
+
     // The ONLY id used anywhere below. Nothing is read from the request body,
     // so there is no shape of request that exports someone else's data.
     const userId = user.id;
@@ -89,10 +99,12 @@ Deno.serve(async (req) => {
     const retainedTables = Object.keys(RETAINED_TABLES);
 
     for (const table of [...PURGE_TABLES, ...retainedTables]) {
-      const { data: rows, error } = await supabase
-        .from(table)
-        .select("*")
-        .eq("user_id", userId);
+      const { rows, error, missing } = await readAllRows(() =>
+        supabase
+          .from(table)
+          .select("*", { count: "exact" })
+          .eq("user_id", userId) as unknown as PageQuery
+      );
 
       if (error) {
         unavailable.push({ table, code: error.code, message: error.message });
@@ -101,7 +113,8 @@ Deno.serve(async (req) => {
       // Only tables with something in them, so the document is readable. The
       // full list of tables considered is reported separately below, so an
       // absent key means "nothing here", not "not looked at".
-      if (rows && rows.length > 0) data[table] = rows;
+      if (rows.length > 0) data[table] = rows;
+      if (missing) unavailable.push({ table, code: "TRUNCATED", message: missing });
     }
 
     const byAddress = await readAddressKeyedData(

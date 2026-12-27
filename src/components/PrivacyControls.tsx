@@ -16,7 +16,7 @@
  *  - Deletion uses the two-step confirmation-token flow exposed by the
  *    delete-user-account edge function (SEC-025). The server generates a
  *    token, and the same client confirms it to prevent CSRF-style mistakes.
- *  - Export pulls the user's own rows from tables readable to them via RLS.
+ *  - Export is DataExportSection, built by the export-user-data function.
  *    What the "delete" flow keeps is RETAINED_TABLES in
  *    supabase/functions/_shared/userDataTables.ts, listed for users on
  *    /account/delete and in the Privacy Policy (WEB-LEGAL-015).
@@ -44,45 +44,21 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { DataExportSection } from "@/components/account/DataExportSection";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { handleError } from "@/lib/errorHandler";
+import { readFunctionFailure, type FunctionFailure } from "@/lib/edgeFunctionFailure";
 import { formatInCentralTime } from "@/lib/timezone";
 import { reopenConsentBanner } from "@/lib/cookieConsent";
 import {
   Shield,
-  Download,
   Trash2,
   ShieldCheck,
   AlertTriangle,
   Loader2,
 } from "lucide-react";
-
-interface FunctionFailure {
-  message: string;
-  code?: string;
-  manageUrl?: string;
-}
-
-/**
- * The server's own words for a failed edge-function call. supabase-js reports
- * any non-2xx as "Edge Function returned a non-2xx status code" and keeps the
- * response on `error.context`; the body carries the message worth showing and,
- * for BILLING_TEARDOWN_FAILED, where the subscription is managed.
- */
-async function readFunctionFailure(error: unknown, fallback: string): Promise<FunctionFailure> {
-  const ctx = (error as { context?: Response } | null)?.context;
-  if (ctx && typeof ctx.json === "function") {
-    const body = (await ctx.json().catch(() => null)) as
-      | { error?: string; code?: string; manage_subscription_url?: string }
-      | null;
-    if (body?.error) {
-      return { message: body.error, code: body.code, manageUrl: body.manage_subscription_url };
-    }
-  }
-  return { message: error instanceof Error && error.message ? error.message : fallback };
-}
 
 interface DeletionResult {
   complete?: boolean;
@@ -93,155 +69,13 @@ interface DeletionResult {
 
 type DeleteStep = "idle" | "requesting" | "requested" | "deleting";
 
-type ExportTableReader = (table: string) => {
-  select: (columns: string) => {
-    eq: (column: string, value: string) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>;
-  };
-};
-
 export function PrivacyControls() {
   const { user, logout } = useAuth();
   const { toast } = useToast();
-  const [isExporting, setIsExporting] = useState(false);
   const [deleteStep, setDeleteStep] = useState<DeleteStep>("idle");
   const [confirmationToken, setConfirmationToken] = useState<string | null>(null);
   const [tokenExpiresAt, setTokenExpiresAt] = useState<string | null>(null);
   const [deleteFailure, setDeleteFailure] = useState<FunctionFailure | null>(null);
-
-  const handleExport = async () => {
-    if (!user) return;
-    setIsExporting(true);
-    try {
-      // Fetch the data that is user-scoped. RLS enforces that a signed-in user
-      // can only read their own rows, so this is safe without extra filters.
-      // We query each table independently so that a missing table or permission
-      // error on one doesn't block the whole export.
-      //
-      // THREE OF THESE NAMES WERE WRONG AND THE INDEPENDENT-QUERY DESIGN HID IT
-      // (XPLAT-007). `favorites`, `ratings` and `reviews` do not exist - all
-      // three answer 42P01 - so a user exercising their right of access received
-      // an export with three error strings where their favourites, ratings and
-      // reviews should have been. The real tables are content_favorites,
-      // user_ratings and event_reviews, and all three are in the erasure path's
-      // PURGE_TABLES, so we were deleting that data and declining to show it.
-      // A right of access is not a right of erasure; data we hold is data the
-      // user is entitled to see.
-      //
-      // THIS LIST IS STILL THE WRONG MECHANISM. It is eight names maintained by
-      // hand against a schema that has renamed three of them already, while
-      // supabase/functions/export-user-data walks all 62 entries of
-      // PURGE_TABLES and is covered by user-data-tables.test.ts, which fails
-      // when a table carrying user_id appears in neither list. That function is
-      // built and NOT DEPLOYED (an anon POST answers 404), so this client-side
-      // list is what a user actually gets. Point this at the function once it is
-      // deployed and delete the list - do not grow the list.
-      //
-      // THE SIZE OF THE GAP, measured 2026-08-28 rather than estimated, because
-      // "eight names" does not convey it. Against _shared/userDataTables.ts:
-      //     62  PURGE_TABLES     rows we DELETE on request
-      //      8  shown here
-      //     54  deleted but never shown
-      //     18  RETAINED_TABLES  kept with a stated legal basis, 0 shown
-      // The 18 are the sharper half: data we decline to delete is data the user
-      // is MORE entitled to see, not less.
-      //
-      // All 8 below were re-probed against production on 2026-08-28 and every
-      // one returns 200 with a user_id column, so the three renamed names stay
-      // fixed. export-user-data is still 404 - and it is safe to deploy on its
-      // own: it has no config.toml entry, so verify_jwt defaults to true and it
-      // is not among the 71 verify_jwt=false functions that deploy-edge-functions
-      // deliberately withholds. Its erasure counterpart delete-user-account is
-      // already live (401 on an anon POST).
-      //
-      // WP5 item 13 adds the six tables the account pages themselves show -
-      // plans, reminders, saved searches, submissions, email settings and the
-      // consent history - so the export is at least a copy of what the user
-      // can see. All six are in scripts/db-snapshot.json with owner-scoped RLS.
-      // That is still not the full export; D10 is.
-      const tables = [
-        "profiles",
-        "user_event_interactions",
-        "user_restaurant_interactions",
-        "content_favorites",
-        "user_ratings",
-        "event_reviews",
-        "user_subscriptions",
-        "user_analytics",
-        "event_attendance",
-        "user_event_reminders",
-        "saved_searches",
-        "user_submitted_events",
-        "user_email_preferences",
-        "consent_records",
-      ];
-
-      const exported: Record<string, unknown> = {
-        export_meta: {
-          user_id: user.id,
-          email: user.email,
-          generated_at: new Date().toISOString(),
-          format_version: "1.0",
-          // NAME WHAT IS COVERED. A user cannot tell a category they have no
-          // data in from one this export does not read, and an export that
-          // lists nothing implies it read everything.
-          tables_included: tables,
-          notice:
-            "This export covers the record types listed in tables_included. It is not yet " +
-            "a complete copy of every record associated with your account - a fuller export " +
-            "is being prepared. The records we keep after an account is deleted are listed " +
-            "on our account deletion page and in our Privacy Policy.",
-        },
-      };
-
-      for (const table of tables) {
-        try {
-          // Every table above has a user_id column; the generated types
-          // can't express "any of these tables", so the builder is typed by
-          // hand rather than suppressed.
-          const { data, error } = await (supabase.from.bind(supabase) as unknown as ExportTableReader)(table)
-            .select("*")
-            .eq("user_id", user.id);
-          exported[table] = error ? { error: error.message } : data ?? [];
-        } catch (err) {
-          exported[table] = {
-            error: err instanceof Error ? err.message : String(err),
-          };
-        }
-      }
-
-      const blob = new Blob([JSON.stringify(exported, null, 2)], {
-        type: "application/json",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `desmoines-insider-data-export-${new Date()
-        .toISOString()
-        .slice(0, 10)}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      toast({
-        title: "Export ready",
-        description:
-          "Your personal data was downloaded as a JSON file. Keep it somewhere safe.",
-      });
-    } catch (err) {
-      handleError(err, { component: "PrivacyControls", action: "export" });
-      toast({
-        title: "Export failed",
-        description:
-          err instanceof Error
-            ? err.message
-            : "Something went wrong preparing your export. Please try again.",
-        variant: "destructive",
-      });
-    } finally {
-      setIsExporting(false);
-    }
-  };
 
   const requestDeletion = async () => {
     if (!user) return;
@@ -372,44 +206,7 @@ export function PrivacyControls() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        {/* Export */}
-        <div className="rounded-lg border p-4 space-y-3">
-          <div className="flex items-start gap-3">
-            <Download
-              className="h-5 w-5 text-primary mt-0.5"
-              aria-hidden="true"
-            />
-            <div className="flex-1">
-              <h3 className="font-semibold text-foreground">
-                Download your data
-              </h3>
-              <p className="text-sm text-muted-foreground">
-                A JSON file with your profile, saved events and places, plans,
-                reminders, saved searches, submitted events, reviews, email
-                settings, consent history and subscription records.
-              </p>
-            </div>
-          </div>
-          <div>
-            <Button
-              onClick={handleExport}
-              disabled={isExporting || !user}
-              variant="outline"
-            >
-              {isExporting ? (
-                <>
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  Preparing export...
-                </>
-              ) : (
-                <>
-                  <Download className="h-4 w-4 mr-2" />
-                  Download my data
-                </>
-              )}
-            </Button>
-          </div>
-        </div>
+        <DataExportSection />
 
         {/* Opt-out cross-link */}
         <div className="rounded-lg border p-4 space-y-2">
