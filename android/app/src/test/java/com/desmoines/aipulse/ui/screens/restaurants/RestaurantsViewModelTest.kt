@@ -8,9 +8,13 @@ import com.desmoines.aipulse.data.model.RestaurantDiet
 import com.desmoines.aipulse.data.model.RestaurantSortOption
 import com.desmoines.aipulse.data.model.SubscriptionTier
 import com.desmoines.aipulse.data.remote.BillingService
+import com.desmoines.aipulse.data.remote.FavoritesException
 import com.desmoines.aipulse.data.remote.RestaurantQueryBuilder
 import com.desmoines.aipulse.data.remote.RestaurantsQuery
 import com.desmoines.aipulse.data.remote.RestaurantsResponse
+import com.desmoines.aipulse.data.repository.AuthRepository
+import com.desmoines.aipulse.data.repository.FavoritesRepository
+import com.desmoines.aipulse.data.repository.FavoritesState
 import com.desmoines.aipulse.data.repository.RestaurantsRepository
 import com.desmoines.aipulse.util.DeepLinkHandler
 import com.desmoines.aipulse.util.LocationService
@@ -51,6 +55,9 @@ class RestaurantsViewModelTest {
     private val connected = MutableStateFlow(true)
     private val location = mockk<LocationService>()
     private val deepLinks = DeepLinkHandler()
+    private val savedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val favorites = mockk<FavoritesRepository>()
+    private val auth = mockk<AuthRepository>()
     private val noon = Instant.parse("2026-12-20T18:00:00Z")
 
     private val daily = Json.parseToJsonElement(
@@ -81,6 +88,9 @@ class RestaurantsViewModelTest {
         coEvery { repository.fuzzySearchRestaurants(any(), any()) } returns Result.success(emptyList())
         coEvery { repository.searchDishes(any(), any()) } returns Result.success(null)
         every { location.hasLocationPermission() } returns false
+        every { favorites.restaurantFavoriteIds } returns savedIds
+        coEvery { favorites.loadFavorites(any()) } returns Result.success(FavoritesState())
+        every { auth.currentUserId } returns "me"
     }
 
     @AfterEach
@@ -91,7 +101,7 @@ class RestaurantsViewModelTest {
         every { network.isConnected } returns connected
         val billing = mockk<BillingService>()
         every { billing.currentTier } returns MutableStateFlow(SubscriptionTier.FREE)
-        return RestaurantsViewModel(repository, network, billing, deepLinks, location).also { it.clock = { noon } }
+        return RestaurantsViewModel(repository, network, billing, deepLinks, location, favorites, auth).also { it.clock = { noon } }
     }
 
     private val RestaurantsViewModel.now get() = uiState.value
@@ -483,6 +493,72 @@ class RestaurantsViewModelTest {
         advanceUntilIdle()
         assertEquals(41.6, asked.last().near?.latitude)
         assertEquals("3 of the 200 nearest", vm.now.countText)
+    }
+
+    // endregion
+
+    // region Saving
+
+    @Test
+    fun `a tap on the heart saves, and a second one removes`() = runTest(dispatcher) {
+        coEvery { favorites.toggleRestaurantFavorite("me", "r1", any(), SubscriptionTier.FREE) } coAnswers {
+            val saving = "r1" !in thirdArg<Set<String>>()
+            savedIds.value = if (saving) setOf("r1") else emptySet()
+            Result.success(saving)
+        }
+        val vm = vm()
+        vm.toggleSaved("r1")
+        advanceUntilIdle()
+        assertEquals(setOf("r1"), vm.now.savedIds)
+        vm.toggleSaved("r1")
+        advanceUntilIdle()
+        assertEquals(emptySet<String>(), vm.now.savedIds)
+        assertNull(vm.now.saveNotice)
+    }
+
+    @Test
+    fun `a place saved on another screen shows as saved here`() = runTest(dispatcher) {
+        val vm = vm()
+        savedIds.value = setOf("r2")
+        advanceUntilIdle()
+        assertEquals(setOf("r2"), vm.now.savedIds)
+    }
+
+    @Test
+    fun `signed out, the heart asks for sign-in and saves nothing`() = runTest(dispatcher) {
+        every { auth.currentUserId } returns null
+        val vm = vm()
+        vm.loadSaved()
+        vm.toggleSaved("r1")
+        advanceUntilIdle()
+        assertTrue(vm.now.requestSignIn)
+        coVerify(exactly = 0) { favorites.toggleRestaurantFavorite(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { favorites.loadFavorites(any()) }
+        vm.onSignInRequested()
+        assertFalse(vm.now.requestSignIn)
+    }
+
+    @Test
+    fun `the free limit says so and offers an upgrade`() = runTest(dispatcher) {
+        coEvery { favorites.toggleRestaurantFavorite(any(), any(), any(), any()) } returns
+            Result.failure(FavoritesException.LimitReached(3))
+        val vm = vm()
+        vm.toggleSaved("r1")
+        advanceUntilIdle()
+        assertTrue(vm.now.saveNotice!!.canUpgrade)
+        assertTrue("limit of 3" in vm.now.saveNotice!!.message)
+        vm.onSaveNoticeShown()
+        assertNull(vm.now.saveNotice)
+    }
+
+    @Test
+    fun `a failed save says so without the request's own error text`() = runTest(dispatcher) {
+        coEvery { favorites.toggleRestaurantFavorite(any(), any(), any(), any()) } returns
+            Result.failure(IOException("https://example.supabase.co timed out"))
+        val vm = vm()
+        vm.toggleSaved("r1")
+        advanceUntilIdle()
+        assertEquals(SaveNotice(RestaurantsViewModel.SAVE_FAILED), vm.now.saveNotice)
     }
 
     // endregion

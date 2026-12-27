@@ -142,6 +142,16 @@ internal fun NavGraphBuilder.addTabDestinations(
             viewModel.loadInitialData()
         }
 
+        // Runs again on coming back from sign-in or a restaurant's page.
+        androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.loadSaved() }
+
+        androidx.compose.runtime.LaunchedEffect(state.requestSignIn) {
+            if (state.requestSignIn) {
+                viewModel.onSignInRequested()
+                navController.navigate(Route.Auth.route) { launchSingleTop = true }
+            }
+        }
+
         // A /restaurants/dietary link names no diet: open the sheet to pick one.
         androidx.compose.runtime.LaunchedEffect(state.openFilterSheet) {
             if (state.openFilterSheet) {
@@ -169,8 +179,9 @@ internal fun NavGraphBuilder.addTabDestinations(
                 onTick = viewModel::onTick,
                 onLocationRequested = viewModel::onLocationRequested,
                 onLocationPermissionResult = viewModel::onLocationPermissionResult,
+                onToggleSaved = viewModel::toggleSaved,
+                onSaveNoticeShown = viewModel::onSaveNoticeShown,
             ),
-            onFavoriteClick = null, // Favorites wired in AND-024
             scrollToTopTrigger = scrollToTopTrigger,
         )
 

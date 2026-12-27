@@ -1,16 +1,19 @@
 package com.desmoines.aipulse.data.repository
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.desmoines.aipulse.data.model.SubscriptionTier
 import com.desmoines.aipulse.data.remote.FavoritesException
 import com.desmoines.aipulse.data.remote.FavoritesRemoteDataSource
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -121,4 +124,95 @@ class FavoritesRepositoryImplTest {
 
         assertEquals(10, saved.size)
     }
+
+    // region Restaurants
+
+    private suspend fun toggleRestaurant(id: String, tier: SubscriptionTier = SubscriptionTier.FREE) =
+        repository.toggleRestaurantFavorite(userId, id, repository.restaurantFavoriteIds.value, tier)
+
+    @Test
+    fun `a restaurant save the server refused is undone and reported`() = runTest {
+        // It used to be kept on the phone and called saved, then vanish on the next load.
+        coEvery { remote.addRestaurantFavorite(userId, "r1") } throws RuntimeException("https://host/rest timed out")
+        val result = toggleRestaurant("r1")
+        assertEquals(FavoritesException.NotSaved(wasAdding = true), result.exceptionOrNull())
+        assertEquals("Couldn't save that restaurant. Try again.", result.exceptionOrNull()!!.message)
+        assertEquals(emptySet<String>(), repository.restaurantFavoriteIds.value)
+    }
+
+    @Test
+    fun `a restaurant remove that failed leaves it saved`() = runTest {
+        toggleRestaurant("r1")
+        coEvery { remote.removeRestaurantFavorite(userId, "r1") } throws RuntimeException("offline")
+        assertEquals(FavoritesException.NotSaved(wasAdding = false), toggleRestaurant("r1").exceptionOrNull())
+        assertEquals(setOf("r1"), repository.restaurantFavoriteIds.value)
+    }
+
+    @Test
+    fun `restaurants stop at the free limit too, and the server's refusal reads the same`() = runTest {
+        repeat(3) { assertTrue(toggleRestaurant("r$it").isSuccess) }
+        assertEquals(FavoritesException.LimitReached(3), toggleRestaurant("r3").exceptionOrNull())
+        coVerify(exactly = 0) { remote.addRestaurantFavorite(userId, "r3") }
+
+        toggleRestaurant("r0")
+        coEvery { remote.addRestaurantFavorite(userId, "r9") } throws FavoritesException.ServerLimitReached
+        assertEquals(FavoritesException.LimitReached(3), toggleRestaurant("r9").exceptionOrNull())
+        assertEquals(setOf("r1", "r2"), repository.restaurantFavoriteIds.value)
+    }
+
+    @Test
+    fun `leaving the screen mid-save still saves`() = runTest {
+        var written = false
+        coEvery { remote.addRestaurantFavorite(userId, "r1") } coAnswers { delay(10); written = true }
+        val tap = launch { toggleRestaurant("r1") }
+        runCurrent()
+        tap.cancel()
+        advanceUntilIdle()
+        assertTrue(written)
+        assertEquals(setOf("r1"), repository.restaurantFavoriteIds.value)
+    }
+
+    @Test
+    fun `a failed load keeps the hearts already filled`() = runTest {
+        toggleRestaurant("r1")
+        repository.toggleEventFavorite(userId, eventId, emptySet(), SubscriptionTier.FREE)
+        coEvery { remote.loadRestaurantFavoriteIds(userId) } throws RuntimeException("offline")
+        coEvery { remote.loadEventFavoriteIds(userId) } throws RuntimeException("offline")
+        repository.loadFavorites(userId)
+        assertEquals(setOf("r1"), repository.restaurantFavoriteIds.value)
+        assertTrue(repository.isEventFavorited(eventId))
+    }
+
+    @Test
+    fun `a tap while the saved list is loading survives the answer`() = runTest {
+        coEvery { remote.loadRestaurantFavoriteIds(userId) } coAnswers { delay(100); setOf("r1") }
+        launch { repository.loadFavorites(userId) }
+        runCurrent()
+        toggleRestaurant("r2")
+        advanceUntilIdle()
+        assertEquals(setOf("r1", "r2"), repository.restaurantFavoriteIds.value)
+    }
+
+    @Test
+    fun `saves an older build kept on the phone are uploaded once`() = runTest {
+        var stored: Set<String> = setOf("old", "known", "stuck")
+        val editor = mockk<SharedPreferences.Editor>(relaxed = true)
+        every { editor.putStringSet(any(), any()) } answers { stored = secondArg(); editor }
+        val prefs = mockk<SharedPreferences> {
+            every { getStringSet(any(), any()) } answers { stored }
+            every { edit() } returns editor
+        }
+        every { context.getSharedPreferences(any(), any()) } returns prefs
+        coEvery { remote.loadRestaurantFavoriteIds(userId) } returns setOf("known")
+        coEvery { remote.addRestaurantFavorite(userId, "stuck") } throws RuntimeException("offline")
+
+        repository.loadFavorites(userId)
+
+        assertEquals(setOf("old", "known", "stuck"), repository.restaurantFavoriteIds.value)
+        coVerify(exactly = 1) { remote.addRestaurantFavorite(userId, "old") }
+        coVerify(exactly = 0) { remote.addRestaurantFavorite(userId, "known") }
+        assertEquals(setOf("stuck"), stored)
+    }
+
+    // endregion
 }

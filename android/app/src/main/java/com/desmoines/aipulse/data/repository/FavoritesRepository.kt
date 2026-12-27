@@ -3,12 +3,19 @@ package com.desmoines.aipulse.data.repository
 import com.desmoines.aipulse.data.model.Event
 import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.SubscriptionTier
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Repository interface for favorites operations.
  * Mirrors iOS FavoritesService.swift.
  */
 interface FavoritesRepository {
+
+    /**
+     * The saved restaurants as last loaded or changed, on any screen. Empty
+     * until [loadFavorites] and after sign-out.
+     */
+    val restaurantFavoriteIds: StateFlow<Set<String>>
 
     /**
      * Load all favorite IDs (events + restaurants) for the given user.
@@ -32,6 +39,8 @@ interface FavoritesRepository {
 
     /**
      * Toggle a restaurant favorite. Returns true if now favorited, false if removed.
+     * A write the server did not take is undone and returned as a
+     * FavoritesException, whose message is written for the user.
      *
      * See [toggleEventFavorite] for why [tier] is a required parameter.
      */

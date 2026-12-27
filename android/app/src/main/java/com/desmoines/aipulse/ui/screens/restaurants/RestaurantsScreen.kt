@@ -41,6 +41,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -93,6 +97,8 @@ data class RestaurantsActions(
     val onTick: () -> Unit = {},
     val onLocationRequested: () -> Unit = {},
     val onLocationPermissionResult: (Boolean) -> Unit = {},
+    val onToggleSaved: (String) -> Unit = {},
+    val onSaveNoticeShown: () -> Unit = {},
 )
 
 /** Restaurants screen (Dining tab) matching iOS RestaurantsView.swift. */
@@ -101,7 +107,6 @@ data class RestaurantsActions(
 fun RestaurantsScreen(
     state: RestaurantsScreenState,
     actions: RestaurantsActions,
-    onFavoriteClick: ((String) -> Unit)? = null,
     scrollToTopTrigger: Int = 0,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -144,7 +149,21 @@ fun RestaurantsScreen(
         }
     }
 
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state.saveNotice) {
+        val notice = state.saveNotice ?: return@LaunchedEffect
+        val result = snackbar.showSnackbar(
+            message = notice.message,
+            actionLabel = "Upgrade".takeIf { notice.canUpgrade },
+            withDismissAction = true,
+            duration = SnackbarDuration.Long,
+        )
+        actions.onSaveNoticeShown()
+        if (result == SnackbarResult.ActionPerformed) actions.onNavigateToSubscription()
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             LargeTopAppBar(
                 title = { Text("Restaurants") },
@@ -209,7 +228,10 @@ fun RestaurantsScreen(
                         DishMatchesSection(dishes.matches, state.now, actions.onOpenRestaurant)
                     }
                 }
-                resultRows(state, actions, onFavoriteClick)
+                resultRows(state, actions) { id ->
+                    haptic.light()
+                    actions.onToggleSaved(id)
+                }
             }
         }
     }
@@ -231,7 +253,7 @@ private fun LoadMoreEffect(state: RestaurantsScreenState, onLoadMore: (Int) -> U
 private fun LazyListScope.resultRows(
     state: RestaurantsScreenState,
     actions: RestaurantsActions,
-    onFavoriteClick: ((String) -> Unit)?,
+    onToggleSaved: (String) -> Unit,
 ) {
     if (state.isRefiltering) {
         item(key = "refiltering") {
@@ -259,7 +281,8 @@ private fun LazyListScope.resultRows(
             RestaurantCard(
                 restaurant = restaurant,
                 now = state.now,
-                onFavoriteClick = onFavoriteClick?.let { save -> { save(restaurant.id) } },
+                isFavorited = restaurant.id in state.savedIds,
+                onFavoriteClick = { onToggleSaved(restaurant.id) },
                 onClick = { actions.onOpenRestaurant(restaurant.id) },
             )
         }

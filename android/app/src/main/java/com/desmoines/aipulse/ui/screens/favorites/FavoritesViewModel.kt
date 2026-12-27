@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -113,6 +114,14 @@ class FavoritesViewModel @Inject constructor(
             billingService.currentTier.collect { _currentTier.value = it }
         }
 
+        // A heart tapped on the Dining list or a restaurant's page, once this
+        // list is loaded. Without it the new save waits for a pull to refresh.
+        viewModelScope.launch {
+            favoritesRepository.restaurantFavoriteIds.collectLatest { ids ->
+                if (hasLoadedInitialData && !_isLoading.value) showSavedRestaurants(ids)
+            }
+        }
+
         // Auto-refetch favorites when connectivity returns (ANDP-069).
         viewModelScope.launch {
             networkMonitor.isConnected.onReconnect().collect {
@@ -123,7 +132,8 @@ class FavoritesViewModel @Inject constructor(
     }
 
     fun loadFavorites() {
-        if (hasLoadedInitialData) return
+        // Signing in or out since the last load is a different list.
+        if (hasLoadedInitialData && _isAuthenticated.value == (getCurrentUserId() != null)) return
         hasLoadedInitialData = true
         loadFavoritesInternal()
     }
@@ -200,6 +210,14 @@ class FavoritesViewModel @Inject constructor(
                 _isRefreshing.value = false
             }
         }
+    }
+
+    private suspend fun showSavedRestaurants(ids: Set<String>) {
+        if (ids == _favoriteRestaurantIds.value) return
+        _favoriteRestaurantIds.value = ids
+        _favoriteRestaurants.value = _favoriteRestaurants.value.filter { it.id in ids }
+        if (_favoriteRestaurants.value.size == ids.size) return
+        favoritesRepository.fetchFavoriteRestaurants(ids).onSuccess { _favoriteRestaurants.value = it }
     }
 
     fun removeEventFavorite(eventId: String) {

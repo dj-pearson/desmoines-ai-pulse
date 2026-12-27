@@ -59,6 +59,9 @@ sealed interface DishSearchState {
     data object Failed : DishSearchState
 }
 
+/** Why a save did not happen, shown once. [canUpgrade] when the plan's limit is the reason. */
+data class SaveNotice(val message: String, val canUpgrade: Boolean = false)
+
 /** State holder for the Restaurants (Dining) screen. */
 data class RestaurantsScreenState(
     /** The rows on screen: every loaded row, or the open ones with Open now on. */
@@ -96,6 +99,11 @@ data class RestaurantsScreenState(
     val locationMessage: String? = null,
     /** One-shot: a /restaurants/dietary link asks for the filter sheet. */
     val openFilterSheet: Boolean = false,
+    /** Saved restaurants, whatever screen they were saved on. */
+    val savedIds: Set<String> = emptySet(),
+    val saveNotice: SaveNotice? = null,
+    /** One-shot: a signed-out user tapped a heart. */
+    val requestSignIn: Boolean = false,
 ) {
     val activeFilterCount: Int
         get() = filters.activeCount + listOf(searchText.isNotBlank(), showOpenNowOnly).count { it }

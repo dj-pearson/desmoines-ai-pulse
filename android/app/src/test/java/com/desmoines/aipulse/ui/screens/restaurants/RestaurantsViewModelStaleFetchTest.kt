@@ -64,6 +64,8 @@ class RestaurantsViewModelStaleFetchTest {
 
     private fun vm() = RestaurantsViewModel(
         repository, networkMonitor, billingService, deepLinkHandler, mockk<LocationService>(relaxed = true),
+        mockk { every { restaurantFavoriteIds } returns MutableStateFlow(emptySet()) },
+        mockk { every { currentUserId } returns null },
     )
 
     @Test

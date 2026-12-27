@@ -8,9 +8,12 @@ import com.desmoines.aipulse.data.model.OpenStatus
 import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.RestaurantSortOption
 import com.desmoines.aipulse.data.remote.BillingService
+import com.desmoines.aipulse.data.remote.FavoritesException
 import com.desmoines.aipulse.data.remote.RestaurantQueryBuilder
 import com.desmoines.aipulse.data.remote.RestaurantsQuery
 import com.desmoines.aipulse.data.remote.RestaurantsResponse
+import com.desmoines.aipulse.data.repository.AuthRepository
+import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.data.repository.RestaurantsRepository
 import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.util.Config
@@ -46,6 +49,8 @@ class RestaurantsViewModel @Inject constructor(
     private val billingService: BillingService,
     private val deepLinkHandler: DeepLinkHandler,
     private val locationService: LocationService,
+    private val favoritesRepository: FavoritesRepository,
+    private val authRepository: AuthRepository,
 ) : ViewModel() {
 
     /** The clock behind every open or closed answer; tests set it. */
@@ -115,6 +120,12 @@ class RestaurantsViewModel @Inject constructor(
         viewModelScope.launch {
             billingService.currentTier.collect { tier -> _uiState.update { it.copy(currentTier = tier) } }
         }
+
+        // One shared set, so a heart tapped on a restaurant's page or in Saved
+        // is right here too, and sign-out empties it.
+        viewModelScope.launch {
+            favoritesRepository.restaurantFavoriteIds.collect { ids -> _uiState.update { it.copy(savedIds = ids) } }
+        }
     }
 
     // region Loading
@@ -143,6 +154,7 @@ class RestaurantsViewModel @Inject constructor(
         filterJob?.cancel()
         _uiState.update { it.copy(isRefreshing = true) }
         viewModelScope.launch { loadFirstPage(forceRefresh = true) }
+        loadSaved()
         if (_uiState.value.cuisines !is CuisinesState.Ready) loadCuisines()
         if (_uiState.value.dishes is DishSearchState.Failed) searchDishes()
     }
@@ -486,6 +498,43 @@ class RestaurantsViewModel @Inject constructor(
 
     // endregion
 
+    // region Saving
+
+    /** Reads which restaurants are saved. The screen calls this each time it appears, sign-in included. */
+    fun loadSaved() {
+        val userId = authRepository.currentUserId ?: return
+        viewModelScope.launch { favoritesRepository.loadFavorites(userId) }
+    }
+
+    /** The heart fills at once; the repository undoes it if the server does not take the save. */
+    fun toggleSaved(restaurantId: String) {
+        val userId = authRepository.currentUserId
+        if (userId == null) {
+            _uiState.update { it.copy(requestSignIn = true) }
+            return
+        }
+        viewModelScope.launch {
+            favoritesRepository.toggleRestaurantFavorite(
+                userId = userId,
+                restaurantId = restaurantId,
+                currentIds = favoritesRepository.restaurantFavoriteIds.value,
+                tier = billingService.currentTier.value,
+            ).onFailure { error ->
+                val notice = SaveNotice(
+                    message = (error as? FavoritesException)?.message ?: SAVE_FAILED,
+                    canUpgrade = error is FavoritesException.LimitReached,
+                )
+                _uiState.update { it.copy(saveNotice = notice) }
+            }
+        }
+    }
+
+    fun onSaveNoticeShown() = _uiState.update { it.copy(saveNotice = null) }
+
+    fun onSignInRequested() = _uiState.update { it.copy(requestSignIn = false) }
+
+    // endregion
+
     // region Dishes
 
     fun retryDishes() = searchDishes()
@@ -523,6 +572,7 @@ class RestaurantsViewModel @Inject constructor(
         const val STALE_ROWS = "Couldn't update. Showing earlier results."
         const val FIRST_PAGE_FAILED = "Couldn't load restaurants. Check your connection and try again."
         const val NEXT_PAGE_FAILED = "Couldn't load more restaurants."
+        const val SAVE_FAILED = "Couldn't update your saved restaurants. Try again."
         const val LOCATION_FAILED = "We couldn't get your location. Pick an area instead."
         private const val FILTER_PAUSE_MS = 300L
         private const val DISH_PAUSE_MS = 400L
