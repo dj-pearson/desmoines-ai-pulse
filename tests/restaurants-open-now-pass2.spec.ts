@@ -132,48 +132,106 @@ test.describe('/restaurants/open-now, pass 2', () => {
     await expect(page).toHaveURL(/cuisine=Mexican/);
   });
 
-  test('dish search names the dish, the place and its close, and skips places not loaded', async ({ page }) => {
+  const dishRow = (row: ReturnType<typeof restaurant>, item: string, price: string | null, count = 1) => ({
+    restaurant_id: row.id,
+    restaurant_data: row,
+    item_name: item,
+    section_name: 'Soups',
+    price,
+    captured_at: '2026-08-11T17:00:00Z',
+    match_count: count,
+  });
+
+  test('dish search names the dish, the place, its close and the menu date, open places only', async ({ page }) => {
     const rows = [restaurant(1, 'Pho Place', 'Daily 11am-9pm'), restaurant(2, 'Pho Closed', 'Daily 7am-2pm')];
     await setup(page, EVENING, rows);
-    await page.route('**/rest/v1/rpc/search_menu_items', (route) =>
-      json(route, [
-        { item_id: 'a', restaurant_id: rows[0].id, restaurant_name: 'Pho Place', restaurant_slug: rows[0].slug, section_name: 'Soups', item_name: 'Pho tai', item_description: null, price: '13', price_numeric: 13, dietary_tags: [] },
-        { item_id: 'b', restaurant_id: rows[1].id, restaurant_name: 'Pho Closed', restaurant_slug: rows[1].slug, section_name: 'Soups', item_name: 'Pho ga', item_description: null, price: '$12', price_numeric: 12, dietary_tags: [] },
-        { item_id: 'c', restaurant_id: 'merged-elsewhere', restaurant_name: 'Merged Pho', restaurant_slug: 'merged-pho', section_name: 'Soups', item_name: 'Pho bo', item_description: null, price: '$11', price_numeric: 11, dietary_tags: [] },
-      ]),
+    await page.route('**/rest/v1/rpc/search_dishes', (route) =>
+      json(route, [dishRow(rows[0], 'Pho tai', '13', 4), dishRow(rows[1], 'Pho ga', '$12')]),
     );
     await page.goto('/restaurants/open-now');
 
     await page.getByLabel('Find a dish').fill('pho');
     const dishes = page.locator('[data-open-now-dishes]');
-    await expect(dishes.getByRole('listitem')).toHaveText(['Pho tai $13 at Pho Place, closes at 9 PM']);
-    await expect(dishes.getByRole('link', { name: 'Pho Place' })).toHaveAttribute('href', `/restaurants/${rows[0].slug}#menu`);
-    await expect(dishes).not.toContainText('Merged Pho');
+    await expect(dishes.getByRole('listitem')).toHaveCount(1);
+    await expect(dishes.getByRole('listitem')).toContainText('Pho tai $13 and 3 more at Pho Place');
+    await expect(dishes.getByRole('listitem')).toContainText('Closes at 9 PM \u00b7 menu from Aug 11, 2026');
+    await expect(dishes.getByRole('link', { name: /Pho Place/ })).toHaveAttribute('href', `/restaurants/${rows[0].slug}#menu`);
     await expect(page).toHaveURL(/dish=pho/);
   });
 
   test('dish search with nothing open still names the places that list it, linked to their menus (WEB-FEAT-097)', async ({ page }) => {
     const rows = [restaurant(1, 'Pho Breakfast', 'Daily 7am-2pm'), restaurant(2, 'Pho Lunch', 'Daily 10am-3pm')];
     await setup(page, EVENING, rows);
-    await page.route('**/rest/v1/rpc/search_menu_items', (route) =>
-      json(route, [
-        { item_id: 'a', restaurant_id: rows[0].id, restaurant_name: 'Pho Breakfast', restaurant_slug: rows[0].slug, section_name: 'Soups', item_name: 'Pho tai', item_description: null, price: '13', price_numeric: 13, dietary_tags: [] },
-        { item_id: 'b', restaurant_id: rows[0].id, restaurant_name: 'Pho Breakfast', restaurant_slug: rows[0].slug, section_name: 'Soups', item_name: 'Pho ga', item_description: null, price: '$12', price_numeric: 12, dietary_tags: [] },
-        { item_id: 'c', restaurant_id: rows[1].id, restaurant_name: 'Pho Lunch', restaurant_slug: rows[1].slug, section_name: 'Soups', item_name: 'Pho bo', item_description: null, price: null, price_numeric: null, dietary_tags: [] },
-        { item_id: 'd', restaurant_id: 'merged-elsewhere', restaurant_name: 'Merged Pho', restaurant_slug: 'merged-pho', section_name: 'Soups', item_name: 'Pho bo', item_description: null, price: '$11', price_numeric: 11, dietary_tags: [] },
-      ]),
+    await page.route('**/rest/v1/rpc/search_dishes', (route) =>
+      json(route, [dishRow(rows[0], 'Pho tai', '13', 2), dishRow(rows[1], 'Pho bo', null)]),
     );
     await page.goto('/restaurants/open-now');
 
     await page.getByLabel('Find a dish').fill('pho');
     const dishes = page.locator('[data-open-now-dishes]');
-    await expect(dishes).toContainText('2 places list it; none is open right now.');
+    await expect(dishes).toContainText('2 places list it; none is open right now');
     const items = dishes.getByRole('listitem');
     await expect(items).toHaveCount(2);
-    await expect(items.nth(0)).toContainText('Pho tai $13 at Pho Breakfast, closed');
-    await expect(items.nth(1)).toContainText('Pho bo at Pho Lunch, closed');
-    await expect(dishes.getByRole('link', { name: 'Pho Lunch' })).toHaveAttribute('href', `/restaurants/${rows[1].slug}#menu`);
-    await expect(dishes).not.toContainText('Merged Pho');
+    await expect(items.nth(0)).toContainText('Pho tai $13 and 1 more at Pho Breakfast');
+    await expect(items.nth(0)).toContainText('Closed');
+    await expect(items.nth(1)).toContainText('Pho bo at Pho Lunch');
+    await expect(dishes.getByRole('link', { name: /Pho Lunch/ })).toHaveAttribute('href', `/restaurants/${rows[1].slug}#menu`);
+  });
+
+  test('dish search tells "no menu mentions it" from "the search failed"', async ({ page }) => {
+    await setup(page, EVENING, [restaurant(1, 'Pho Place', 'Daily 11am-9pm')]);
+    let fail = true;
+    await page.route('**/rest/v1/rpc/search_dishes', (route) =>
+      fail
+        ? route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            headers: { 'access-control-allow-origin': '*' },
+            body: JSON.stringify({ code: '57014', message: 'timeout' }),
+          })
+        : json(route, []),
+    );
+    await page.goto('/restaurants/open-now?dish=lutefisk');
+    const dishes = page.locator('[data-open-now-dishes]');
+    await expect(dishes).toContainText("We couldn't search menus");
+    fail = false;
+    await dishes.getByRole('button', { name: 'Retry' }).click();
+    await expect(dishes).toHaveText("No menu we've captured mentions \u201clutefisk\u201d.");
+  });
+
+  test('an old ?city= link is the area it names, and one that names none keeps a chip', async ({ page }) => {
+    const rows = [
+      restaurant(1, 'No City', 'Daily 11am-11pm', { city: null, location: '1 Locust St, Des Moines, IA 50309' }),
+      restaurant(2, 'Clive Place', 'Daily 11am-11pm', { city: 'Clive' }),
+      restaurant(3, 'Norwalk Place', 'Daily 11am-11pm', { city: 'Norwalk' }),
+    ];
+    await setup(page, EVENING, rows);
+    await page.goto('/restaurants/open-now?city=Des%20Moines');
+    await expect(page.locator('[data-open-now-card]')).toHaveCount(1);
+    await expect(page.locator('[data-open-now-card]')).toContainText('No City');
+    await expect(page.getByLabel('Area')).toHaveValue('des-moines');
+    await expect(page.getByRole('group', { name: 'City' })).toHaveCount(0);
+
+    await page.getByLabel('Area').selectOption('clive');
+    await expect(page).toHaveURL(/\?area=clive$/);
+    await expect(page.locator('[data-open-now-card]')).toContainText('Clive Place');
+
+    await page.goto('/restaurants/open-now?city=Norwalk');
+    await expect(page.locator('[data-open-now-card]')).toContainText('Norwalk Place');
+    await page.getByRole('button', { name: 'Remove City: Norwalk' }).click();
+    await expect(page.locator('[data-open-now-card]')).toHaveCount(3);
+  });
+
+  test('on a holiday the page says these are usual hours, for the time being checked', async ({ page }) => {
+    // 7 PM Central on Dec 31: an ordinary evening until midnight is picked.
+    await setup(page, new Date('2027-01-01T01:00:00Z'), [restaurant(1, 'Late Bar', 'Daily 11am-2am')]);
+    await page.goto('/restaurants/open-now');
+    await expect(page.locator('[data-open-now-card]')).toHaveCount(1);
+    await expect(page.locator('[data-open-now-holiday]')).toHaveCount(0);
+    await page.getByLabel('Open at').selectOption('00:00');
+    await expect(page.locator('[data-open-now-holiday]')).toHaveText(
+      "New Year's Day: these are usual hours. Holiday hours aren't confirmed, so call ahead.",
+    );
   });
 
   test('in the prerender: the method, no clock, count or list', async ({ page }) => {

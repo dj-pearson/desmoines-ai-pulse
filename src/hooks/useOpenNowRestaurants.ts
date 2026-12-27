@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { supabase } from "@/integrations/supabase/client";
 import { rowMentionsDiet, type Diet } from "@/hooks/useDietaryRestaurants";
-import { eventInArea, type EventArea } from "@/lib/eventAreas";
+import type { EventArea } from "@/lib/eventAreas";
+import { restaurantInArea } from "@/lib/restaurantAreas";
 import { ErrorSeverity, handleError } from "@/lib/errorHandler";
 import { haversineDistance } from "@/lib/geo";
 import {
@@ -370,6 +371,7 @@ export function facetCounts(
 
 export interface OpenNowFilters {
   cuisine?: string | null;
+  /** A ?city= value that names no area, matched on the raw column. */
   city?: string | null;
   area?: EventArea | null;
   diet?: Diet | null;
@@ -378,7 +380,7 @@ export interface OpenNowFilters {
 /**
  * The row filters, on rows already loaded: no new query. Cuisine and city
  * match a whole value, case aside. An area is a city or a bbox from
- * EVENT_AREAS; a row with no coordinates is in no bbox. A diet is the same
+ * RESTAURANT_AREAS; a row with no coordinates is in no bbox. A diet is the same
  * keyword match /restaurants/dietary makes, and no more reliable than it.
  */
 export function applyOpenNowFilters(
@@ -390,7 +392,7 @@ export function applyOpenNowFilters(
   return rows.filter((row) => {
     if (cuisine && !cuisineValues(row).some((v) => v.toLowerCase() === cuisine)) return false;
     if (city && (row.city ?? "").trim().toLowerCase() !== city) return false;
-    if (filters.area && !eventInArea(row, filters.area)) return false;
+    if (filters.area && !restaurantInArea(row, filters.area)) return false;
     if (filters.diet && !rowMentionsDiet(row, filters.diet)) return false;
     return true;
   });

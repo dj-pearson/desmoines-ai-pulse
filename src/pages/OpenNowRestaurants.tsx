@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { formatInTimeZone } from "date-fns-tz";
 import { FAQSection, type FAQItem } from "@/components/FAQSection";
 import { RestaurantCard } from "@/components/RestaurantCard";
+import { DishMatchList } from "@/components/restaurants/DishMatchList";
 import { OpenNowFilters, type NearMeState } from "@/components/restaurants/OpenNowFilters";
 import EnhancedLocalSEO from "@/components/EnhancedLocalSEO";
 import RelatedContent from "@/components/RelatedContent";
@@ -26,10 +27,12 @@ import {
   type OpenNowRestaurantRow,
 } from "@/hooks/useOpenNowRestaurants";
 import { dietFromParam } from "@/hooks/useDietaryRestaurants";
-import { dishMenuHref, firstDishPerPlace, useDishSearch, type DishMatch } from "@/hooks/useDishSearch";
+import { useDishSearch, type DishMatch } from "@/hooks/useDishSearch";
 import { useMinuteClock } from "@/hooks/useMinuteClock";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
-import { findEventArea } from "@/lib/eventAreas";
+import { findRestaurantArea, restaurantAreaForCity } from "@/lib/restaurantAreas";
+import { cardStatusLine, holidayName } from "@/lib/hoursTrust";
+import { requestBrowserLocation } from "@/lib/browserLocation";
 import { isPrerender } from "@/lib/isPrerender";
 import {
   DES_MOINES_TIME_ZONE,
@@ -89,7 +92,8 @@ const FAQ_DATA: FAQItem[] = [
   },
   {
     question: "Are holiday and seasonal hours included?",
-    answer: "No. Holiday and seasonal hours aren't in our listings, so call ahead on a holiday.",
+    answer: 
+      "No. On New Year's Day, Easter, the Fourth of July, Thanksgiving, Christmas Eve and Christmas Day this page still goes by each place's usual hours, and says so at the top. Seasonal changes aren't marked. Call ahead before you go.",
   },
 ];
 
@@ -186,53 +190,59 @@ function CappedList({
   );
 }
 
-function priceText(price: string | null): string | null {
-  const p = price?.trim();
-  if (!p) return null;
-  return /^\d+(\.\d{1,2})?$/.test(p) ? `$${p}` : p;
-}
-
-function lowerFirst(text: string): string {
-  return text.charAt(0).toLowerCase() + text.slice(1);
-}
-
-/** Where a closed place serving the dish appears, at most this many. */
+/** Places listed under a dish search, at most this many. */
+const DISH_PLACES_LIMIT = 12;
 const DISH_CLOSED_PLACES_LIMIT = 6;
 
 /**
- * "Pho tai $13 at X, open until 9 PM" for the matches open at `at`. When none
- * is, the places that list it, with when they open. Each links to that
- * restaurant's Menu section. Nothing when the menus have nothing.
+ * Who has the dish, from the menus we have captured: the places open at `at`,
+ * or, when none is, the ones that list it with when they open. A search that
+ * found nothing and one that failed say so, because they are different answers.
  */
 function DishResults({
-  term,
+  search,
   matches,
-  rowsById,
   at,
   whenLabel,
 }: {
-  term: string;
+  search: ReturnType<typeof useDishSearch>;
+  /** The matches left after the page's own filters. */
   matches: readonly DishMatch[];
-  rowsById: ReadonlyMap<string, OpenNowRestaurantRow>;
   at: Date;
   whenLabel: string;
 }) {
-  if (matches.length === 0) return null;
-  const places = new Set(matches.map((m) => m.restaurant_id));
-  const open = matches
-    .map((match) => {
-      const row = rowsById.get(match.restaurant_id);
-      const status = row ? openStatusOf(row, at) : null;
-      return row && status?.isOpen ? { match, row, line: formatOpenStatusLine(status) } : null;
-    })
-    .filter((x): x is { match: DishMatch; row: OpenNowRestaurantRow; line: string | null } => x !== null)
-    .slice(0, 12);
-  const shown = open.length > 0
-    ? open
-    : firstDishPerPlace(matches, DISH_CLOSED_PLACES_LIMIT).flatMap((match) => {
-        const row = rowsById.get(match.restaurant_id);
-        return row ? [{ match, row, line: formatOpenStatusLine(openStatusOf(row, at)) }] : [];
-      });
+  const { term } = search;
+  if (!term || search.isUnavailable) return null;
+  if (search.isError) {
+    return (
+      <div className="mb-8 flex flex-wrap items-center gap-x-3 gap-y-1" role="status" data-open-now-dishes>
+        <p className="text-muted-foreground">We couldn't search menus for &ldquo;{term}&rdquo;.</p>
+        <Button type="button" variant="outline" className="min-h-11" onClick={() => void search.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  if (!search.isSuccess) return null;
+  if (matches.length === 0) {
+    const elsewhere = search.matches.length;
+    return (
+      <p className="mb-8 text-muted-foreground" role="status" data-open-now-dishes>
+        {elsewhere === 0 ? (
+          <>No menu we've captured mentions &ldquo;{term}&rdquo;.</>
+        ) : (
+          <>
+            {elsewhere} {elsewhere === 1 ? "place lists" : "places list"} &ldquo;{term}&rdquo;, but not within your
+            filters.
+          </>
+        )}
+      </p>
+    );
+  }
+
+  const evaluated = matches.map((match) => ({ match, status: openStatusOf(match.restaurant, at) }));
+  const open = evaluated.filter((e) => e.status.isOpen);
+  const shown = open.length > 0 ? open.slice(0, DISH_PLACES_LIMIT) : evaluated.slice(0, DISH_CLOSED_PLACES_LIMIT);
 
   return (
     <section aria-labelledby="dish-results-heading" className="mb-8 max-w-3xl" data-open-now-dishes>
@@ -241,24 +251,14 @@ function DishResults({
       </h2>
       {open.length === 0 && (
         <p className="mb-2 text-muted-foreground">
-          {places.size} {places.size === 1 ? "place lists" : "places list"} it; none is open {whenLabel}.
+          {matches.length} {matches.length === 1 ? "place lists" : "places list"} it; none is open {whenLabel} by the
+          hours we have.
         </p>
       )}
-      {shown.length > 0 && (
-        <ul className="divide-y divide-border rounded-xl border">
-          {shown.map(({ match, row, line }) => (
-            <li key={match.item_id} className="px-4 py-3">
-              <span className="font-medium">{match.item_name}</span>
-              {priceText(match.price) && <> <span className="tabular-nums">{priceText(match.price)}</span></>} at{" "}
-              <Link to={dishMenuHref(row)} className="font-semibold text-primary hover:underline">
-                {row.name}
-              </Link>
-              {line ? `, ${lowerFirst(line)}` : ""}
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="mt-2 text-sm text-muted-foreground">From menus we've captured. Prices and dishes change, so check with the place.</p>
+      <DishMatchList items={shown.map(({ match, status }) => ({ match, statusLine: cardStatusLine(status, at) }))} />
+      <p className="mt-2 text-sm text-muted-foreground">
+        From menus we've captured. Prices and dishes change, so check with the place.
+      </p>
     </section>
   );
 }
@@ -269,7 +269,7 @@ function PrerenderedMethod() {
     <div className="mb-10 max-w-[70ch] space-y-4 text-lg text-muted-foreground" data-open-now-static>
       <p>
         This page checks each place's listed hours against the time in Des Moines when you open it, and lists the ones
-        that are open. You can also pick a time later tonight, up to midnight, and narrow the list by cuisine, city, area
+        that are open. You can also pick a time later tonight, up to midnight, and narrow the list by cuisine, area
         or diet.
       </p>
       <p className="text-base">
@@ -318,20 +318,27 @@ export default function OpenNowRestaurants() {
   const now = useMinuteClock();
   const { data: rows, isLoading, error, refetch } = useOpenNowRestaurants({ enabled: !prerender });
   const { data: withoutHours } = useServingWithoutHoursCount({ enabled: !prerender });
-  const { getStr, setParam, clearParams } = useUrlFilters();
+  const { getStr, setParam, setMany, clearParams } = useUrlFilters();
   const [nearMe, setNearMe] = useState<NearMeState>({ kind: "off" });
 
   const atParam = getStr("at", "");
   const cuisine = getStr("cuisine", "");
-  const city = getStr("city", "");
   const oneMoreHour = getStr("hour", "") === "1";
-  const area = findEventArea(getStr("area", "")) ?? null;
+  // City was its own chip group matched on the raw column, so it and Area gave
+  // different answers for one town. ?city= links still work: a town that is an
+  // area is that area, anything else is the raw match with a chip to remove it.
+  const cityParam = getStr("city", "");
+  const area = findRestaurantArea(getStr("area", "")) ?? restaurantAreaForCity(cityParam) ?? null;
+  const city = area ? "" : cityParam;
   const diet = dietFromParam(getStr("diet", ""));
   const dish = getStr("dish", "");
 
   const openAt = resolveOpenAt(atParam, now);
   const evalAt = openAt?.instant ?? now;
   const whenLabel = openAt ? `at ${openAt.clock} ${openAt.when}` : "right now";
+
+  // For the time being checked: "Open at midnight" on Dec 31 is New Year's Day.
+  const holiday = holidayName(evalAt);
 
   const filtered = useMemo(
     () => (rows ? applyOpenNowFilters(rows, { cuisine, city, area, diet }) : null),
@@ -342,13 +349,15 @@ export default function OpenNowRestaurants() {
     [filtered, evalAt, oneMoreHour],
   );
   const cuisineOptions = useMemo(() => (rows ? facetCounts(rows, cuisineValues, 10) : []), [rows]);
-  const cityOptions = useMemo(
-    () => (rows ? facetCounts(rows, (r) => (r.city?.trim() ? [r.city.trim()] : []), 8) : []),
-    [rows],
-  );
-  const rowsById = useMemo(() => new Map((filtered ?? []).map((r) => [r.id, r])), [filtered]);
-  const allowedIds = useMemo(() => new Set(rowsById.keys()), [rowsById]);
-  const dishSearch = useDishSearch(dish, allowedIds);
+  // The page's filters apply to the dish rows too. Each match carries its own
+  // restaurant, so a place with no listed hours is still named.
+  const dishSearch = useDishSearch(dish);
+  const dishMatches = useMemo(() => {
+    const kept = new Set(
+      applyOpenNowFilters(dishSearch.matches.map((m) => m.restaurant), { cuisine, city, area, diet }).map((r) => r.id),
+    );
+    return dishSearch.matches.filter((m) => kept.has(m.restaurant.id));
+  }, [dishSearch.matches, cuisine, city, area, diet]);
 
   const origin = nearMe.kind === "on" ? nearMe.origin : null;
   const open = view ? (origin ? orderByDistance(view.open, origin, evalAt) : view.open) : [];
@@ -371,16 +380,10 @@ export default function OpenNowRestaurants() {
   if (openAt && !atOptions.includes(atParam)) atOptions.push(atParam);
 
   const findNearMe = () => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setNearMe({ kind: "failed", message: "This browser can't share a location." });
-      return;
-    }
     setNearMe({ kind: "locating" });
-    navigator.geolocation.getCurrentPosition(
-      (position) =>
-        setNearMe({ kind: "on", origin: { latitude: position.coords.latitude, longitude: position.coords.longitude } }),
-      () => setNearMe({ kind: "failed", message: "We couldn't get your location, so the list keeps its usual order." }),
-      { enableHighAccuracy: false, timeout: 10_000, maximumAge: 5 * 60_000 },
+    requestBrowserLocation().then(
+      (origin) => setNearMe({ kind: "on", origin }),
+      (error: Error) => setNearMe({ kind: "failed", message: error.message }),
     );
   };
 
@@ -474,6 +477,16 @@ export default function OpenNowRestaurants() {
 
         {!prerender && (
           <>
+            {holiday && (
+              <p
+                className="mb-4 max-w-[70ch] rounded-xl border bg-card px-4 py-3 text-foreground md:mb-6"
+                role="status"
+                data-open-now-holiday
+              >
+                <strong className="font-semibold">{holiday}:</strong> these are usual hours. Holiday hours aren't
+                confirmed, so call ahead.
+              </p>
+            )}
             <OpenNowFilters
               atValue={openAt ? atParam : ""}
               atOptions={atOptions.map((value) => {
@@ -489,25 +502,17 @@ export default function OpenNowRestaurants() {
               city={city}
               dish={dish}
               cuisineOptions={cuisineOptions}
-              cityOptions={cityOptions}
               nearMe={nearMe}
               onNearMeToggle={() => (nearMe.kind === "on" ? setNearMe({ kind: "off" }) : findNearMe())}
               setParam={setParam}
+              onAreaChange={(slug) => setMany({ area: slug, city: "" })}
               clearParams={clearParams}
               clearKeys={FILTER_KEYS}
               showClear={Boolean(filtersOn || openAt || dish)}
               resultCount={view ? openCount : null}
             />
 
-            {dishSearch.term && view && (
-              <DishResults
-                term={dishSearch.term}
-                matches={dishSearch.matches}
-                rowsById={rowsById}
-                at={evalAt}
-                whenLabel={whenLabel}
-              />
-            )}
+            <DishResults search={dishSearch} matches={dishMatches} at={evalAt} whenLabel={whenLabel} />
 
             {error && !isLoading ? (
               <ErrorState error={error} onRetry={() => void refetch()} />

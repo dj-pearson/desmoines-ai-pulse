@@ -15,7 +15,7 @@ import { ActiveFilterChips, type FilterChip } from "@/components/filters/ActiveF
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { DIETS } from "@/hooks/useDietaryRestaurants";
 import type { Coordinates } from "@/hooks/useOpenNowRestaurants";
-import { EVENT_AREAS } from "@/lib/eventAreas";
+import { RESTAURANT_AREAS } from "@/lib/restaurantAreas";
 import { cn } from "@/lib/utils";
 
 /**
@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
  *
  * From md up it is the expanded form it always was. On a phone it is one row,
  * Open at, Near me and a Filters button carrying the active count, and the
- * rest (area, diet, one more hour, cuisine, city, dish) sits in a bottom
+ * rest (area, diet, one more hour, cuisine, dish) sits in a bottom
  * sheet. The filters that are on show as removable chips under the row, so
  * nobody has to open the sheet to see or drop one. The secondary fields are
  * mounted in exactly one place per viewport, so their labels stay unique.
@@ -58,13 +58,15 @@ export interface OpenNowFiltersProps {
   dietLabel: string | null;
   oneMoreHour: boolean;
   cuisine: string;
+  /** An old ?city= link naming a town that is not one of the areas. "" otherwise. */
   city: string;
   dish: string;
   cuisineOptions: readonly FacetOption[];
-  cityOptions: readonly FacetOption[];
   nearMe: NearMeState;
   onNearMeToggle: () => void;
   setParam: SetParam;
+  /** Sets or clears the area, dropping any ?city= with it. */
+  onAreaChange: (slug: string) => void;
   clearParams: (keys: string[]) => void;
   /** Keys "Clear filters" removes on the desktop form. */
   clearKeys: string[];
@@ -149,10 +151,10 @@ export function OpenNowFilters(props: OpenNowFiltersProps) {
     city,
     dish,
     cuisineOptions,
-    cityOptions,
     nearMe,
     onNearMeToggle,
     setParam,
+    onAreaChange,
     clearParams,
     clearKeys,
     showClear,
@@ -165,7 +167,7 @@ export function OpenNowFilters(props: OpenNowFiltersProps) {
   const chips: FilterChip[] = [];
   if (cuisine) chips.push({ key: "cuisine", label: `Cuisine: ${cuisine}`, onRemove: () => setParam("cuisine", "") });
   if (city) chips.push({ key: "city", label: `City: ${city}`, onRemove: () => setParam("city", "") });
-  if (areaLabel) chips.push({ key: "area", label: `Area: ${areaLabel}`, onRemove: () => setParam("area", "") });
+  if (areaLabel) chips.push({ key: "area", label: `Area: ${areaLabel}`, onRemove: () => onAreaChange("") });
   if (dietLabel) chips.push({ key: "diet", label: `Diet: ${dietLabel}`, onRemove: () => setParam("diet", "") });
   if (oneMoreHour) chips.push({ key: "hour", label: "Open 1+ more hour", onRemove: () => setParam("hour", "") });
   if (dish) chips.push({ key: "dish", label: `Dish: ${dish}`, onRemove: () => setParam("dish", "") });
@@ -176,10 +178,10 @@ export function OpenNowFilters(props: OpenNowFiltersProps) {
         id={`${formId}-area`}
         label="Area"
         value={areaSlug}
-        onChange={(v) => setParam("area", v)}
+        onChange={onAreaChange}
       >
         <option value="">Anywhere in the metro</option>
-        {EVENT_AREAS.map((a) => (
+        {RESTAURANT_AREAS.map((a) => (
           <option key={a.slug} value={a.slug}>
             {a.label}
           </option>
@@ -213,7 +215,6 @@ export function OpenNowFilters(props: OpenNowFiltersProps) {
   const facets = (
     <>
       <ChipGroup label="Cuisine" options={cuisineOptions} value={cuisine} onChange={(v) => setParam("cuisine", v)} />
-      <ChipGroup label="City" options={cityOptions} value={city} onChange={(v) => setParam("city", v)} />
       <div className="flex max-w-md flex-col gap-1">
         <label htmlFor={`${formId}-dish`} className="text-sm font-medium">
           Find a dish
@@ -303,6 +304,15 @@ export function OpenNowFilters(props: OpenNowFiltersProps) {
           <p className="text-sm text-muted-foreground" role="status">
             Nearest first. Your location stays in this browser tab.
           </p>
+        )}
+        {/* The only control for an old ?city= link on the wide form, which has
+            no chip row of its own. */}
+        {isDesktop && city && (
+          <ActiveFilterChips
+            chips={chips.filter((chip) => chip.key === "city")}
+            onClearAll={() => setParam("city", "")}
+            showLabel={false}
+          />
         )}
         {isDesktop ? (
           facets

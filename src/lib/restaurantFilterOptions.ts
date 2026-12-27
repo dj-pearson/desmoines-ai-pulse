@@ -14,7 +14,9 @@ export type RestaurantSortBy =
   | "newest"
   | "alphabetical"
   | "price_low"
-  | "price_high";
+  | "price_high"
+  /** Nearest first. Needs a position from the browser; without one the hub shows "popularity". */
+  | "nearest";
 
 export interface RestaurantFilterOptions {
   search: string;
@@ -22,6 +24,8 @@ export interface RestaurantFilterOptions {
   priceRange: string[];
   rating: number[];
   location: string[];
+  /** A RESTAURANT_AREAS slug, "" for the whole metro. */
+  area: string;
   sortBy: RestaurantSortBy;
   featuredOnly: boolean;
   tags: string[];

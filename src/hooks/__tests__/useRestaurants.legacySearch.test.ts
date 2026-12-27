@@ -122,7 +122,8 @@ describe('prefix search (item 6)', () => {
     listResponse = { data: [row('1', 'Harbinger')], error: null, count: 1 };
     const result = await fetchRestaurantList({ search: 'harb', limit: 30, offset: 0 });
     expect(callsOf(1, 'textSearch')[0][1]).toBe('harb:*');
-    expect(callsOf(1, 'order')).toEqual([['name', { ascending: true }]]);
+    // id breaks ties between two places of one name, so pages cannot overlap.
+    expect(callsOf(1, 'order')).toEqual([['name', { ascending: true }], ['id', { ascending: true }]]);
     expect(JSON.stringify(callsOf(1, 'order'))).not.toContain('popularity_score');
     expect(result.restaurants.map((r) => r.name)).toEqual(['Harbinger']);
   });

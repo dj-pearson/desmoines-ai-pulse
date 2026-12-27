@@ -16,8 +16,8 @@ import {
   type OpenNowRestaurantRow,
 } from "@/hooks/useOpenNowRestaurants";
 import { dietFromParam } from "@/hooks/useDietaryRestaurants";
-import { dishMenuHref, dishSearchTerm, firstDishPerPlace, keepAllowedDishes, type DishMatch } from "@/hooks/useDishSearch";
-import { findEventArea } from "@/lib/eventAreas";
+import { dishMenuDate, dishMenuHref, dishPriceText, dishSearchTerm } from "@/hooks/useDishSearch";
+import { findRestaurantArea } from "@/lib/restaurantAreas";
 
 /**
  * The open-now derivation (eat-drink plan WP5). Runs with the process zone at
@@ -202,9 +202,23 @@ describe("open-now filters (pass 2 WP4.4)", () => {
 
   it("filters by city, area and diet together", () => {
     expect(applyOpenNowFilters(rows, { city: "des moines" }).map((r) => r.id)).toEqual(["Taqueria", "Green Plate"]);
-    expect(applyOpenNowFilters(rows, { area: findEventArea("east-village") }).map((r) => r.id)).toEqual(["Taqueria"]);
+    expect(applyOpenNowFilters(rows, { area: findRestaurantArea("east-village") }).map((r) => r.id)).toEqual(["Taqueria"]);
     expect(applyOpenNowFilters(rows, { diet: dietFromParam("vegan"), city: "Des Moines" }).map((r) => r.id)).toEqual([
       "Green Plate",
+    ]);
+  });
+
+  it("counts a Des Moines address with no city as Des Moines, and West Des Moines as neither", () => {
+    const unfilled = [
+      row("No City", "Daily 11am-11pm", { city: null, location: "1 Locust St, Des Moines, IA 50309" }),
+      row("West", "Daily 11am-11pm", { city: null, location: "1 Mills Civic Pkwy, West Des Moines, IA 50266" }),
+      row("Clive", "Daily 11am-11pm", { city: "Clive", location: "1 Hickman Rd, Des Moines, IA 50325" }),
+    ];
+    const area = findRestaurantArea("des-moines");
+    expect(applyOpenNowFilters([...rows, ...unfilled], { area }).map((r) => r.id)).toEqual([
+      "Taqueria",
+      "Green Plate",
+      "No City",
     ]);
   });
 
@@ -229,35 +243,17 @@ describe("dish search helpers (pass 2 WP4.5)", () => {
     expect(dishSearchTerm("  pho  ")).toBe("pho");
   });
 
-  it("keeps only rows for loaded restaurants, once per item", () => {
-    const m = (item: string, restaurant: string): DishMatch => ({
-      item_id: item,
-      restaurant_id: restaurant,
-      restaurant_name: restaurant,
-      restaurant_slug: null,
-      item_name: "Pho tai",
-      price: "13",
-    });
-    const kept = keepAllowedDishes([m("1", "open"), m("2", "merged"), m("1", "open")], new Set(["open"]));
-    expect(kept.map((d) => d.item_id)).toEqual(["1"]);
+  it("dates the menu in Central time and prints a bare number as dollars", () => {
+    expect(dishMenuDate("2026-10-12T03:00:00Z")).toBe("menu from Oct 11, 2026");
+    expect(dishMenuDate("not a date")).toBeNull();
+    expect(dishMenuDate(null)).toBeNull();
+    expect(dishPriceText("13")).toBe("$13");
+    expect(dishPriceText("$12 / $18")).toBe("$12 / $18");
+    expect(dishPriceText(null)).toBeNull();
   });
 
   it("links a hit to the restaurant's Menu section, by slug or else id (WEB-FEAT-097)", () => {
     expect(dishMenuHref({ slug: "pho-place", id: "r1" })).toBe("/restaurants/pho-place#menu");
     expect(dishMenuHref({ slug: null, id: "r1" })).toBe("/restaurants/r1#menu");
-  });
-
-  it("lists each place once, in the RPC's order, up to the limit (WEB-FEAT-097)", () => {
-    const m = (item: string, restaurant: string): DishMatch => ({
-      item_id: item,
-      restaurant_id: restaurant,
-      restaurant_name: restaurant,
-      restaurant_slug: null,
-      item_name: "Pho",
-      price: null,
-    });
-    const rows = [m("1", "a"), m("2", "b"), m("3", "a"), m("4", "c"), m("5", "d")];
-    expect(firstDishPerPlace(rows, 3).map((d) => d.item_id)).toEqual(["1", "2", "4"]);
-    expect(firstDishPerPlace([], 3)).toEqual([]);
   });
 });

@@ -10,6 +10,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { Database } from "@/integrations/supabase/types";
 import { getRestaurantRotationSeed } from "@/lib/restaurantRotation";
 import { RESTAURANT_HUB_LIST_COLUMNS, withAdminColumns } from "@/lib/listColumns";
+import { isMissingFunctionError } from "@/lib/missingFunction";
+import { findRestaurantArea, restaurantAreaOrFilter } from "@/lib/restaurantAreas";
 import { DIETARY_KEYWORDS, dietaryIlikeClauses } from "@/lib/restaurantDiets";
 import { STALE_TIME, GC_TIME } from "@/lib/queryConfig";
 import { queryKeys } from "@/lib/queryKeys";
@@ -42,7 +44,12 @@ export interface RestaurantFilters {
     | "newest"
     | "alphabetical"
     | "price_low"
-    | "price_high";
+    | "price_high"
+    | "nearest";
+  /** Where the visitor is, for sortBy "nearest". Without it that sort is "popularity". */
+  origin?: { latitude: number; longitude: number };
+  /** A RESTAURANT_AREAS slug. An unknown one filters nothing. */
+  area?: string;
   featuredOnly?: boolean;
   /**
    * Only currently-active sponsored listings (WEB-PERF-029).
@@ -192,12 +199,7 @@ const SUGGESTION_LIMIT = 5;
  * item 5). Anything else is an outage, and answering it with a second,
  * differently ordered query hid it from ErrorState.
  */
-const MISSING_FUNCTION_CODES = new Set(["PGRST202", "42883"]);
-
-export function isMissingFunctionError(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === "string" && MISSING_FUNCTION_CODES.has(code);
-}
+export { isMissingFunctionError };
 
 /**
  * True when two list queries differ only in which page they ask for
@@ -296,6 +298,19 @@ type RelevanceRpc = (
 ) => { select: (columns: string) => RestaurantTableQuery };
 
 /**
+ * restaurants_within_radius_v2 (20261013000001): full rows, nearest first, at
+ * most 200 and at most 50 miles away. It takes the table's filters for the same
+ * reason the relevance RPC does.
+ */
+export const NEAREST_ROW_CAP = 200;
+export const NEAREST_RADIUS_MILES = 50;
+type NearestRpc = (
+  fn: "restaurants_within_radius_v2",
+  args: { center_lat: number; center_lng: number; radius_miles: number; limit_count: number },
+  options: { count: "exact" }
+) => { select: (columns: string) => RestaurantTableQuery };
+
+/**
  * One page of the restaurant list. The query the hub, the admin table and
  * site search all read, as a plain function so the infinite list (mobile) and
  * the paged one (desktop) share every rule.
@@ -321,7 +336,10 @@ export async function fetchRestaurantList(
     // table path sends hubSearchQuery's prefix tsquery. On the default sort it
     // goes through search_restaurants_by_relevance, which takes the same
     // tsquery and orders by ts_rank (WEB-BE-076).
-    const sortBy = filters.sortBy || "popularity";
+    const origin = filters.sortBy === "nearest" ? filters.origin : undefined;
+    const requestedSort = filters.sortBy || "popularity";
+    const sortBy = requestedSort === "nearest" && !origin ? "popularity" : requestedSort;
+    const area = findRestaurantArea(filters.area);
     const dietarySelections = resolveDietarySelections(filters);
     const search = filters.search?.trim() ?? "";
     const hideClosed = listHidesClosed(filters);
@@ -332,6 +350,8 @@ export async function fetchRestaurantList(
       !filters.sponsoredOnly &&
       !filters.includeAdminFields &&
       dietarySelections.length === 0 &&
+      // The RPC has no area parameter either.
+      !area &&
       !search;
 
     if (useRotationRpc) {
@@ -418,10 +438,24 @@ export async function fetchRestaurantList(
         { count: "exact" }
       ).select(projection);
 
+    const nearestQuery = (from: { latitude: number; longitude: number }) =>
+      (supabase.rpc as unknown as NearestRpc)(
+        "restaurants_within_radius_v2",
+        {
+          center_lat: from.latitude,
+          center_lng: from.longitude,
+          radius_miles: NEAREST_RADIUS_MILES,
+          limit_count: NEAREST_ROW_CAP,
+        },
+        { count: "exact" }
+      ).select(projection);
+
     const runListQuery = async (byRelevance: boolean) => {
-      let query = (byRelevance && tsquery
-        ? relevanceQuery(tsquery)
-        : restaurantTableQuery(projection)
+      let query = (origin
+        ? nearestQuery(origin)
+        : byRelevance && tsquery
+          ? relevanceQuery(tsquery)
+          : restaurantTableQuery(projection)
       )
         .neq("is_merged", true); // Hide rows merged into a duplicate (WEB-AUTO-005)
 
@@ -464,6 +498,11 @@ export async function fetchRestaurantList(
         query = query.in("location", filters.location);
       }
 
+      // Its own or= param, ANDed with the closure and diet groups.
+      if (area) {
+        query = query.or(restaurantAreaOrFilter(area));
+      }
+
       // Apply featured filter
       if (filters.featuredOnly) {
         query = query.eq("is_featured", true);
@@ -485,7 +524,14 @@ export async function fetchRestaurantList(
         query = query.or(dietaryIlikeClauses(dietarySelections).join(","));
       }
 
+      // EVERY TABLE ORDER ENDS IN id. The page is an offset window, and price
+      // level, rating and even name repeat: with ties left to Postgres, five
+      // pages of price_low were 150 rows and 144 places (web audit
+      // 2026-12-27), some shown twice and as many never. The two RPC paths
+      // keep the order their function returns, so they take none.
       switch (sortBy) {
+        case "nearest":
+          break;
         case "popularity":
           // WEB-BE-076: a search on the default sort is ordered by how well it
           // matches. The relevance RPC returns rows best match first and takes
@@ -493,39 +539,43 @@ export async function fetchRestaurantList(
           // name, never by popularity_score.
           if (byRelevance) break;
           if (tsquery) {
-            query = query.order("name", { ascending: true });
+            query = query.order("name", { ascending: true }).order("id", { ascending: true });
             break;
           }
           query = query
             .order("popularity_score", { ascending: false })
             .order("is_featured", { ascending: false })
-            .order("created_at", { ascending: false });
+            .order("created_at", { ascending: false })
+            .order("id", { ascending: true });
           break;
         case "rating":
           query = query
             .order("rating", { ascending: false, nullsFirst: false })
-            .order("popularity_score", { ascending: false });
+            .order("popularity_score", { ascending: false })
+            .order("id", { ascending: true });
           break;
         case "newest":
           // Shown as "Recently added": created_at is when the row was scraped,
           // not when the restaurant opened.
-          query = query.order("created_at", { ascending: false });
+          query = query.order("created_at", { ascending: false }).order("id", { ascending: true });
           break;
         case "alphabetical":
-          query = query.order("name", { ascending: true });
+          query = query.order("name", { ascending: true }).order("id", { ascending: true });
           break;
         case "price_low":
           query = query
             .order("price_range", { ascending: true, nullsFirst: false })
-            .order("popularity_score", { ascending: false });
+            .order("popularity_score", { ascending: false })
+            .order("id", { ascending: true });
           break;
         case "price_high":
           query = query
             .order("price_range", { ascending: false, nullsFirst: false })
-            .order("popularity_score", { ascending: false });
+            .order("popularity_score", { ascending: false })
+            .order("id", { ascending: true });
           break;
         default:
-          query = query.order("popularity_score", { ascending: false });
+          query = query.order("popularity_score", { ascending: false }).order("id", { ascending: true });
       }
 
       if (filters.limit) {
@@ -561,7 +611,7 @@ export async function fetchRestaurantList(
       throw error;
     }
 
-    const rows =(data || []) as unknown as Restaurant[];
+    const rows = (data || []) as unknown as Restaurant[];
 
     // A search that matched nothing gets did-you-mean links, never results
     // (eat-drink pass 2 WP1 item 5). This path used to swap the fuzzy rows
@@ -574,7 +624,8 @@ export async function fetchRestaurantList(
         ? await fetchFuzzySuggestions(search)
         : [];
 
-    const ordered = search && !filters.offset ? floatNamePrefixMatches(rows, search) : rows;
+    // Not on "nearest": the visitor asked for distance.
+    const ordered = search && !filters.offset && !origin ? floatNamePrefixMatches(rows, search) : rows;
 
     return {
       restaurants: deprioritizeUnvisitable(ordered),

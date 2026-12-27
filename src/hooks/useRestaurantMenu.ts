@@ -98,10 +98,10 @@ export function useRestaurantMenu(
         .maybeSingle();
 
       if (error) {
-        // A menu that fails to load must not take the page down with it; the
-        // section renders the link to their own menu instead.
+        // Thrown, not returned as "no menu": the section says the menu didn't
+        // load and offers Retry. The rest of the page reads its own queries.
         handleError(error, { component: 'useRestaurantMenu', action: 'fetchMenu', metadata: { restaurantId } });
-        return { ...EMPTY_MENU, versions: await versions };
+        throw error;
       }
       if (!data) return { ...EMPTY_MENU, versions: await versions };
 
