@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
@@ -170,5 +171,126 @@ class EventsViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("e0", "e1"), vm.events.value.map { it.id })
         assertEquals("2 within 5 miles", vm.uiState.value.countLabel)
+    }
+
+    private val offline = Result.failure<EventsResponse>(java.io.IOException("Unable to resolve host example.supabase.co"))
+
+    private fun TestScope.watched(): EventsViewModel = viewModel().also { vm ->
+        backgroundScope.launch { vm.uiState.collect {} }
+        runCurrent() // advanceUntilIdle does not wait for the background scope
+    }
+
+    @Test
+    fun `a filter change that fails keeps the rows and says they are the old ones`() = runTest(dispatcher) {
+        val vm = watched()
+        val gate = CompletableDeferred<Unit>()
+        answer = { gate.await(); offline }
+        vm.setSelectedCategory(EventCategory.MUSIC)
+        runCurrent()
+        assertTrue(vm.uiState.value.isRefiltering, "from the tap, not after the debounce")
+        assertFalse(vm.uiState.value.loadsMoreOnScroll)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val failed = vm.uiState.value
+        assertEquals("Couldn't update. These are the results from before you changed the filter.", failed.errorMessage)
+        assertEquals(30, failed.events.size)
+        assertFalse(failed.isRefiltering)
+
+        answer = { page(it, total = 4) }
+        vm.refresh()
+        advanceUntilIdle()
+        val retried = vm.uiState.value
+        assertEquals("Music", lastQuery.category)
+        assertEquals(null, retried.errorMessage)
+        assertEquals(4, retried.events.size)
+        assertEquals(1, retried.resultsVersion)
+        assertEquals("That's everything: 4 events", retried.endLabel)
+    }
+
+    @Test
+    fun `a failed first load never shows the exception`() = runTest(dispatcher) {
+        answer = { offline }
+        val state = watched().uiState.value
+        assertTrue(state.events.isEmpty())
+        assertFalse(state.isLoading)
+        assertEquals("Something went wrong. Check your connection and try again.", state.errorMessage)
+    }
+
+    @Test
+    fun `a failed next page keeps the offset and waits for a tap`() = runTest(dispatcher) {
+        val vm = watched()
+        answer = { offline }
+        vm.loadMore()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.loadMoreFailed)
+        assertFalse(vm.uiState.value.loadsMoreOnScroll, "or the list would ask again forever")
+        assertEquals(30, vm.uiState.value.events.size)
+
+        answer = { page(it, total = 90) }
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(30, lastQuery.offset)
+        assertEquals(60, vm.uiState.value.events.size)
+        assertFalse(vm.uiState.value.loadMoreFailed)
+        assertTrue(vm.uiState.value.loadsMoreOnScroll)
+    }
+
+    @Test
+    fun `a second ask for the same page is ignored`() = runTest(dispatcher) {
+        val vm = watched()
+        vm.loadMore()
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 30), requests.map { it.query.offset })
+    }
+
+    @Test
+    fun `a next page answered after a filter change is dropped`() = runTest(dispatcher) {
+        val vm = watched()
+        val gate = CompletableDeferred<Unit>()
+        answer = { query ->
+            if (query.category == null) gate.await()
+            page(query, total = 90) { it.copy(id = "${query.category}-${it.id}") }
+        }
+        vm.loadMore()
+        runCurrent()
+        vm.setSelectedCategory(EventCategory.MUSIC)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(30, vm.uiState.value.events.size, "still the old page alone")
+        advanceUntilIdle()
+        assertEquals(30, vm.uiState.value.events.size)
+        assertTrue(vm.uiState.value.events.all { it.id.startsWith("Music-") })
+        assertFalse(vm.uiState.value.isLoadingMore)
+    }
+
+    @Test
+    fun `pages with nothing in range stop after five and wait for the user`() = runTest(dispatcher) {
+        val vm = watched()
+        answer = { page(it, total = 900) } // no row carries coordinates
+        vm.setMaxDistance(5.0)
+        advanceUntilIdle()
+        assertEquals(listOf(0, 30, 60, 90, 120), requests.drop(1).map { it.query.offset })
+        assertTrue(vm.uiState.value.loadMorePaused)
+        assertFalse(vm.uiState.value.loadsMoreOnScroll)
+
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(11, requests.size)
+        assertEquals(270, lastQuery.offset)
+    }
+
+    @Test
+    fun `an empty page is passed over for the next one with a match`() = runTest(dispatcher) {
+        val vm = watched()
+        answer = { query ->
+            page(query, total = 90) { if (it.id == "e31") it.copy(latitude = 41.59, longitude = -93.62) else it }
+        }
+        vm.setMaxDistance(5.0)
+        advanceUntilIdle()
+        assertEquals(listOf("e31"), vm.uiState.value.events.map { it.id })
+        assertEquals("1 within 5 miles so far", vm.uiState.value.countLabel)
+        assertTrue(vm.uiState.value.loadsMoreOnScroll)
     }
 }

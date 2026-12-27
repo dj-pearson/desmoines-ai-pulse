@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,18 +61,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -83,14 +87,16 @@ import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.SubscriptionTier
 import com.desmoines.aipulse.data.remote.CampaignAdService
 import com.desmoines.aipulse.ui.components.AdBannerView
-import com.desmoines.aipulse.ui.components.ads.AdSlot
 import com.desmoines.aipulse.ui.components.EmptyStateView
 import com.desmoines.aipulse.ui.components.InlineLoadingView
+import com.desmoines.aipulse.ui.components.LoadMoreEffect
+import com.desmoines.aipulse.ui.components.ads.AdSlot
 import com.desmoines.aipulse.ui.components.icon
+import com.desmoines.aipulse.ui.components.isNearEnd
 import com.desmoines.aipulse.ui.theme.BrandOrange
-import com.desmoines.aipulse.util.rememberHapticPerformer
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
 import com.desmoines.aipulse.ui.theme.Dimens
+import com.desmoines.aipulse.util.rememberHapticPerformer
 import kotlin.math.roundToInt
 
 /**
@@ -106,10 +112,19 @@ data class HomeScreenState(
     val hasMore: Boolean = false,
     val totalCount: Int = 0,
     val errorMessage: String? = null,
+    val loadMoreFailed: Boolean = false,
+    val loadMorePaused: Boolean = false,
+    /** A first page is due, so no next page may be asked for. */
+    val isResetting: Boolean = false,
+    /** The rows on screen belong to the filters before the ones selected. */
+    val isRefiltering: Boolean = false,
+    /** Goes up when a filter change has replaced the rows. */
+    val resultsVersion: Int = 0,
     val selectedCategory: EventCategory? = null,
     val selectedDatePreset: DateFilterPreset? = null,
     val showFeaturedOnly: Boolean = false,
-    val maxDistance: Double? = null,
+    /** The distance limit the rows on screen were loaded with. */
+    val shownMaxDistance: Double? = null,
     val activeFilterCount: Int = 0,
     val currentTier: SubscriptionTier = SubscriptionTier.FREE,
     val isConnected: Boolean = true,
@@ -122,13 +137,27 @@ data class HomeScreenState(
     val countLabel: String?
         get() = when {
             events.isEmpty() -> null
-            maxDistance != null -> {
-                val miles = maxDistance.roundToInt()
-                "${events.size} within $miles ${if (miles == 1) "mile" else "miles"}" + if (hasMore) " so far" else ""
-            }
+            shownMaxDistance != null -> withinLabel(shownMaxDistance) + if (hasMore) " so far" else ""
             totalCount > 0 -> "$totalCount upcoming ${if (totalCount == 1) "event" else "events"}"
             else -> null
         }
+
+    /** Whether nearing the end may ask for a page without a tap. */
+    val loadsMoreOnScroll: Boolean
+        get() = hasMore && !isResetting && !loadMoreFailed && !loadMorePaused
+
+    /** The last line of a list that has all of its events, or null while it doesn't. */
+    val endLabel: String?
+        get() = when {
+            events.isEmpty() || hasMore || isRefiltering || errorMessage != null -> null
+            shownMaxDistance != null -> "That's everything: ${withinLabel(shownMaxDistance)}"
+            else -> "That's everything: ${events.size} ${if (events.size == 1) "event" else "events"}"
+        }
+
+    private fun withinLabel(distance: Double): String {
+        val miles = distance.roundToInt()
+        return "${events.size} within $miles ${if (miles == 1) "mile" else "miles"}"
+    }
 }
 
 /**
@@ -153,7 +182,7 @@ data class HomeScreenState(
  * @param onShowFilters Open the filter sheet
  * @param onClearFilters Clear all active filters
  * @param onRefresh Trigger pull-to-refresh
- * @param onLoadMore Trigger pagination (load more events)
+ * @param onLoadMore The next page: from nearing the end, or a tap on the last row
  * @param onFavoriteClick Toggle event favorite
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -195,31 +224,33 @@ fun HomeScreen(
         }
     }
 
-    // Trigger load more when within 5 items of end
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val layoutInfo = listState.layoutInfo
-            val totalItems = layoutInfo.totalItemsCount
-            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisibleIndex to totalItems
-        }.collect { (lastVisible, total) ->
-            if (total > 0 && lastVisible >= total - 5 && state.hasMore && !state.isLoadingMore) {
-                onLoadMore()
+    val inGrid by rememberUpdatedState(useWideLayout)
+    LoadMoreEffect(
+        nearEnd = {
+            if (inGrid) {
+                val layout = gridState.layoutInfo
+                isNearEnd(layout.visibleItemsInfo.lastOrNull()?.index ?: 0, layout.totalItemsCount)
+            } else {
+                val layout = listState.layoutInfo
+                isNearEnd(layout.visibleItemsInfo.lastOrNull()?.index ?: 0, layout.totalItemsCount)
             }
-        }
-    }
+        },
+        hasMore = state.loadsMoreOnScroll,
+        isLoadingMore = state.isLoadingMore,
+        onLoadMore = onLoadMore,
+    )
 
-    // Load more trigger for grid layout
-    LaunchedEffect(gridState) {
-        snapshotFlow {
-            val layoutInfo = gridState.layoutInfo
-            val totalItems = layoutInfo.totalItemsCount
-            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisibleIndex to totalItems
-        }.collect { (lastVisible, total) ->
-            if (total > 0 && lastVisible >= total - 5 && state.hasMore && !state.isLoadingMore) {
-                onLoadMore()
-            }
+    // New results start at their top. Someone still above them, tapping chips,
+    // stays with the chips.
+    val resultsStart = remember { ResultsStart() }
+    var seenResults by remember { mutableIntStateOf(state.resultsVersion) }
+    LaunchedEffect(state.resultsVersion) {
+        if (state.resultsVersion == seenResults) return@LaunchedEffect
+        seenResults = state.resultsVersion
+        if (useWideLayout) {
+            if (gridState.firstVisibleItemIndex > resultsStart.index) gridState.scrollToItem(resultsStart.index)
+        } else {
+            if (listState.firstVisibleItemIndex > resultsStart.index) listState.scrollToItem(resultsStart.index)
         }
     }
 
@@ -313,11 +344,6 @@ fun HomeScreen(
                 section("forYou") {
                     ForYouRail(onNavigateToEvent = onNavigateToEventDetail)
                 }
-                if (state.errorMessage != null) {
-                    section("error") {
-                        ErrorBanner(message = state.errorMessage, onRetry = onRefresh)
-                    }
-                }
                 if (state.featuredEvents.isNotEmpty()) {
                     section("featured") {
                         FeaturedEventsSection(
@@ -349,6 +375,7 @@ fun HomeScreen(
                         )
                     }
                 }
+                resultsStart.index = itemCount
                 section("activeFilters") {
                     AnimatedVisibility(
                         visible = state.activeFilterCount > 0,
@@ -386,6 +413,35 @@ fun HomeScreen(
                             modifier = Modifier.padding(top = 40.dp)
                         )
                     }
+                } else if (state.events.isEmpty() && state.errorMessage != null) {
+                    section("error") {
+                        EmptyStateView(
+                            icon = Icons.Filled.Warning,
+                            title = "Couldn't load events",
+                            message = state.errorMessage,
+                            actionTitle = "Try again",
+                            onAction = onRefresh,
+                            modifier = Modifier.padding(top = 40.dp)
+                        )
+                    }
+                } else if (state.events.isEmpty() && state.isLoadingMore) {
+                    section("loadMore") { InlineLoadingView() }
+                } else if (state.events.isEmpty() && state.hasMore) {
+                    // Only the distance filter can leave loaded pages with nothing to show.
+                    section("keepLooking") {
+                        EmptyStateView(
+                            icon = Icons.Filled.CalendarMonth,
+                            title = "Nothing this close yet",
+                            message = if (state.loadMoreFailed) {
+                                "Couldn't load more events."
+                            } else {
+                                "None of the events checked so far are within your distance. There are more to check."
+                            },
+                            actionTitle = if (state.loadMoreFailed) "Try again" else "Keep looking",
+                            onAction = onLoadMore,
+                            modifier = Modifier.padding(top = 40.dp)
+                        )
+                    }
                 } else if (state.events.isEmpty()) {
                     section("empty") {
                         EmptyStateView(
@@ -403,14 +459,35 @@ fun HomeScreen(
                             event = event,
                             onFavoriteClick = onFavoriteClick,
                             modifier = Modifier
+                                .alpha(if (state.isRefiltering) 0.5f else 1f)
                                 .padding(horizontal = eventPadding)
                                 .padding(vertical = 4.dp)
                                 .clickable { onNavigateToEventDetail(event.id) }
                         )
                     }
                     if (state.isLoadingMore) {
-                        section("loadMore") {
-                            InlineLoadingView()
+                        section("loadMore") { InlineLoadingView() }
+                    } else if (state.loadMoreFailed) {
+                        section("loadMoreFailed") {
+                            LoadMoreRow(message = "Couldn't load more.", action = "Try again", onClick = onLoadMore)
+                        }
+                    } else if (state.loadMorePaused) {
+                        section("loadMorePaused") {
+                            LoadMoreRow(message = null, action = "Look for more", onClick = onLoadMore)
+                        }
+                    } else {
+                        state.endLabel?.let { label ->
+                            section("end") {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = Dimens.SpacingLg)
+                                )
+                            }
                         }
                     }
                 }
@@ -419,26 +496,35 @@ fun HomeScreen(
                 }
             }
 
-            if (useWideLayout) {
-                // Tablet / landscape: 2-column grid for event cards
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    state = gridState,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    GridItemSink(this).homeItems(eventPadding = Dimens.SpacingMd)
-                }
-            } else {
-                // Phone: single-column LazyColumn
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    ListItemSink(this).homeItems(eventPadding = Dimens.SpacingLg)
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Above the list, not in it, so it is seen from anywhere in the feed.
+                FeedStatus(state = state, onRetry = onRefresh)
+                if (useWideLayout) {
+                    // Tablet / landscape: 2-column grid for event cards
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        GridItemSink(this).homeItems(eventPadding = Dimens.SpacingMd)
+                    }
+                } else {
+                    // Phone: single-column LazyColumn
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        ListItemSink(this).homeItems(eventPadding = Dimens.SpacingLg)
+                    }
                 }
             }
         }
     }
+}
+
+/** Where the results begin in the list, written as the list is built. Not state: nothing redraws on it. */
+private class ResultsStart {
+    var index = 0
 }
 
 // region Item builder
@@ -450,36 +536,50 @@ fun HomeScreen(
  * hand-kept copies did before AND-OVH-025 merged them.
  */
 private interface HomeItemSink {
+    /** Items placed so far, which is the index the next one gets. */
+    val itemCount: Int
     fun section(key: String, content: @Composable () -> Unit)
     fun skeletons(count: Int, content: @Composable () -> Unit)
     fun events(events: List<Event>, content: @Composable (Event) -> Unit)
 }
 
 private class ListItemSink(private val scope: LazyListScope) : HomeItemSink {
+    override var itemCount = 0
+        private set
+
     override fun section(key: String, content: @Composable () -> Unit) {
         scope.item(key = key) { content() }
+        itemCount++
     }
 
     override fun skeletons(count: Int, content: @Composable () -> Unit) {
         scope.items(count) { content() }
+        itemCount += count
     }
 
     override fun events(events: List<Event>, content: @Composable (Event) -> Unit) {
         scope.items(items = events, key = { it.id }) { content(it) }
+        itemCount += events.size
     }
 }
 
 private class GridItemSink(private val scope: LazyGridScope) : HomeItemSink {
+    override var itemCount = 0
+        private set
+
     override fun section(key: String, content: @Composable () -> Unit) {
         scope.item(key = key, span = { GridItemSpan(maxLineSpan) }) { content() }
+        itemCount++
     }
 
     override fun skeletons(count: Int, content: @Composable () -> Unit) {
         scope.items(count) { content() }
+        itemCount += count
     }
 
     override fun events(events: List<Event>, content: @Composable (Event) -> Unit) {
         scope.gridItems(items = events, key = { it.id }) { content(it) }
+        itemCount += events.size
     }
 }
 
@@ -706,6 +806,25 @@ private fun RestaurantsSection(
     }
 }
 
+/** "Updating..." while the rows below are the last filter's, or why they still are. */
+@Composable
+private fun FeedStatus(state: HomeScreenState, onRetry: () -> Unit) {
+    val failure = state.errorMessage?.takeIf { state.events.isNotEmpty() }
+    // Always composed: a live region only speaks when its content changes.
+    Box(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+        if (failure != null) {
+            ErrorBanner(message = failure, onRetry = onRetry)
+        } else if (state.isRefiltering) {
+            Text(
+                text = "Updating...",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Dimens.SpacingLg, vertical = 6.dp)
+            )
+        }
+    }
+}
+
 @Composable
 private fun ErrorBanner(
     message: String,
@@ -717,32 +836,49 @@ private fun ErrorBanner(
             .padding(horizontal = Dimens.SpacingLg, vertical = 4.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(12.dp)
-            .semantics { contentDescription = "Error: $message. Tap retry to try again." },
+            .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = Icons.Filled.Warning,
             contentDescription = null,
             modifier = Modifier.size(20.dp),
-            tint = Color(0xFFFFC107) // yellow
+            tint = MaterialTheme.colorScheme.error
         )
         Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 8.dp)
         )
-        TextButton(onClick = onRetry) {
+        TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(text = "Retry", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** The end of a list that has more to load but is waiting for a tap. */
+@Composable
+private fun LoadMoreRow(message: String?, action: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Dimens.SpacingLg)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (message != null) {
             Text(
-                text = "Retry",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) { Text(action) }
     }
 }
 

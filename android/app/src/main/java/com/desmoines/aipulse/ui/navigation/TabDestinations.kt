@@ -95,7 +95,7 @@ internal fun NavGraphBuilder.addTabDestinations(
             onShowFilters = { showFilterSheet = true },
             onClearFilters = { viewModel.clearFilters() },
             onRefresh = { viewModel.refresh() },
-            onLoadMore = { viewModel.loadMoreIfNeeded(state.events.size - 1) },
+            onLoadMore = { viewModel.loadMore() },
             onFavoriteClick = null, // Favorites implemented in AND-024
         )
 
