@@ -201,9 +201,9 @@ final class EventsViewModel {
         let cacheKey = eventsCacheKey(at: now)
         let isOffline = !NetworkMonitor.shared.isConnected
 
-        let cached: QueryCache.Cached<[Event]>? = await cache.getWithAge(cacheKey, allowStale: isOffline)
+        let cached: QueryCache.Dated<[Event]>? = await cache.getDated(cacheKey, allowStale: isOffline)
         if let cached {
-            showCached(cached.value, savedAt: cached.savedAt, now: now)
+            showCached(cached.value, savedAt: cached.writtenAt, now: now)
         }
 
         if loadsFeatured, let cachedFeatured: [Event] = await cache.get("featured-events", allowStale: isOffline) {

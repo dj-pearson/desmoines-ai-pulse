@@ -26,6 +26,7 @@ export const DEFAULT_RESTAURANT_FILTERS: RestaurantFilterOptions = {
   priceRange: [],
   rating: [0, 5],
   location: [],
+  area: "",
   sortBy: "popularity",
   featuredOnly: false,
   tags: [],
@@ -125,6 +126,11 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
   return b.every((v) => set.has(v));
 }
 
+/**
+ * Area is left out on purpose: a preset is what to eat, and the hub keeps the
+ * town the visitor picked when one is applied, so Date Night in Ankeny is still
+ * Date Night.
+ */
 export function sameRestaurantFilters(
   a: RestaurantFilterOptions,
   b: RestaurantFilterOptions

@@ -205,7 +205,7 @@ export function RestaurantMenuSection({
   cuisine,
   menuUrl,
 }: RestaurantMenuSectionProps) {
-  const { data, isLoading } = useRestaurantMenu(restaurantId, { includeVersions: false });
+  const { data, isLoading, isError, refetch, isFetching } = useRestaurantMenu(restaurantId, { includeVersions: false });
   const [showVersions, setShowVersions] = useState(false);
   // Which sections are open. null until the reader touches one, so the
   // default (all open on a short menu, all shut on a long one) follows the
@@ -228,6 +228,37 @@ export function RestaurantMenuSection({
               <div className="h-3 w-2/3 rounded bg-muted" />
             </div>
           ))}
+        </div>
+      </section>
+    );
+  }
+
+  // A failed request is not "we haven't captured one". Data already on screen
+  // stays when only a background refresh failed.
+  if (isError && !data) {
+    const externalMenu = safeWebUrl(menuUrl);
+    return (
+      <section id="menu" aria-labelledby="menu-heading" className="scroll-mt-20" data-menu-error>
+        <h2 id="menu-heading" className="flex items-center gap-2 text-xl font-bold text-foreground">
+          <Utensils className="h-5 w-5" aria-hidden="true" />
+          Menu
+        </h2>
+        <p className="mt-2 text-muted-foreground" role="status">
+          We couldn't load the menu.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="outline" className="min-h-11" disabled={isFetching} onClick={() => void refetch()}>
+            {isFetching ? 'Loading...' : 'Retry'}
+          </Button>
+          {externalMenu && (
+            <Button asChild variant="outline" className="min-h-11">
+              <a href={externalMenu} target="_blank" rel="noopener noreferrer">
+                Menu (on their site)
+                <SpriteIcon name="external-link" className="ml-2 h-4 w-4" />
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            </Button>
+          )}
         </div>
       </section>
     );

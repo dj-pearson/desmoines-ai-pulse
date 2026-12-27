@@ -59,6 +59,9 @@ import com.desmoines.aipulse.ui.screens.onboarding.OnboardingScreen
 import com.desmoines.aipulse.ui.screens.profile.ProfileViewModel
 import com.desmoines.aipulse.ui.screens.profile.SettingsScreen
 import com.desmoines.aipulse.ui.components.WebViewScreen
+import com.desmoines.aipulse.ui.screens.restaurants.RestaurantLedgerActions
+import com.desmoines.aipulse.ui.screens.restaurants.RestaurantLedgerScreen
+import com.desmoines.aipulse.ui.screens.restaurants.RestaurantLedgerViewModel
 import com.desmoines.aipulse.ui.screens.search.SavedSearchViewModel
 import com.desmoines.aipulse.ui.screens.subscription.SubscriptionScreen
 import com.desmoines.aipulse.ui.screens.subscription.SubscriptionViewModel
@@ -201,6 +204,35 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
                 }
             },
             onNavigateBack = { navController.popBackStack() },
+        )
+    }
+
+    composable(Route.RestaurantLedger.route) {
+        val viewModel: RestaurantLedgerViewModel = hiltViewModel()
+        val state by viewModel.state.collectAsStateWithLifecycle()
+        val context = androidx.compose.ui.platform.LocalContext.current
+
+        RestaurantLedgerScreen(
+            state = state,
+            actions = RestaurantLedgerActions(
+                onNavigateBack = { navController.popBackStack() },
+                onOpenRestaurant = { id -> navController.navigate(Route.RestaurantDetail.createRoute(id)) },
+                onOpenSource = { url ->
+                    if (!com.desmoines.aipulse.util.SafeLinkLauncher.openUrl(context, url)) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "No browser available.",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                onKind = viewModel::setKind,
+                onToggleArea = viewModel::toggleArea,
+                onClearFilters = viewModel::clearFilters,
+                onFollow = viewModel::followSelection,
+                onStopFollowing = viewModel::stopFollowing,
+                onRefresh = viewModel::refresh,
+            ),
         )
     }
 

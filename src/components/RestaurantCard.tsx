@@ -18,7 +18,6 @@ import { useSponsoredImpression } from "@/hooks/useSponsoredImpression";
 import { useMinuteClock } from "@/hooks/useMinuteClock";
 import {
   businessStatusLabel,
-  formatOpenStatusLine,
   resolveOpenStatus,
   type StoredOpeningHours,
 } from "@/lib/restaurantHours";
@@ -28,6 +27,7 @@ import { isNewlyOpened, openingLabel as datedOpeningLabel } from "@/lib/restaura
 import { isSponsoredActive, logSponsoredClick } from "@/lib/sponsored";
 import { toSafeExternalUrl } from "@/lib/capacitorUtils";
 import { restaurantCardActions, streetAddress } from "@/lib/restaurantCardActions";
+import { cardStatusLine, holidayName } from "@/lib/hoursTrust";
 import { isShutRestaurant } from "@/lib/restaurantStatus";
 
 /** Call and Directions: 44px tall, the touch-target floor. */
@@ -226,7 +226,7 @@ function RestaurantCardComponent({
     restaurant.opening_timeframe,
     now,
   ]);
-  const hoursLine = openStatus ? formatOpenStatusLine(openStatus) : null;
+  const hoursLine = openStatus ? cardStatusLine(openStatus, now) : null;
   // "Opening Oct 2026" is more useful than "Opening soon" when we have it.
   const lifecycleChip =
     lifecycleLabel && openingLabel && (restaurant.status === "opening_soon" || restaurant.status === "announced")
@@ -273,6 +273,8 @@ function RestaurantCardComponent({
 
   const hoursTone = !openStatus
     ? ""
+    : openStatus.isOpen && holidayName(now)
+      ? "text-foreground"
     : openStatus.status === "open"
       ? "text-emerald-700 dark:text-emerald-400"
       : openStatus.status === "closing-soon"
@@ -368,8 +370,10 @@ function RestaurantCardComponent({
           {sponsoredActive && <SponsoredBadge className="mt-0.5 shrink-0" />}
         </div>
 
-        {/* Decision line: status, price, city */}
-        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
+        {/* Decision line: status, price, city. Under a one-line name the Save
+            button reaches this row too, so it keeps the same clearance: a long
+            status ("Holiday hours, call ahead") ran the price under the heart. */}
+        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 pr-9 text-sm sm:pr-0">
           {lifecycleChip ? (
             <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-foreground">
               {lifecycleChip}

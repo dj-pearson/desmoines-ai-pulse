@@ -550,7 +550,11 @@ export function RestaurantMenuManager({ defaultTab = "overview" }: RestaurantMen
     ? restaurants.find((r) => r.id === viewer.restaurantId)
     : null;
 
-  const { data: viewerMenuData } = useRestaurantMenu(viewer?.restaurantId);
+  const {
+    data: viewerMenuData,
+    isError: viewerMenuFailed,
+    refetch: refetchViewerMenu,
+  } = useRestaurantMenu(viewer?.restaurantId);
 
   const handleUpload = (id: string) => {
     setUploadRestaurantId(id);
@@ -631,6 +635,21 @@ export function RestaurantMenuManager({ defaultTab = "overview" }: RestaurantMen
           <MenuUrlManager restaurants={restaurants} />
         </TabsContent>
       </Tabs>
+
+      {viewer && viewerMenuFailed && !viewerMenuData && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 p-4 text-sm text-destructive"
+        >
+          <span>Couldn't load the menu for {viewer.restaurantName}.</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => void refetchViewerMenu()}>
+            Retry
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setViewer(null)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
 
       {/* Menu items viewer dialog */}
       {viewer && viewerMenuData && (

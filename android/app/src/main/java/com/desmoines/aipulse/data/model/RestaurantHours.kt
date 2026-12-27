@@ -17,7 +17,11 @@ import java.util.Locale
 sealed class OpenStatus {
     data class Open(override val closesAt: String?) : OpenStatus()
     data class ClosingSoon(override val closesAt: String?) : OpenStatus()
-    data class Closed(val nextOpensAt: String?) : OpenStatus()
+    data class Closed(val nextOpensAt: String?) : OpenStatus() {
+        /** The next opening is later on this same day: a label for any other day starts with its name. */
+        val opensLaterToday: Boolean
+            get() = nextOpensAt != null && (nextOpensAt == "noon" || nextOpensAt.first().isDigit())
+    }
     data object Unknown : OpenStatus()
 
     val isOpen: Boolean

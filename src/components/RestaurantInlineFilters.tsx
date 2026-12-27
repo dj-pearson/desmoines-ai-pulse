@@ -9,7 +9,7 @@ import {
   type ComponentType,
 } from "react";
 import { Badge } from "@/components/ui/badge";
-import { ChefHat, DollarSign, Star, Leaf, ChevronDown } from "lucide-react";
+import { ChefHat, DollarSign, MapPin, Star, Leaf, ChevronDown } from "lucide-react";
 import type { RestaurantFilterOptions } from "@/lib/restaurantFilterOptions";
 import { useCuisineCounts } from "@/hooks/useRestaurants";
 import { DIETARY_OPTIONS } from "@/lib/restaurantPresets";
@@ -27,9 +27,8 @@ interface RestaurantInlineFiltersProps {
   /** Fallback cuisine list, used only while the counted facet has not loaded. */
   availableCuisines: string[];
   /**
-   * @deprecated Unused. The Area pill listed one street address per restaurant
-   * and useUrlFilters splits list params on commas, so picking one returned
-   * nothing. Named areas come back with plan D3. Kept optional so callers
+   * @deprecated Unused. The first Area pill listed one street address per
+   * restaurant; today's reads RESTAURANT_AREAS. Kept optional so callers
    * compile until they stop passing it.
    */
   availableLocations?: string[];
@@ -81,11 +80,11 @@ const PillButton = forwardRef<HTMLButtonElement, PillButtonProps>(
         ref={ref}
         type="button"
         className={cn(
-          // Compact below sm, no icon and tighter padding, so all four pills
-          // fit one row at 375px and up (WEB-UX-086). The count badge is also
+          // Compact below sm, no icon or chevron and tighter padding, so all
+          // five pills fit one row at 375px and up (WEB-UX-086). The count badge is also
           // dropped below sm: the filled pill says it is on and the chip row
           // under it says what, and the badge pushed Dietary off-screen.
-          "flex shrink-0 items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-2 min-h-[44px] rounded-xl text-sm font-medium border transition-colors whitespace-nowrap",
+          "flex shrink-0 items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 min-h-[44px] rounded-xl text-sm font-medium border transition-colors whitespace-nowrap",
           active
             ? "bg-primary text-primary-foreground border-primary"
             : "bg-card text-foreground border-border hover:bg-muted",
@@ -101,7 +100,7 @@ const PillButton = forwardRef<HTMLButtonElement, PillButtonProps>(
             {activeCount}
           </Badge>
         )}
-        <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
+        <ChevronDown className={`hidden sm:block h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
     );
   }
@@ -235,6 +234,12 @@ export function RestaurantInlineFilters({
         className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto -ml-4 pl-4 scrollbar-hide"
         data-filter-row=""
       >
+        <FilterPill
+          label="Area"
+          icon={MapPin}
+          activeCount={filters.area ? 1 : 0}
+          panel={panel("area")}
+        />
         <FilterPill
           label="Cuisine"
           icon={ChefHat}

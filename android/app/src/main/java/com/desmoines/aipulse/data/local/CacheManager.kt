@@ -12,7 +12,9 @@ import com.desmoines.aipulse.data.local.entity.CachedRestaurant
 import com.desmoines.aipulse.data.model.Attraction
 import com.desmoines.aipulse.data.model.Event
 import com.desmoines.aipulse.data.model.Restaurant
+import com.desmoines.aipulse.data.remote.SlugLookup
 import com.desmoines.aipulse.util.Config
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
@@ -22,6 +24,12 @@ private const val PRUNE_AGE_HOURS = 24L
 /** A cached events page; [totalCount] is null when the key was not cached as a page. */
 data class CachedEventsPage(
     val events: List<Event>,
+    val totalCount: Int?,
+)
+
+/** A cached restaurants page; [totalCount] is null when the key was not cached as a page. */
+data class CachedRestaurantsPage(
+    val restaurants: List<Restaurant>,
     val totalCount: Int?,
 )
 
@@ -139,31 +147,77 @@ class CacheManager @Inject constructor(
         }
     }
 
-    suspend fun getCachedRestaurant(id: String): Restaurant? {
-        return try {
-            restaurantDao.getById(id)?.let { json.decodeFromString<Restaurant>(it.jsonData) }
-        } catch (e: Exception) {
-            AppLogger.cache.warning("Failed to deserialize cached restaurant $id", e)
-            null
-        }
+    /**
+     * A cached page of restaurants, in the order the server sent it, with the
+     * server's row count so the caller can work out hasMore.
+     */
+    suspend fun getCachedRestaurantsPage(cacheKey: String, allowStale: Boolean = false): CachedRestaurantsPage? {
+        val metadata = cacheMetadataDao.get(cacheKey) ?: return null
+        val restaurants = getCachedRestaurants(cacheKey, allowStale) ?: return null
+        return CachedRestaurantsPage(restaurants, metadata.totalCount)
     }
 
-    suspend fun cacheRestaurants(cacheKey: String, restaurants: List<Restaurant>, ttlMinutes: Int = Config.CACHE_EXPIRATION_MINUTES) {
+    /**
+     * Any saved copy of one restaurant, whatever its age and whichever query
+     * saved it: a full detail row first, then the newest. [idOrSlug] may be the
+     * slug of a shared link, which is matched on the decoded row.
+     *
+     * A copy from a list can lack hours, phone or photo, so this is a preview
+     * or an offline fallback and never an answer on its own.
+     */
+    suspend fun findCachedRestaurant(idOrSlug: String): Restaurant? =
+        try {
+            val copies = if (SlugLookup.isUuid(idOrSlug)) {
+                restaurantDao.getCopies(idOrSlug)
+            } else {
+                restaurantDao.getCopies(idOrSlug) + restaurantDao.getCopiesContaining("\"slug\":\"$idOrSlug\"")
+            }
+            copies
+                .sortedWith(
+                    compareByDescending<CachedRestaurant> { it.cacheKey.startsWith(SINGLE_RESTAURANT_PREFIX) }
+                        .thenByDescending { it.cachedAt },
+                )
+                .firstNotNullOfOrNull { row ->
+                    json.decodeFromString<Restaurant>(row.jsonData)
+                        .takeIf { it.id == idOrSlug || it.slug == idOrSlug }
+                }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLogger.cache.warning("Failed to read cached restaurant $idOrSlug", e)
+            null
+        }
+
+    suspend fun cacheRestaurants(
+        cacheKey: String,
+        restaurants: List<Restaurant>,
+        ttlMinutes: Int = Config.CACHE_EXPIRATION_MINUTES,
+        totalCount: Int? = null,
+    ) {
         try {
             val now = System.currentTimeMillis()
-            val entities = restaurants.map { restaurant ->
+            val entities = restaurants.mapIndexed { index, restaurant ->
                 CachedRestaurant(
-                    id = restaurant.id,
-                    jsonData = json.encodeToString(restaurant),
                     cacheKey = cacheKey,
+                    id = restaurant.id,
+                    position = index,
+                    jsonData = json.encodeToString(restaurant),
                     cachedAt = now,
                 )
             }
             restaurantDao.deleteByKey(cacheKey)
             restaurantDao.insertAll(entities)
             cacheMetadataDao.upsert(
-                CacheMetadata(cacheKey = cacheKey, cachedAt = now, ttlMinutes = ttlMinutes, itemCount = restaurants.size)
+                CacheMetadata(
+                    cacheKey = cacheKey,
+                    cachedAt = now,
+                    ttlMinutes = ttlMinutes,
+                    itemCount = restaurants.size,
+                    totalCount = totalCount,
+                )
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             AppLogger.cache.error("Failed to cache restaurants for $cacheKey", e)
         }
@@ -260,6 +314,11 @@ class CacheManager @Inject constructor(
 
         fun restaurantsKey(vararg parts: Any?): String =
             "restaurants:" + parts.filterNotNull().joinToString("|")
+
+        /** One restaurant's full row, as the detail page fetched it. */
+        fun singleRestaurantKey(idOrSlug: String): String = SINGLE_RESTAURANT_PREFIX + idOrSlug
+
+        private const val SINGLE_RESTAURANT_PREFIX = "restaurants:single|"
 
         fun attractionsKey(vararg parts: Any?): String =
             "attractions:" + parts.filterNotNull().joinToString("|")

@@ -3,8 +3,15 @@ import { serve } from "https://deno.land/std@0.200.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handleCors, addCorsHeaders } from "../_shared/cors.ts";
 import { checkRateLimit, addRateLimitHeaders } from "../_shared/rateLimit.ts";
-import { validateQueryParams, sanitizeLikeInput } from "../_shared/validation.ts";
+import { validateQueryParams } from "../_shared/validation.ts";
 import { publicKey } from "../_shared/supabaseKeys.ts";
+import {
+  API_RESTAURANT_COLUMNS,
+  applyApiRestaurantFilters,
+  type ApiRestaurantParams,
+  type ApiRestaurantRow,
+  formatApiRestaurant,
+} from "./query.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseKey = publicKey();
@@ -60,76 +67,17 @@ serve(async (req) => {
 
       const params = validationResult.data!;
 
-      // Handle aliases
-      const city = params.city || params.location;
-      const search = params.search || params.term;
-      const priceRange = params.price || params.price_range;
-
-      let query = supabase
-        .from("restaurants")
-        .select(
-          "id, name, cuisine, description, location, city, rating, price_range, phone, website, image_url, opening_date, status, latitude, longitude, google_place_id, opening_timeframe",
-          { count: "exact" }
-        )
-        .order("name", { ascending: true });
-
-      // Apply filters
-      if (params.cuisine) {
-        query = query.ilike("cuisine", `%${sanitizeLikeInput(params.cuisine)}%`);
-      }
-
-      if (city) {
-        const safeCity = sanitizeLikeInput(city);
-        query = query.or(`city.ilike.%${safeCity}%,location.ilike.%${safeCity}%`);
-      }
-
-      if (search) {
-        const safeSearch = sanitizeLikeInput(search);
-        query = query.or(
-          `name.ilike.%${safeSearch}%,description.ilike.%${safeSearch}%,cuisine.ilike.%${safeSearch}%`
-        );
-      }
-
-      if (priceRange) {
-        query = query.eq("price_range", priceRange);
-      }
-
-      if (params.status) {
-        query = query.eq("status", params.status);
-      }
-
-      // Pagination
-      query = query.range(params.offset, params.offset + params.limit - 1);
+      const query = applyApiRestaurantFilters(
+        supabase.from("restaurants").select(API_RESTAURANT_COLUMNS, { count: "exact" }),
+        params as unknown as ApiRestaurantParams,
+      );
 
       const { data, error, count } = await query;
 
       if (error) throw error;
 
       // Format response
-      const restaurants = (data || []).map((restaurant) => ({
-        id: restaurant.id,
-        name: restaurant.name,
-        cuisine: restaurant.cuisine,
-        description: restaurant.description,
-        location: restaurant.location,
-        city: restaurant.city,
-        rating: restaurant.rating,
-        price_range: restaurant.price_range,
-        phone: restaurant.phone,
-        website: restaurant.website,
-        image_url: restaurant.image_url,
-        opening_date: restaurant.opening_date,
-        status: restaurant.status,
-        coordinates:
-          restaurant.latitude && restaurant.longitude
-            ? {
-                latitude: restaurant.latitude,
-                longitude: restaurant.longitude,
-              }
-            : null,
-        google_place_id: restaurant.google_place_id,
-        opening_timeframe: restaurant.opening_timeframe,
-      }));
+      const restaurants = ((data || []) as unknown as ApiRestaurantRow[]).map(formatApiRestaurant);
 
       const response = new Response(
         JSON.stringify({

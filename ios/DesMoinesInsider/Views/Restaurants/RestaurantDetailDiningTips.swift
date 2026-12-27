@@ -32,7 +32,7 @@ struct RestaurantLocalGuide: View {
     }
 
     var body: some View {
-        if Self.hasContent(restaurant) {
+        if restaurant.showsLocalGuide(at: .now), Self.hasContent(restaurant) {
             VStack(alignment: .leading, spacing: 10) {
                 AIAssistedHeading(
                     title: "Local dining guide",
@@ -61,6 +61,10 @@ struct RestaurantLocalGuide: View {
                         }
                     }
                 }
+
+                Text(RestaurantCopy.generatedLine(restaurant.geoGeneratedAt))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()

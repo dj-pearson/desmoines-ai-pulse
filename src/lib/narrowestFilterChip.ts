@@ -3,7 +3,7 @@
  *
  * The hub has no per-filter counts, so this is an ordered guess, stated as one:
  * a diet keyword match (tag-*) and a minimum rating cut the list hardest,
- * then sponsored-only, price, cuisine, an old-link area, and the search text
+ * then sponsored-only, price, cuisine, an area, and the search text
  * last (removing the search usually means starting over). Ties go to the
  * filter added last.
  */
@@ -20,6 +20,7 @@ const ORDER: Array<(key: string) => boolean> = [
   (k) => k.startsWith("price-"),
   (k) => k.startsWith("cuisine-"),
   (k) => k === "location",
+  (k) => k === "area",
   (k) => k === "q",
 ];
 

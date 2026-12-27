@@ -62,7 +62,8 @@ private val StarGold = Color(0xFFFFC107)
  * `contentType` must be a valid `content_type` enum value
  * ("event" / "restaurant" / "attraction" / "playground").
  *
- * @param writingClosedCopy why nobody can write a review yet; null when they can.
+ * @param writingClosedCopy why nobody can write a review (an event that has not started, a place
+ *   that has closed); null when they can.
  *   Reviews already there still show, and their author can still delete one.
  * @param onNavigateToSubscription invoked when a non-premium user taps "Write a review".
  * @param onNavigateToAuth invoked when a signed-out user taps "Write a review" / "Report".
@@ -147,7 +148,7 @@ fun ReviewsSection(
         }
     }
 
-    if (state.isComposerVisible) {
+    if (writingClosedCopy == null && state.isComposerVisible) {
         ReviewComposerDialog(
             isEditing = state.isEditing,
             rating = state.draftRating,

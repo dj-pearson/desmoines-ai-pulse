@@ -41,6 +41,9 @@ sealed class Route(val route: String) {
         val arguments = listOf(navArgument("restaurantId") { type = NavType.StringType })
     }
 
+    /** What opened, closed and is coming, opened from the Dining list. */
+    data object RestaurantLedger : Route("restaurant_ledger")
+
     data object AttractionDetail : Route("attraction_detail/{attractionId}") {
         fun createRoute(attractionId: String) = "attraction_detail/$attractionId"
         val arguments = listOf(navArgument("attractionId") { type = NavType.StringType })

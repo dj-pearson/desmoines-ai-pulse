@@ -56,6 +56,7 @@ import {
   type StoredOpeningHours,
 } from "@/lib/restaurantHours";
 import { useMinuteClock } from "@/hooks/useMinuteClock";
+import { HOLIDAY_OPEN_LINE, holidayName, unconfirmedHoliday } from "@/lib/hoursTrust";
 import { isPermanentlyClosedRestaurant, isShutRestaurant } from "@/lib/restaurantStatus";
 import { useRestaurantMenu } from "@/hooks/useRestaurantMenu";
 import { useRestaurantAreaPages } from "@/hooks/useRestaurantAreaPages";
@@ -163,22 +164,6 @@ function centralDate(value: unknown): string | null {
   return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "America/Chicago" });
 }
 
-/**
- * Where the hours came from. Google's carry fetchedAt (_shared/placeHours.ts);
- * hours the owner set carry source "owner" and setAt instead (WEB-ADS-048,
- * owner_hours_json), and are not described as a Google check.
- */
-function hoursSourceLine(hoursJson: StoredOpeningHours | null | undefined): string | null {
-  if (!hoursJson?.periods?.length) return null;
-  const raw = hoursJson as { fetchedAt?: unknown; setAt?: unknown; source?: unknown };
-  if (raw.source === "owner") {
-    const setOn = centralDate(raw.setAt);
-    return setOn ? `Hours from the owner, updated ${setOn}` : "Hours from the owner";
-  }
-  const checkedOn = centralDate(raw.fetchedAt);
-  return checkedOn ? `Hours from Google, checked ${checkedOn}` : null;
-}
-
 /** The restaurant row by slug, falling back to the id only when the param is a uuid. */
 function useRestaurantDetail(slug: string | undefined) {
   return useQuery({
@@ -196,7 +181,6 @@ interface ProvenanceProps {
   priceFromGoogle: boolean;
   menuCapturedAt: string | null;
   menuFromTheirSite: boolean;
-  hoursLine: string | null;
 }
 
 /** "Rating from Google, 312 reviews, checked November 21, 2026". */
@@ -213,7 +197,8 @@ function ratingProvenanceLine(rating: GoogleRatingSummary): string {
 
 /**
  * Where the facts on this page came from, each with its source and date
- * (WP3.6, bet 4). It replaced a blanket freshness badge that measured when
+ * (WP3.6, bet 4). The hours carry theirs directly under the hours table
+ * (RestaurantStatus). It replaced a blanket freshness badge that measured when
  * any column last changed, not whether anyone checked anything.
  */
 function RestaurantProvenance({
@@ -222,14 +207,12 @@ function RestaurantProvenance({
   priceFromGoogle,
   menuCapturedAt,
   menuFromTheirSite,
-  hoursLine,
 }: ProvenanceProps) {
   const ratingLine = rating ? ratingProvenanceLine(rating) : null;
   const lines = [
     ratingLine,
     priceFromGoogle ? "Price level from Google" : null,
     menuCapturedAt ? `Menu captured ${menuCapturedAt}${menuFromTheirSite ? " from their site" : ""}` : null,
-    hoursLine,
   ].filter((l): l is string => !!l);
   if (lines.length === 0) return null;
   return (
@@ -664,8 +647,12 @@ export default function RestaurantDetails() {
   // Tonight nearby sits under the hours (WP3.7). Not for a place you can't eat at.
   const showTonight = !lifecycle && tonight.events.length > 0;
   const statusLine = liveStatus ? formatOpenStatusLine(liveStatus) : null;
+  // On a holiday usual hours are no reason to say open, in the hero or below it.
+  const openOnHoliday = !!liveStatus?.isOpen && holidayName(now) !== null;
   const restaurantHoursLine =
-    statusLine && (liveStatus?.closesAt || liveStatus?.nextOpensAt) ? `${statusLine} CT` : statusLine;
+    unconfirmedHoliday(liveStatus, now)
+      ? HOLIDAY_OPEN_LINE
+      : statusLine && (liveStatus?.closesAt || liveStatus?.nextOpensAt) ? `${statusLine} CT` : statusLine;
   // WEB-BE-077: AI copy carries its date, is hidden once over a year old, and
   // is never shown for a shut place (it may describe the place as open).
   const copyMeta = restaurant as { description_source?: string | null; geo_generated_at?: string | null };
@@ -827,7 +814,12 @@ export default function RestaurantDetails() {
                     Not open yet
                   </Badge>
                 )}
-                {liveStatus?.isOpen && (
+                {openOnHoliday && (
+                  <Badge className="bg-gray-900 text-white border-0 shadow-lg text-sm font-semibold px-3 py-1">
+                    {HOLIDAY_OPEN_LINE}
+                  </Badge>
+                )}
+                {liveStatus?.isOpen && !openOnHoliday && (
                   <Badge className={`${liveStatus.closingSoon ? 'bg-amber-700' : 'bg-emerald-700'} text-white border-0 shadow-lg text-sm font-semibold px-3 py-1`}>
                     <span className="relative flex h-2 w-2 mr-1.5" aria-hidden="true">
                       <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
@@ -859,8 +851,10 @@ export default function RestaurantDetails() {
                   )}
                   {/* WEB-UX-090: a long name at text-4xl ran into the status
                       badges at the top of the fixed-height hero on a phone.
-                      Smaller on phones, wraps long words, at most three lines. */}
-                  <h1 className="text-2xl sm:text-4xl md:text-5xl font-extrabold text-white mb-3 tracking-tight drop-shadow-lg break-words line-clamp-3">
+                      Smaller on phones, wraps long words, at most three lines.
+                      The clamp hides overflow, and text-5xl's line height of 1
+                      cut the tail off a g, so each size sets its own. */}
+                  <h1 className="text-2xl leading-tight sm:text-4xl sm:leading-tight md:text-5xl md:leading-tight font-extrabold text-white mb-3 tracking-tight drop-shadow-lg break-words line-clamp-3">
                     {restaurant.name}
                   </h1>
                   <div className="flex flex-wrap items-center gap-3 text-white">
@@ -1344,7 +1338,6 @@ export default function RestaurantDetails() {
           priceFromGoogle={!!tier && priceIsGoogle}
           menuCapturedAt={menuCapturedAt}
           menuFromTheirSite={menuFromTheirSite}
-          hoursLine={lifecycle !== "closed" ? hoursSourceLine(hoursJson) : null}
         />
       </div>
       <BackToTop />

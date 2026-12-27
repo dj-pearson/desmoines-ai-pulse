@@ -4,12 +4,13 @@ import { resolveDietarySelections } from "@/hooks/useRestaurants";
 import { dietaryIlikeClauses } from "@/lib/restaurantDiets";
 import {
   businessStatusLabel,
-  formatOpenStatusLine,
   hoursTextOf,
   isPermanentlyClosedRestaurant,
   resolveOpenStatus,
   type StoredOpeningHours,
 } from "@/lib/restaurantHours";
+import { cardStatusLine } from "@/lib/hoursTrust";
+import { findRestaurantArea, restaurantAreaOrFilter } from "@/lib/restaurantAreas";
 import { RESTAURANT_MAP_POINT_COLUMNS } from "@/lib/listColumns";
 import { STALE_TIME, GC_TIME } from "@/lib/queryConfig";
 import { queryKeys } from "@/lib/queryKeys";
@@ -72,6 +73,7 @@ export interface RestaurantMapFilters {
   priceRange?: string[];
   rating?: number[];
   location?: string[];
+  area?: string;
   featuredOnly?: boolean;
   tags?: string[];
   dietary?: string[];
@@ -87,6 +89,7 @@ export function mapFilterKey(filters: RestaurantMapFilters): Record<string, unkn
     priceRange: sorted(filters.priceRange),
     rating: hasRatingFilter(filters.rating) ? filters.rating : null,
     location: sorted(filters.location),
+    area: findRestaurantArea(filters.area)?.slug ?? "",
     featuredOnly: !!filters.featuredOnly,
     dietary: resolveDietarySelections(filters).sort(),
   };
@@ -178,7 +181,7 @@ export function mapPinState(
   const closure = businessStatusLabel(point.business_status);
   if (closure) return { status: "closed", label: closure };
   const result = resolveOpenStatus(point.hours_json, hoursTextOf(point.opening), now);
-  const line = formatOpenStatusLine(result);
+  const line = cardStatusLine(result, now);
   switch (result.status) {
     case "open":
     case "closing-soon":
@@ -218,7 +221,7 @@ async function fetchRestaurantMapPoints(filters: RestaurantMapFilters): Promise<
   if (filters.location && filters.location.length > 0) query = query.in("location", filters.location);
   if (filters.featuredOnly) query = query.eq("is_featured", true);
 
-  // One or= param. With a dietary filter the two OR groups are AND-ed
+  // One or= param for closures and diet. With a dietary filter the two OR groups are AND-ed
   // inside it, rather than relying on how PostgREST combines repeated keys.
   const dietary = resolveDietarySelections(filters);
   if (dietary.length > 0) {
@@ -227,6 +230,10 @@ async function fetchRestaurantMapPoints(filters: RestaurantMapFilters): Promise<
   } else {
     query = query.or(NOT_CLOSED);
   }
+
+  // Its own or= param, which PostgREST ANDs with the one above.
+  const area = findRestaurantArea(filters.area);
+  if (area) query = query.or(restaurantAreaOrFilter(area));
 
   const { data, error, count } = await query
     .order("name", { ascending: true })

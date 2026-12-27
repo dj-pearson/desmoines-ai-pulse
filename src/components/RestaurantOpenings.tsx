@@ -37,7 +37,7 @@ function Heading() {
         to="/restaurants/new"
         className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline-offset-4 hover:underline"
       >
-        Every new and upcoming restaurant
+        All openings and closings
       </Link>
     </div>
   );

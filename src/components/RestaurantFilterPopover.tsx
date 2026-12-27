@@ -4,10 +4,11 @@ import { Star, Check } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { RestaurantFilterOptions } from "@/lib/restaurantFilterOptions";
+import { RESTAURANT_AREAS } from "@/lib/restaurantAreas";
 import { DIETARY_OPTIONS } from "@/lib/restaurantPresets";
 import { cn } from "@/lib/utils";
 
-export type FilterPanelKind = "cuisine" | "price" | "rating" | "dietary";
+export type FilterPanelKind = "area" | "cuisine" | "price" | "rating" | "dietary";
 
 export interface CuisineOption {
   cuisine: string;
@@ -88,6 +89,35 @@ function FilterPanel({ kind, filters, onFiltersChange, cuisineOptions }: FilterP
   };
 
   switch (kind) {
+    case "area":
+      // One area at a time; pressing the pressed one clears it.
+      return (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold">Area</span>
+            {filters.area && (
+              <ClearButton onClick={() => onFiltersChange({ ...filters, area: "" })} label="Clear area filter" />
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5 max-h-80 overflow-y-auto">
+            {RESTAURANT_AREAS.map((area) => {
+              const isSelected = filters.area === area.slug;
+              return (
+                <button
+                  key={area.slug}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => onFiltersChange({ ...filters, area: isSelected ? "" : area.slug })}
+                  className={cn(OPTION_BASE, "flex items-center gap-1 px-2.5", isSelected ? OPTION_ON : OPTION_OFF)}
+                >
+                  {isSelected && <Check className="h-3 w-3" aria-hidden="true" />}
+                  {area.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
     case "cuisine":
       return (
         <CuisineFilter

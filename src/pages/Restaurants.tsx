@@ -22,11 +22,13 @@ import {
   initialRestaurantPageParam,
   RESTAURANT_PAGE_SIZE,
   appliedRestaurantTags,
+  NEAREST_RADIUS_MILES,
+  NEAREST_ROW_CAP,
 } from "@/hooks/useRestaurants";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CardsGridSkeleton, LoadingSpinner } from "@/components/ui/loading-skeleton";
-import { Star, DollarSign, Search, SearchX, Utensils, X, Sparkles, Clock, List, Map, SlidersHorizontal, TrendingUp, ChevronDown, ChevronUp, Shuffle, Loader2 } from "lucide-react";
+import { Star, DollarSign, Search, SearchX, Utensils, X, Sparkles, Clock, List, Map, MapPin, SlidersHorizontal, TrendingUp, ChevronDown, ChevronUp, Shuffle, Loader2 } from "lucide-react";
 import { useState, lazy, Suspense, useMemo, useCallback, useRef, useEffect, useSyncExternalStore, type MouseEvent } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -55,10 +57,17 @@ import {
 } from "@/components/ui/pagination";
 import { DeferredSelect, type DeferredSelectOption } from "@/components/ui/deferred-select";
 import { SpriteIcon } from "@/components/ui/SpriteIcon";
+import { findRestaurantArea } from "@/lib/restaurantAreas";
+import { isMissingFunctionError } from "@/lib/missingFunction";
+import { requestBrowserLocation, type BrowserPosition } from "@/lib/browserLocation";
 import { narrowestFilterChip } from "@/lib/narrowestFilterChip";
 
 // Lazy load map component to prevent react-leaflet bundling issues
 const RestaurantsMap = lazy(() => import("@/components/RestaurantsMap"));
+// Only a search renders it, so only a search downloads it.
+const RestaurantsDishMatches = lazy(() =>
+  import("@/components/restaurants/RestaurantsDishMatches").then((m) => ({ default: m.RestaurantsDishMatches }))
+);
 
 
 const sortOptions = [
@@ -77,6 +86,7 @@ const sortOptions = [
   { value: "alphabetical", label: "A-Z", icon: SlidersHorizontal },
   { value: "price_low", label: "Price: Low-High", icon: DollarSign },
   { value: "price_high", label: "Price: High-Low", icon: DollarSign },
+  { value: "nearest", label: "Nearest", icon: MapPin },
 ];
 
 const SORT_SELECT_OPTIONS: DeferredSelectOption[] = sortOptions.map(({ value, label, icon: Icon }) => ({
@@ -117,11 +127,18 @@ const CARDS_BEFORE_TONIGHT = 3;
 const RESULTS_BEFORE_INTERSTITIAL = 9;
 
 
-const FILTER_KEYS = ["q", "cuisine", "price", "rmin", "rmax", "location", "sort", "featured", "open", "tags"];
+const FILTER_KEYS = ["q", "cuisine", "price", "rmin", "rmax", "area", "location", "sort", "featured", "open", "tags"];
 
 const DIETARY_LABELS: Record<string, string> = Object.fromEntries(
   DIETARY_OPTIONS.map((d) => [d.value, d.label])
 );
+
+/** Where the "Nearest" sort is up to. A position lives here and nowhere else. */
+type NearestState =
+  | { kind: "off" }
+  | { kind: "locating" }
+  | { kind: "on"; origin: BrowserPosition }
+  | { kind: "failed"; message: string };
 
 /** A plain left click, which the router should handle; anything else is the browser's. */
 function isPlainClick(e: MouseEvent<HTMLAnchorElement>): boolean {
@@ -169,6 +186,19 @@ export default function Restaurants() {
   // chip that claims a filter is applied. Plan D2 brings a real one back.
   const legacyOpenNow = getStr("open", "") === "1";
 
+  // NEAREST NEEDS A POSITION, AND A LINK CANNOT CARRY ONE. The position is held
+  // in this component only: never in the URL, never stored. So a shared
+  // ?sort=nearest opens on Recommended and asks for nothing; the visitor picks
+  // Nearest to be asked.
+  const [nearest, setNearest] = useState<NearestState>({ kind: "off" });
+  const origin = nearest.kind === "on" ? nearest.origin : null;
+  const urlSort = getStr("sort", "popularity") as RestaurantFilterOptions["sortBy"];
+  const sortBy = urlSort === "nearest" && !origin ? "popularity" : urlSort;
+
+  // A slug nobody has filters nothing, so it gets no chip and no count either.
+  const area = findRestaurantArea(getStr("area", ""));
+  const areaSlug = area?.slug ?? "";
+
   const filters: RestaurantFilterOptions = useMemo(
     () => ({
       search: getStr("q", ""),
@@ -178,14 +208,20 @@ export default function Restaurants() {
       // Still read so old ?location= links keep filtering for one release
       // (URL rule in CLAUDE.md). Nothing on the hub writes a new value.
       location: getList("location"),
-      sortBy: getStr("sort", "popularity") as RestaurantFilterOptions["sortBy"],
+      area: areaSlug,
+      sortBy,
       featuredOnly: getStr("featured", "") === "1",
       // Only tags a query applies (WEB-FEAT-060): a link carrying a retired
       // tag such as "Happy Hour" no longer shows a chip and a filter count
       // over an unfiltered list.
       tags: appliedRestaurantTags(getList("tags")),
     }),
-    [getStr, getNum, getList]
+    [getStr, getNum, getList, areaSlug, sortBy]
+  );
+  /** What the list asks for: the filters, plus the position when sorting by it. */
+  const listFilters = useMemo(
+    () => (filters.sortBy === "nearest" && origin ? { ...filters, origin } : filters),
+    [filters, origin]
   );
 
   // setFilters-compatible writer (accepts an object or an updater) that persists
@@ -204,6 +240,7 @@ export default function Restaurants() {
         rmin: next.rating[0] !== 0 ? next.rating[0] : "",
         rmax: next.rating[1] !== 5 ? next.rating[1] : "",
         location: next.location,
+        area: next.area,
         sort: next.sortBy !== "popularity" ? next.sortBy : "",
         featured: next.featuredOnly ? "1" : "",
         // Never written, and any filter change drops a legacy ?open=1.
@@ -213,6 +250,30 @@ export default function Restaurants() {
     },
     [filters, setMany]
   );
+
+  // Asked only here, from the sort menu. The sort stays as it was until there
+  // is a position, so a refusal leaves the list and the menu untouched.
+  const locateRequest = useRef(0);
+  const handleSortChange = (value: RestaurantFilterOptions["sortBy"]) => {
+    const request = ++locateRequest.current;
+    if (value !== "nearest" || origin) {
+      setNearest((prev) => (prev.kind === "on" ? prev : { kind: "off" }));
+      setFilters((prev) => ({ ...prev, sortBy: value }));
+      return;
+    }
+    setNearest({ kind: "locating" });
+    requestBrowserLocation().then(
+      (position) => {
+        // Another sort picked while the browser was asking wins.
+        if (locateRequest.current !== request) return;
+        setNearest({ kind: "on", origin: position });
+        setParam("sort", "nearest", { resetsPage: true });
+      },
+      (error: Error) => {
+        if (locateRequest.current === request) setNearest({ kind: "failed", message: error.message });
+      }
+    );
+  };
 
   const [searchInput, setSearchInput] = useState(() => getStr("q", ""));
 
@@ -232,6 +293,8 @@ export default function Restaurants() {
       // keyword match on the listing text, not a menu or a certification.
       chips.push({ key: `tag-${t}`, label: DIETARY_LABELS[t] ? `Mentions ${DIETARY_LABELS[t].toLowerCase()}` : t, onRemove: () => setFilters((p) => ({ ...p, tags: p.tags.filter((x) => x !== t) })) })
     );
+    if (area)
+      chips.push({ key: "area", label: `Area: ${area.label}`, onRemove: () => setFilters((p) => ({ ...p, area: "" })) });
     // ONE chip for the whole legacy ?location= value, never one per value.
     // The old Area pill wrote street addresses, and useUrlFilters splits list
     // params on commas, so "123 Grand Ave, Des Moines, IA" came back as three
@@ -248,7 +311,7 @@ export default function Restaurants() {
     if (filters.rating[0] !== 0 || filters.rating[1] !== 5)
       chips.push({ key: "rating", label: `Rating ${filters.rating[0]}-${filters.rating[1]}`, onRemove: () => setFilters((p) => ({ ...p, rating: [0, 5] })) });
     return chips;
-  }, [filters, setFilters, setParam]);
+  }, [filters, area, setFilters, setParam]);
   const narrowestChip = useMemo(() => narrowestFilterChip(restaurantChips), [restaurantChips]);
 
   // View is in the URL (item 11), so a shared map link opens on the map.
@@ -278,11 +341,11 @@ export default function Restaurants() {
   // offset pages now, keyed on the filters and the rotation seed; a cold
   // ?page=N loads at most two pages and offers "Load earlier results".
   const desktopQuery = useMemo(
-    () => ({ ...filters, limit: ITEMS_PER_PAGE, offset: (page - 1) * ITEMS_PER_PAGE }),
-    [filters, page]
+    () => ({ ...listFilters, limit: ITEMS_PER_PAGE, offset: (page - 1) * ITEMS_PER_PAGE }),
+    [listFilters, page]
   );
   const desktop = useRestaurants(desktopQuery, { enabled: !isMobile });
-  const mobile = useInfiniteRestaurants(filters, { enabled: isMobile, startPage: page });
+  const mobile = useInfiniteRestaurants(listFilters, { enabled: isMobile, startPage: page });
 
   const restaurants = isMobile ? mobile.restaurants : desktop.restaurants;
   const isLoading = isMobile ? mobile.isLoading : desktop.isLoading;
@@ -290,6 +353,14 @@ export default function Restaurants() {
   const totalCount = isMobile ? mobile.totalCount : desktop.totalCount;
   const suggestions = isMobile ? mobile.suggestions : desktop.suggestions;
   const refetch = isMobile ? mobile.refetch : desktop.refetch;
+
+  // The function behind Nearest is not in this database yet (web can deploy
+  // ahead of a migration). Back to Recommended, and say so.
+  const nearestMissing = filters.sortBy === "nearest" && isMissingFunctionError(error);
+  useEffect(() => {
+    if (nearestMissing)
+      setNearest({ kind: "failed", message: "Nearest isn't available right now, so the list keeps its usual order." });
+  }, [nearestMissing]);
   /** 0-based index of the first row on screen. */
   const firstOffset = isMobile ? mobile.firstOffset : (page - 1) * ITEMS_PER_PAGE;
 
@@ -328,6 +399,9 @@ export default function Restaurants() {
   // in the same request, two picked with the daily Central seed, so a third
   // sponsor gets the slot on some days instead of never. Skipped entirely
   // where nothing is boosted (desktop pages 2+).
+  //
+  // `filters`, not `listFilters`: a sponsor's slot follows what the visitor
+  // asked to eat and where, not whether it is among the 200 places nearest them.
   const { restaurants: sponsoredPool } = useRestaurants(
     useMemo(
       () => ({ ...filters, sponsoredOnly: true, limit: SPONSOR_POOL, offset: 0 }),
@@ -422,7 +496,8 @@ export default function Restaurants() {
 
   // Announce result count to screen readers
   useEffect(() => {
-    if (!isLoading && restaurants) {
+    // A failed request found nothing out; ErrorState announces itself.
+    if (!isLoading && !error && restaurants) {
       // WEB-PERF-029: totalCount, not restaurants.length. The query returns one
       // page now, so counting the array would announce "Found 30 restaurants"
       // to a screen-reader user while the visible counter said 480.
@@ -430,7 +505,7 @@ export default function Restaurants() {
       const context = filters.search ? ` matching "${filters.search}"` : '';
       announce(`Found ${count} restaurant${count !== 1 ? 's' : ''}${context}`);
     }
-  }, [totalCount, isLoading, filters.search, announce, restaurants]);
+  }, [totalCount, isLoading, error, filters.search, announce, restaurants]);
 
   const handleClearFilters = useCallback(() => {
     clearParams(FILTER_KEYS);
@@ -447,6 +522,7 @@ export default function Restaurants() {
     count += filters.cuisine.length;
     count += filters.priceRange.length;
     if (filters.location.length > 0) count++;
+    if (filters.area) count++;
     count += filters.tags.length;
     if (filters.featuredOnly) count++;
     if (filters.rating[0] !== 0 || filters.rating[1] !== 5) count++;
@@ -610,12 +686,21 @@ export default function Restaurants() {
   // A phone list that starts at row 1 says "Showing 60"; one restored from a
   // later page says which rows it holds.
   const shownRange = isMobile && firstOffset === 0 ? String(organicShown) : `${firstShown}-${lastShown}`;
+  // Nearest reads at most the closest 200 within 50 miles, so its total is out
+  // of those and not out of the metro. With a filter on, how many of the 200
+  // there were to begin with is not known, hence "up to".
+  const ofTotal =
+    filters.sortBy !== "nearest"
+      ? `${total} restaurants`
+      : hasActiveFilters
+        ? `${total}, from up to ${NEAREST_ROW_CAP} nearest`
+        : `the ${total} nearest restaurants`;
   const counterText =
     isLoading
       ? "Searching..."
       : organicShown === 0
         ? `0 of ${total} restaurants`
-        : `Showing ${shownRange} of ${total} restaurants${
+        : `Showing ${shownRange} of ${ofTotal}${
             sponsoredExtra > 0 ? `, plus ${sponsoredExtra} sponsored` : ""
           }`;
 
@@ -625,7 +710,7 @@ export default function Restaurants() {
   // row is asked for from the top to learn where the end is.
   const pastEnd = !isLoading && !error && restaurants.length === 0 && firstOffset > 0;
   const endProbe = useRestaurants(
-    useMemo(() => ({ ...filters, limit: 1, offset: 0 }), [filters]),
+    useMemo(() => ({ ...listFilters, limit: 1, offset: 0 }), [listFilters]),
     { enabled: pastEnd }
   );
   const lastPage = Math.max(1, Math.ceil((endProbe.totalCount || 0) / ITEMS_PER_PAGE));
@@ -864,13 +949,17 @@ export default function Restaurants() {
           )}
           <div className="space-y-2 sm:space-y-6">
             {/* Smart Preset Filters - one-tap scenarios */}
-            <RestaurantSmartPresets onApplyPreset={setFilters} filters={filters} />
+            <RestaurantSmartPresets
+              // A preset is what to eat; the town the visitor picked stays.
+              onApplyPreset={(next) => setFilters({ ...next, area: filters.area })}
+              filters={filters}
+            />
 
             {/* ONE sticky bar (item 6): filter pills, sort, the count and the
                 removable chips, in list and map view alike. */}
             <div data-hub-controls="" className="sticky top-16 z-30 -mx-4 px-4 py-1.5 sm:py-2 space-y-1.5 bg-gray-50/95 dark:bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-gray-50/80 dark:supports-[backdrop-filter]:bg-background/80">
               {/* WEB-UX-086. One grid, two arrangements, so every control
-                  exists once in the DOM. Below lg the four filter pills take
+                  exists once in the DOM. Below lg the filter pills take
                   the whole first row (Rating and Dietary were off-screen
                   beside the sort select), and the count, sort and list/map
                   toggle share the second. From lg, pills, sort and toggle
@@ -906,9 +995,7 @@ export default function Restaurants() {
                 )}
                 <DeferredSelect
                   value={filters.sortBy}
-                  onValueChange={(value) =>
-                    setFilters((prev) => ({ ...prev, sortBy: value as RestaurantFilterOptions["sortBy"] }))
-                  }
+                  onValueChange={(value) => handleSortChange(value as RestaurantFilterOptions["sortBy"])}
                   options={SORT_SELECT_OPTIONS}
                   placeholder="Sort by"
                   aria-label="Sort restaurants"
@@ -951,6 +1038,12 @@ export default function Restaurants() {
                 </div>
               </div>
 
+              {(nearest.kind === "locating" || nearest.kind === "failed") && (
+                <p className="text-sm text-muted-foreground" role="status" data-nearest-status="">
+                  {nearest.kind === "locating" ? "Finding you..." : nearest.message}
+                </p>
+              )}
+
               {/* One row that scrolls sideways, as on /events; wrapped chips
                   pinned up to three extra rows on a phone (WEB-UX-086). */}
               {restaurantChips.length > 0 && (
@@ -984,6 +1077,13 @@ export default function Restaurants() {
               >
                 {hasActiveFilters ? "Search Results" : "All Restaurants"}
               </h2>
+
+              {/* Between the heading and the list, never holding space for it. */}
+              {filters.search && !isLoading && !error && viewMode === "list" && (
+                <Suspense fallback={null}>
+                  <RestaurantsDishMatches search={filters.search} area={filters.area} />
+                </Suspense>
+              )}
 
               {showSkeleton ? (
                 <CardsGridSkeleton
@@ -1020,7 +1120,9 @@ export default function Restaurants() {
                   description={
                     hasActiveFilters
                       ? "Try adjusting your search criteria or filters to find more restaurants."
-                      : "No restaurants are listed right now."
+                      : filters.sortBy === "nearest"
+                        ? `We list nothing within ${NEAREST_RADIUS_MILES} miles of you. Pick another sort to see every restaurant.`
+                        : "No restaurants are listed right now."
                   }
                   actions={
                     hasActiveFilters

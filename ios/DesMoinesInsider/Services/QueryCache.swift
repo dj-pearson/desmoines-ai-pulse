@@ -76,20 +76,20 @@ actor QueryCache {
     /// Returns cached data if within TTL. When `allowStale` is true (e.g. offline),
     /// returns data regardless of expiration.
     func get<T: Codable>(_ key: String, allowStale: Bool = false) -> T? {
-        let cached: Cached<T>? = getWithAge(key, allowStale: allowStale)
-        return cached?.value
+        let dated: Dated<T>? = getDated(key, allowStale: allowStale)
+        return dated?.value
     }
 
-    /// A cached value and when it was written. `savedAt` is nil for an entry
-    /// written before the time was recorded.
-    struct Cached<T> {
+    /// A cached value and when it was written.
+    struct Dated<T> {
         let value: T
-        let savedAt: Date?
+        let writtenAt: Date
     }
 
-    /// As `get`, with the entry's age, for a screen that says how old its
-    /// offline rows are.
-    func getWithAge<T: Codable>(_ key: String, allowStale: Bool = false) -> Cached<T>? {
+    /// `get` plus the write time, for a screen that has to say how old its
+    /// saved copy is. The file's own modification date cannot answer that:
+    /// reads touch it for the LRU cap.
+    func getDated<T: Codable>(_ key: String, allowStale: Bool = false) -> Dated<T>? {
         let fileURL = fileURL(for: key)
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
 
@@ -111,7 +111,9 @@ actor QueryCache {
                 [.modificationDate: Date()],
                 ofItemAtPath: fileURL.path
             )
-            return Cached(value: entry.value, savedAt: entry.savedAt)
+            // An entry from a build before `writtenAt` was stored used the
+            // default TTL.
+            return Dated(value: entry.value, writtenAt: entry.writtenAt ?? entry.expiresAt.addingTimeInterval(-defaultTTL))
         } catch {
             AppLogger.cache.error("Cache decode failed for key: \(key) — \(error.localizedDescription)")
             return nil
@@ -121,7 +123,7 @@ actor QueryCache {
     /// Stores a value in the cache with the default TTL.
     func set<T: Codable>(_ key: String, value: T, ttl: TimeInterval? = nil) {
         let now = Date()
-        let entry = CacheEntry(value: value, expiresAt: now.addingTimeInterval(ttl ?? defaultTTL), savedAt: now)
+        let entry = CacheEntry(value: value, expiresAt: now.addingTimeInterval(ttl ?? defaultTTL), writtenAt: now)
         let fileURL = fileURL(for: key)
 
         do {
@@ -353,8 +355,8 @@ actor QueryCache {
 private struct CacheEntry<T: Codable>: Codable {
     let value: T
     let expiresAt: Date
-    /// Optional so entries written before it was added still decode.
-    let savedAt: Date?
+    /// Optional so entries written by older builds still decode.
+    let writtenAt: Date?
 
     var isExpired: Bool {
         Date() > expiresAt

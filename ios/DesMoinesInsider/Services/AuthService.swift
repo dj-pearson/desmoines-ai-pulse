@@ -347,6 +347,8 @@ final class AuthService {
         FavoritesService.shared.reset()
         RecentlyViewedService.shared.clear()
         SavedEventSnapshotStore.shared.clear()
+        // The areas someone follows say roughly where they live.
+        LedgerFollowStore.shared.unfollow()
         SearchHistoryService.shared.clearAll()
         // The next account on this device must not see the previous one's
         // saved search names and queries, or have its quota counted against

@@ -7,7 +7,8 @@ import SwiftUI
 struct ReviewsSection: View {
     let contentType: String
     let contentId: String
-    /// Why nobody can write a review yet, e.g. an event that has not started.
+    /// Why nobody can write a review yet, e.g. an event that has not started or a
+    /// place that is shut.
     /// Nil, the default, means writing is open. Reading always is.
     let writingClosedCopy: String?
 

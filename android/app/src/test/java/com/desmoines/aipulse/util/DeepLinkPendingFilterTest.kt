@@ -45,6 +45,20 @@ class DeepLinkPendingFilterTest {
         assertTrue(handler.pendingRestaurantsOpenNow.value)
     }
 
+    // /restaurants/new and /restaurants/dietary hand theirs over the same way.
+
+    @Test
+    fun `a new openings link holds its filter until it is consumed once`() {
+        val handler = DeepLinkHandler()
+        val filter = DeepLinkHandler.RestaurantFilterLink.NewOpenings
+        handler.publish(Destination.RestaurantsFiltered(filter))
+
+        assertEquals(filter, handler.pendingRestaurantFilter.value)
+        assertFalse(handler.pendingRestaurantsOpenNow.value)
+        assertEquals(filter, handler.consumeRestaurantFilter())
+        assertNull(handler.consumeRestaurantFilter())
+    }
+
     // /events/kids hands its filter to SearchViewModel the same way (AND-AUDIT-041).
 
     @Test

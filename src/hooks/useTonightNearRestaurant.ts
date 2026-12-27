@@ -92,6 +92,46 @@ export function runningUntil(event: TonightEvent, now: Date): Date | null {
   return started < nowMs && ends > nowMs ? new Date(ends) : null;
 }
 
+/** Lower case, with punctuation and spaces collapsed: "Comedy  Night!" is "comedy night". */
+function normalizeLabel(text: string | null | undefined): string {
+  return (text ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/** The same show at the same place. A row with no venue goes by its address. */
+function showKey(event: TonightEvent): string {
+  return `${normalizeLabel(event.title)}|${normalizeLabel(event.venue || event.location)}`;
+}
+
+const DAY_MS = 86_400_000;
+
+/** The Central calendar date of an instant, as a day number. */
+function centralDayNumber(at: Date): number {
+  return Math.round(Date.parse(`${formatInTimeZone(at, "America/Chicago", "yyyy-MM-dd")}T00:00:00Z`) / DAY_MS);
+}
+
+/**
+ * Which of several running rows for one show is on tonight, or none.
+ *
+ * A weekly series is stored as one dated row per week, each carrying the
+ * series' end_date, so every past Monday looks like a run still going: one
+ * comedy night filled all four slots on a Saturday (web audit 2026-12-27). Rows
+ * whose Central dates are all whole weeks apart are that series, and it is on
+ * only on its own weekday. Any other set of rows is one run entered more than
+ * once, and the latest start stands for it. A single row is left alone: a
+ * festival is one row with a real end.
+ */
+function currentRun<T extends { event: TonightEvent }>(group: readonly T[], now: Date): T | null {
+  const dated = group
+    .map((item) => ({ item, day: centralDayNumber(new Date(item.event.event_start_utc ?? item.event.date ?? "")) }))
+    .sort((a, b) => b.day - a.day);
+  const latest = dated[0];
+  if (dated.length === 1) return latest.item;
+  const days = new Set(dated.map((d) => d.day));
+  const weekly = days.size > 1 && dated.every((d) => (latest.day - d.day) % 7 === 0);
+  if (weekly && (centralDayNumber(now) - latest.day) % 7 !== 0) return null;
+  return latest.item;
+}
+
 /**
  * Tonight's events within PAIR_MAX_MILES of `origin`: timed starts still
  * ahead in start order, then runs already on (nearest first), then today's
@@ -120,6 +160,7 @@ export function pickTonightNear(
     });
   }
 
+  const timedShows = new Set(timed.map((t) => showKey(t.event)));
   const running: TonightNearbyEvent[] = [];
   for (const event of rows) {
     if (!event?.id || seen.has(event.id)) continue;
@@ -128,6 +169,8 @@ export function pickTonightNear(
     const distanceMiles = milesFrom(origin, event);
     if (distanceMiles === null) continue;
     seen.add(event.id);
+    // Already listed with tonight's start time.
+    if (timedShows.has(showKey(event))) continue;
     running.push({
       event,
       startsAt: null,
@@ -136,9 +179,17 @@ export function pickTonightNear(
       runsUntil,
     });
   }
-  running.sort((a, b) => a.distanceMiles - b.distanceMiles);
+  const groups = new Map<string, TonightNearbyEvent[]>();
+  for (const run of running) {
+    const key = showKey(run.event);
+    groups.set(key, [...(groups.get(key) ?? []), run]);
+  }
+  const current = [...groups.values()]
+    .map((group) => currentRun(group, now))
+    .filter((run): run is TonightNearbyEvent => run !== null)
+    .sort((a, b) => a.distanceMiles - b.distanceMiles);
 
-  return [...timed, ...running, ...untimed].slice(0, limit);
+  return [...timed, ...current, ...untimed].slice(0, limit);
 }
 
 /**

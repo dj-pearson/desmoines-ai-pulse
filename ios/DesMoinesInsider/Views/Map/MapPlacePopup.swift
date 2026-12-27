@@ -70,16 +70,16 @@ struct MapPopupModel {
     }
 
     /// Lifecycle ("Permanently closed", "Opens Oct 12") ahead of the hours
-    /// line, then cuisine. Call is hidden for a place closed for good, as on
+    /// line, then cuisine. Call is hidden for a place that is shut, as on
     /// the detail screen.
     static func make(restaurant: Restaurant, distanceText: String?, now: Date = Date()) -> MapPopupModel {
-        let status = restaurant.lifecycleLabel ?? restaurant.openStatus(at: now).line ?? "Hours unknown"
+        let status = restaurant.lifecycleLabel(at: now) ?? restaurant.hoursLine(at: now) ?? "Hours unknown"
         let subtitle = [status, restaurant.cuisine]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
         var call: Action?
-        if restaurant.lifecycle != .closedPermanently, let url = restaurant.callURL {
+        if !restaurant.isShut, let url = restaurant.callURL {
             call = Action(title: "Call", icon: "phone.fill", url: url)
         }
         return MapPopupModel(
@@ -259,7 +259,7 @@ enum MapPinLabel {
     }
 
     static func restaurant(_ restaurant: Restaurant, distance: String?) -> String {
-        var parts = [restaurant.name, "restaurant", restaurant.lifecycleLabel ?? restaurant.openStatusText]
+        var parts = [restaurant.name, "restaurant", restaurant.lifecycleLabel() ?? restaurant.openStatusText]
         if let distance { parts.append(distance) }
         if restaurant.isActivelySponsored { parts.append("Sponsored") }
         return parts.joined(separator: ", ")

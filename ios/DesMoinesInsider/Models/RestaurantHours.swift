@@ -13,6 +13,11 @@ struct StoredHours: Codable, Hashable {
     var timeZone: String?
     var periods: [Period]
     var weekdayDescriptions: [String]
+    /// "google-places", or "owner" for hours the owner set.
+    var source: String?
+    /// When Google was last asked. Owner hours carry `setAt` instead.
+    var fetchedAt: String?
+    var setAt: String?
 
     struct Period: Codable, Hashable {
         var open: Point?
@@ -58,11 +63,15 @@ struct StoredHours: Codable, Hashable {
         }
     }
 
-    init(version: Int? = nil, timeZone: String? = nil, periods: [Period] = [], weekdayDescriptions: [String] = []) {
+    init(version: Int? = nil, timeZone: String? = nil, periods: [Period] = [], weekdayDescriptions: [String] = [],
+         source: String? = nil, fetchedAt: String? = nil, setAt: String? = nil) {
         self.version = version
         self.timeZone = timeZone
         self.periods = periods
         self.weekdayDescriptions = weekdayDescriptions
+        self.source = source
+        self.fetchedAt = fetchedAt
+        self.setAt = setAt
     }
 
     init(from decoder: Decoder) throws {
@@ -71,12 +80,18 @@ struct StoredHours: Codable, Hashable {
             timeZone = nil
             periods = []
             weekdayDescriptions = []
+            source = nil
+            fetchedAt = nil
+            setAt = nil
             return
         }
         version = try? c.decodeIfPresent(Int.self, forKey: .version)
         timeZone = try? c.decodeIfPresent(String.self, forKey: .timeZone)
         periods = (try? c.decodeIfPresent([Period].self, forKey: .periods)) ?? []
         weekdayDescriptions = (try? c.decodeIfPresent([String].self, forKey: .weekdayDescriptions)) ?? []
+        source = try? c.decodeIfPresent(String.self, forKey: .source)
+        fetchedAt = try? c.decodeIfPresent(String.self, forKey: .fetchedAt)
+        setAt = try? c.decodeIfPresent(String.self, forKey: .setAt)
     }
 }
 
@@ -240,6 +255,21 @@ enum RestaurantHours {
             }
         }
 
+        guard let next = nextOpening(merged, after: t) else { return .closed(nextOpensAt: nil) }
+        let opensAt = next.start
+        let clock = formatClockLabel(opensAt)
+        let label: String
+        switch next.daysAhead {
+        case 0: label = clock
+        case 1: label = "tomorrow \(clock)"
+        default: label = "\(dayShort[opensAt / minutesPerDay]) \(clock)"
+        }
+        return .closed(nextOpensAt: label)
+    }
+
+    /// The next opening after week minute `t` and how many days ahead it is
+    /// (0 is later today). Nil when nothing opens.
+    private static func nextOpening(_ merged: [Interval], after t: Int) -> (start: Int, daysAhead: Int)? {
         var wait = Int.max
         var opensAt = 0
         for i in merged {
@@ -250,17 +280,17 @@ enum RestaurantHours {
                 opensAt = start
             }
         }
-        guard wait != Int.max else { return .closed(nextOpensAt: nil) }
+        guard wait != Int.max else { return nil }
+        return (opensAt, (t + wait) / minutesPerDay - t / minutesPerDay)
+    }
 
-        let dayDelta = (t + wait) / minutesPerDay - t / minutesPerDay
-        let clock = formatClockLabel(opensAt)
-        let label: String
-        switch dayDelta {
-        case 0: label = clock
-        case 1: label = "tomorrow \(clock)"
-        default: label = "\(dayShort[opensAt / minutesPerDay]) \(clock)"
+    /// Closed now by the usual hours, with an opening still to come on the
+    /// same Des Moines day. False for a place that is shut or not open yet.
+    static func opensLaterToday(hours: StoredHours?, businessStatus: String?, lifecycle: String?, at date: Date) -> Bool {
+        guard case .closed(.some) = status(hours: hours, businessStatus: businessStatus, lifecycle: lifecycle, at: date) else {
+            return false
         }
-        return .closed(nextOpensAt: label)
+        return nextOpening(mergeIntervals(intervalsFromJson(hours)), after: weekMinute(date))?.daysAhead == 0
     }
 
     /// "10 PM", "10:30 PM", "midnight", "noon".

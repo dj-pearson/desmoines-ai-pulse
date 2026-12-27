@@ -193,10 +193,10 @@ final class EventsViewModelFreshnessTests: XCTestCase {
         let cache = QueryCache.shared
         let before = Date()
         await cache.set("freshness-test", value: ["a"])
-        let entry: QueryCache.Cached<[String]>? = await cache.getWithAge("freshness-test")
+        let entry: QueryCache.Dated<[String]>? = await cache.getDated("freshness-test")
         XCTAssertEqual(entry?.value, ["a"])
-        XCTAssertNotNil(entry?.savedAt)
-        if let savedAt = entry?.savedAt {
+        XCTAssertNotNil(entry)
+        if let savedAt = entry?.writtenAt {
             XCTAssertLessThan(abs(savedAt.timeIntervalSince(before)), 5)
         }
         await cache.remove("freshness-test")

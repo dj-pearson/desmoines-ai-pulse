@@ -2,9 +2,11 @@ package com.desmoines.aipulse.util
 
 import com.desmoines.aipulse.util.DeepLinkHandler.Companion.isFirstPartyWebUrl
 import com.desmoines.aipulse.util.DeepLinkHandler.Companion.webDestination
+import com.desmoines.aipulse.data.model.RestaurantDiet
 import com.desmoines.aipulse.util.DeepLinkHandler.Destination
 import com.desmoines.aipulse.util.DeepLinkHandler.LinkId
 import com.desmoines.aipulse.util.DeepLinkHandler.ScreenDestination
+import com.desmoines.aipulse.util.DeepLinkHandler.RestaurantFilterLink
 import com.desmoines.aipulse.util.DeepLinkHandler.TabDestination
 import com.desmoines.aipulse.data.model.Neighborhood
 import java.io.File
@@ -159,8 +161,15 @@ class DeepLinkWebDestinationTest {
     @Test
     fun `restaurant landing pages go to Dining, a slug to the detail`() {
         assertEquals(Destination.RestaurantsOpenNow, web("/restaurants/open-now"))
-        assertEquals(Destination.Tab(TabDestination.DINING), web("/restaurants/new"))
-        assertEquals(Destination.Tab(TabDestination.DINING), web("/restaurants/dietary/vegan"))
+        assertEquals(Destination.RestaurantsFiltered(RestaurantFilterLink.NewOpenings), web("/restaurants/new"))
+        assertEquals(
+            Destination.RestaurantsFiltered(RestaurantFilterLink.Diet(RestaurantDiet.GLUTEN_FREE)),
+            web("/restaurants/dietary/gluten-free"),
+        )
+        // No diet, or one we don't have: the filter sheet, not an unfiltered list.
+        val choose = Destination.RestaurantsFiltered(RestaurantFilterLink.ChooseDiet)
+        assertEquals(choose, web("/restaurants/dietary"))
+        assertEquals(choose, web("/restaurants/dietary/paleo"))
         assertEquals(Destination.Restaurant(LinkId("zombie-burger")), web("/restaurants/zombie-burger"))
     }
 

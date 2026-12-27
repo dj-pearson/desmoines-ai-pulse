@@ -7,6 +7,7 @@ import {
   type RestaurantOpenResult,
   type StoredOpeningHours,
 } from "@/lib/restaurantHours";
+import { holidayHoursSentence, hoursTrustLine } from "@/lib/hoursTrust";
 import { cn } from "@/lib/utils";
 
 interface RestaurantStatusProps {
@@ -139,6 +140,10 @@ export function RestaurantStatus({ hours, hoursJson, openStatus, now }: Restaura
   const today = desMoinesNow(now).getDay();
   const sentence = statusSentence(openStatus);
   const rawText = hoursTextOf(hours);
+  // On a holiday "Open until 10 PM" in green is a promise the listing can't
+  // keep, so the usual hours are stated as that, in the plain text colour.
+  const holidaySentence = holidayHoursSentence(openStatus, now);
+  const trustLine = hoursTrustLine(hoursJson, now);
 
   if (!rows && !rawText) {
     return (
@@ -158,7 +163,11 @@ export function RestaurantStatus({ hours, hoursJson, openStatus, now }: Restaura
       <h2 id="hours-heading" className="text-xl font-bold text-foreground">
         Hours
       </h2>
-      {sentence && openStatus && (
+      {holidaySentence ? (
+        <p className="mt-2 text-lg font-semibold text-foreground" data-holiday-hours>
+          {holidaySentence}
+        </p>
+      ) : sentence && openStatus && (
         <p className={cn("mt-2 text-lg font-semibold", TONE[openStatus.status] ?? "text-foreground")}>
           {sentence}
         </p>
@@ -197,6 +206,11 @@ export function RestaurantStatus({ hours, hoursJson, openStatus, now }: Restaura
         <p className="mt-3 text-foreground">{rawText}</p>
       )}
 
+      {trustLine && (
+        <p className="mt-3 text-sm text-muted-foreground" data-hours-trust>
+          {trustLine}
+        </p>
+      )}
       {rows && rawText && (
         <p className="mt-3 text-xs text-muted-foreground">Listed as: {rawText}</p>
       )}
@@ -205,9 +219,11 @@ export function RestaurantStatus({ hours, hoursJson, openStatus, now }: Restaura
           "Not listed" means the hours we have don't mention that day. Call ahead.
         </p>
       )}
-      <p className="mt-1 text-xs text-muted-foreground">
-        Holiday hours can differ. Call ahead if it matters.
-      </p>
+      {!holidaySentence && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          Holiday hours can differ. Call ahead if it matters.
+        </p>
+      )}
     </section>
   );
 }

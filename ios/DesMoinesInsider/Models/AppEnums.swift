@@ -200,10 +200,37 @@ enum LocationArea: String, CaseIterable, Identifiable {
         if self == .desMoines {
             return "city.ilike.\(city)"
         }
+        return cityOrAddressClause
+    }
+
+    /// The city, or a null city with an address ending in it.
+    private var cityOrAddressClause: String {
+        let city = rawValue
         let locations = ["%, \(city)", "%, \(city), IA%", "%, \(city), Iowa%"]
             .map { "location.ilike.\"\($0)\"" }
             .joined(separator: ",")
         return "city.ilike.\(city),and(city.is.null,or(\(locations)))"
+    }
+
+    /// `filterClause` for restaurants, where Des Moines matches a null-city
+    /// row by address like every suburb does. About a third of the Des Moines
+    /// restaurants have no city, so the city column alone hid them. Events
+    /// keep `filterClause`, which has to equal the web's.
+    var restaurantFilterClause: String {
+        self == .desMoines ? cityOrAddressClause : filterClause
+    }
+
+    /// `restaurantFilterClause` for a row already on the device.
+    func containsRestaurant(city: String?, location: String?, latitude: Double?, longitude: Double?) -> Bool {
+        if let b = bbox {
+            guard let latitude, let longitude else { return false }
+            return (b.south...b.north).contains(latitude) && (b.west...b.east).contains(longitude)
+        }
+        let town = rawValue.lowercased()
+        // Null only, as `city.is.null`: an empty string is a city.
+        if let city { return city.trimmingCharacters(in: .whitespaces).lowercased() == town }
+        let address = (location ?? "").lowercased()
+        return address.hasSuffix(", \(town)") || address.contains(", \(town), ia") || address.contains(", \(town), iowa")
     }
 
     /// A coordinate as the web prints it: no trailing zeros, no exponent.
@@ -289,6 +316,8 @@ enum RestaurantSortOption: String, CaseIterable, Identifiable {
     case alphabetical = "A-Z"
     case priceLow = "Price: Low"
     case priceHigh = "Price: High"
+    /// Needs a location, asked for when this is picked.
+    case nearest = "Nearest"
 
     var id: String { rawValue }
 }

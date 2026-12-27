@@ -70,19 +70,6 @@ data class UserEventInteraction(
 )
 
 /**
- * User restaurant interaction (favorites/likes).
- * Mirrors iOS pattern for restaurant favorites.
- */
-@Serializable
-data class UserRestaurantInteraction(
-    val id: String? = null,
-    @SerialName("user_id") val userId: String,
-    @SerialName("restaurant_id") val restaurantId: String,
-    @SerialName("interaction_type") val interactionType: String,
-    @SerialName("created_at") val createdAt: String? = null,
-)
-
-/**
  * User rating/review for events, restaurants, or attractions.
  * Mirrors iOS UserRating.
  */

@@ -10,9 +10,16 @@
  * analysis of the migration history, not live introspection — good enough to
  * diff future audits against and to catch USING(true) writes / anon writes /
  * unpinned definers. Run: `tsx scripts/audit-rls.ts`.
+ *
+ * `--check` (npm run check-rls-role-claims, in validate) writes nothing and
+ * exits 1 when a current policy rests only on a role claim: one that is never
+ * 'admin', or one every account carries (WEB-SEC-101). There is no baseline
+ * for it, because the tree has none.
  */
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { computeExposure } from './check-identity-read-policies.mjs';
+import { roleClaimFindings } from './lib/roleClaimPolicies.mjs';
 
 const MIGRATIONS_DIR = join(process.cwd(), 'supabase', 'migrations');
 const OUT = join(process.cwd(), 'docs', 'RLS_AUDIT.md');
@@ -149,6 +156,30 @@ for (const file of files) {
 
 const policies = [...policyMap.values()];
 
+// Read from computeExposure, not policyMap: it honours DROP POLICY and DROP
+// TABLE, and every policy this rule was written for has since been dropped.
+const current = computeExposure(
+  files.map((file) => ({ file, sql: readFileSync(join(MIGRATIONS_DIR, file), 'utf8') })),
+  new Set<string>(),
+  new Map<string, Set<string>>(),
+).current;
+const roleClaims = roleClaimFindings(current.values());
+
+if (process.argv.includes('--check')) {
+  if (roleClaims.length === 0) {
+    console.log(`audit-rls --check: ${current.size} policies, none rests only on a role claim.`);
+    process.exit(0);
+  }
+  console.error(`audit-rls --check: ${roleClaims.length} policy finding(s).\n`);
+  for (const f of roleClaims) console.error(`  ${f.rule}  ${f.table}  "${f.name}"  ${f.command}  (${f.file})`);
+  console.error(
+    "\n  dead_role_claim: a user's token never carries role 'admin', so this admits nobody. Use is_admin()." +
+      "\n  session_only_write: any account can write these rows. Test ownership (user_id = auth.uid()) or use is_admin()." +
+      '\n  See supabase/migrations/20261228011010_menu_writes_admin_only.sql for the replacement.',
+  );
+  process.exit(1);
+}
+
 // --- Flags ----------------------------------------------------------------
 const isWrite = (c: Command) => c !== 'SELECT';
 const isTrue = (cond: string | null) => cond !== null && /^true$/i.test(cond.trim());
@@ -222,6 +253,12 @@ if (unpinnedDefiners.length === 0) {
   md += unpinnedDefiners.map((f) => `- \`${f.name}\` (${f.sourceFile})`).join('\n') + '\n\n';
 }
 
+md += `### 5. Policies that rest only on a role claim (WEB-SEC-101)\n\n`;
+md += `> \`auth.jwt() ->> 'role' = 'admin'\` matches nobody; \`auth.role() = 'authenticated'\` on a write matches every account. \`npm run check-rls-role-claims\` fails on either.\n\n`;
+md += roleClaims.length === 0
+  ? `None. ✅\n\n`
+  : roleClaims.map((f) => `- ${f.rule}: \`${f.table}\` "${f.name}" ${f.command} (${f.file})`).join('\n') + '\n\n';
+
 md += `## Full policy inventory\n\n`;
 md += `| Table | Policy | Cmd | Roles | USING | WITH CHECK |\n|---|---|---|---|---|---|\n`;
 for (const p of policies.sort((a, b) => a.table.localeCompare(b.table) || a.name.localeCompare(b.name))) {
@@ -245,6 +282,7 @@ if (process.argv.includes('--json')) {
     ...anonWrites.map((p) => `anon_write:${p.table}:${p.name}`),
     ...missingRls.map((t) => `missing_rls:${t}`),
     ...unpinnedDefiners.map((f) => `unpinned_definer:${f.name}`),
+    ...roleClaims.map((f) => `${f.rule}:${f.table}:${f.name}`),
   ].sort();
   const jsonOut = join(process.cwd(), 'docs', 'rls-audit-findings.json');
   writeFileSync(
@@ -257,6 +295,7 @@ if (process.argv.includes('--json')) {
           anonWrites: anonWrites.length,
           missingRls: missingRls.length,
           unpinnedDefiners: unpinnedDefiners.length,
+          roleClaims: roleClaims.length,
         },
         findingKeys,
       },

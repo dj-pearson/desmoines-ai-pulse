@@ -42,10 +42,10 @@ async function gotoHub(page: Page, path = '/restaurants') {
   await expect(page.locator('[data-results-count]')).toContainText(`of ${TOTAL}`);
 }
 
-test('all four filter pills are on screen at 390px, and nothing marks a hidden edge', async ({ page }) => {
+test('the filter pills are on screen at 390px, and nothing marks a hidden edge', async ({ page }) => {
   await gotoHub(page);
   const bar = page.locator('[data-hub-controls]');
-  for (const name of ['Cuisine', 'Price', 'Rating', 'Dietary']) {
+  for (const name of ['Area', 'Cuisine', 'Price', 'Rating', 'Dietary']) {
     const pill = bar.getByRole('button', { name: new RegExp(`^${name}`) });
     await expect(pill).toBeVisible();
     const box = (await pill.boundingBox())!;

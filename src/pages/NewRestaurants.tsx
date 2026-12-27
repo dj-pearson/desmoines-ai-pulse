@@ -4,10 +4,15 @@ import { Helmet } from "react-helmet-async";
 import { formatInTimeZone } from "date-fns-tz";
 import EnhancedLocalSEO from "@/components/EnhancedLocalSEO";
 import RestaurantCard from "@/components/RestaurantCard";
+import { FollowLedgerDialog } from "@/components/restaurants/FollowLedgerDialog";
+import { RestaurantLedgerList } from "@/components/restaurants/RestaurantLedgerList";
+import { Button } from "@/components/ui/button";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { CardsGridSkeleton } from "@/components/ui/loading-skeleton";
 import { ErrorState } from "@/components/ui/error-state";
 import { RelatedLinks } from "@/components/seo/InternalLinks";
+import { useRestaurantLedger } from "@/hooks/useRestaurantLedger";
+import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { supabase } from "@/integrations/supabase/client";
 import { BRAND, getCanonicalUrl } from "@/lib/brandConfig";
 import { RESTAURANT_LIST_COLUMNS } from "@/lib/listColumns";
@@ -18,6 +23,9 @@ import { isPrerender } from "@/lib/isPrerender";
 import { storage } from "@/lib/safeStorage";
 import { addCentralDays, centralDateOf } from "@/lib/timezone";
 import { openingLabel } from "@/lib/restaurantOpenings";
+import { findRestaurantArea, RESTAURANT_AREAS, restaurantInArea } from "@/lib/restaurantAreas";
+import { ledgerInArea, type LedgerEntry } from "@/lib/restaurantLedger";
+import { ledgerFeedUrl } from "@/lib/restaurantLedgerFeeds";
 import {
   NEW_RESTAURANT_WINDOW_DAYS,
   newRestaurantsLead,
@@ -97,6 +105,55 @@ function OpeningGrid({ rows, now, priorityCount = 0 }: OpeningGridProps) {
   );
 }
 
+/** What the page can be narrowed to, as `?show=`. "" is everything. */
+const SHOW_OPTIONS = [
+  { value: "", label: "All" },
+  { value: "opened", label: "Opened" },
+  { value: "soon", label: "Opening soon" },
+  { value: "closed", label: "Closed" },
+] as const;
+type Show = (typeof SHOW_OPTIONS)[number]["value"];
+
+interface ClosingsProps {
+  entries: readonly LedgerEntry[];
+  isLoading: boolean;
+  error: unknown;
+  onRetry: () => void;
+  today: string;
+  /** "in Ankeny", or "" for the metro. */
+  where: string;
+}
+
+/** Closings, with a failed read kept apart from none recorded. */
+function Closings({ entries, isLoading, error, onRetry, today, where }: ClosingsProps) {
+  return (
+    <section aria-labelledby="closed-heading" className="mb-12" aria-busy={isLoading || undefined}>
+      <h2 id="closed-heading" className="text-2xl font-bold mb-2">
+        Closed{isLoading || error ? "" : ` (${entries.length})`}
+      </h2>
+      {error ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3">
+          <p className="text-foreground">Couldn't load closings.</p>
+          <Button type="button" variant="outline" className="min-h-11" onClick={onRetry}>
+            Try again
+          </Button>
+        </div>
+      ) : isLoading ? (
+        <p className="text-muted-foreground">Loading closings...</p>
+      ) : (
+        <>
+          <p className="mb-4 max-w-prose text-muted-foreground">
+            {entries.length === 0 && `No closings recorded${where} in the past 12 months. `}
+            The date is the day a closure was recorded, which can be later than the last day of service. Closings
+            with no recorded date are left out.
+          </p>
+          {entries.length > 0 && <RestaurantLedgerList entries={entries} today={today} />}
+        </>
+      )}
+    </section>
+  );
+}
+
 /**
  * /restaurants/new (SEO-010, SEO-026, SEO-039).
  *
@@ -106,6 +163,12 @@ function OpeningGrid({ rows, now, priorityCount = 0 }: OpeningGridProps) {
  * row that is not closed, merged or still upcoming, newest first under month
  * headers. The page writes nothing about any restaurant; the first sentence is
  * computed from the rows, and the cards carry what the rows carry.
+ *
+ * The openings and closings ledger (restaurant_ledger) adds what those rows
+ * cannot say: closings, places Google showed open before anyone published a
+ * date, and announcements with a season but no day. It is a second request, so
+ * the openings still render when it fails, and before its migration is applied
+ * the page is what it was. `?area=` and `?show=` narrow both.
  */
 export default function NewRestaurants() {
   // A Central calendar day, not a UTC one: after 7 PM CDT the UTC date is
@@ -132,9 +195,29 @@ export default function NewRestaurants() {
   });
 
   const now = new Date();
-  const selection = selectNewRestaurants(data ?? [], now);
-  const { opened, months, openingSoon, setAside } = selection;
-  const year = Number(centralDateOf(now).slice(0, 4));
+  const today = centralDateOf(now);
+  const ledger = useRestaurantLedger(NEW_RESTAURANT_WINDOW_DAYS);
+  const { getStr, setParam } = useUrlFilters();
+  const area = findRestaurantArea(getStr("area", ""));
+  const areaSlug = area?.slug ?? "";
+  // "Closed" needs the ledger. A link to it on a site without one shows all.
+  const asked = SHOW_OPTIONS.find((o) => o.value === getStr("show", ""))?.value ?? "";
+  const show: Show = asked === "closed" && ledger.isUnavailable ? "" : asked;
+  const shows = (section: Show) => show === "" || show === section;
+
+  const rows = area ? (data ?? []).filter((r) => restaurantInArea(r as Parameters<typeof restaurantInArea>[0], area)) : data ?? [];
+  const selection = selectNewRestaurants(rows, now);
+  const { opened, months, openingSoon, setAsideIds } = selection;
+  // Everything the ledger knows that no card above it already says.
+  const onCards = new Set([...opened, ...openingSoon].map((r) => r.id));
+  const extra = ledgerInArea(ledger.entries, area).filter((e) => !e.restaurant_id || !onCards.has(e.restaurant_id));
+  const alsoOpened = extra.filter((e) => e.kind === "opened");
+  const alsoAnnounced = extra.filter((e) => e.kind === "announced");
+  const closed = extra.filter((e) => e.kind === "closed");
+  const inLedger = new Set(extra.map((e) => e.restaurant_id));
+  const where = area ? ` in ${area.label}` : "";
+  const setAside = setAsideIds.filter((id) => !inLedger.has(id)).length;
+  const year = Number(today.slice(0, 4));
 
   // Once the list has loaded, this visit becomes the next one's "last visit".
   // SinceLastVisit mounts in the same commit, and React runs a child's
@@ -146,7 +229,7 @@ export default function NewRestaurants() {
   const canonicalUrl = getCanonicalUrl("/restaurants/new");
   const pageTitle = `New Restaurants in Des Moines (${year})`;
   const pageDescription =
-    "Restaurants that opened in Des Moines and its suburbs in the past 12 months, newest first by month, plus dated openings coming up. Each links to its own page.";
+    "Restaurants that opened in Des Moines and its suburbs in the past 12 months, newest first by month, plus dated openings coming up and recorded closings.";
 
   const itemList = [...opened, ...openingSoon].slice(0, 50).map((r, i) => ({
     "@type": "ListItem",
@@ -168,6 +251,16 @@ export default function NewRestaurants() {
         ]}
         keywords={["new restaurants des moines", `new restaurants des moines ${year}`, "des moines restaurant openings"]}
       />
+      {ledger.isSuccess && (
+        <Helmet>
+          <link
+            rel="alternate"
+            type="application/rss+xml"
+            title="Restaurant openings and closings"
+            href={ledgerFeedUrl("xml")}
+          />
+        </Helmet>
+      )}
       {/* Only once the list has landed, so the loading render cannot leave a
           second, empty ItemList behind in the prerender (WEB-SEO-008). */}
       {!isLoading && itemList.length > 0 && (
@@ -202,8 +295,8 @@ export default function NewRestaurants() {
           <CardsGridSkeleton count={6} variant="restaurant" label="Loading new restaurants..." />
         ) : (
           <>
-            <p className="text-lg text-foreground max-w-prose mb-3">{newRestaurantsLead(selection)}</p>
-            <p className="text-muted-foreground max-w-prose mb-8">
+            <p className="text-lg text-foreground max-w-prose mb-3">{newRestaurantsLead(selection, area?.label)}</p>
+            <p className="text-muted-foreground max-w-prose mb-6">
               A restaurant is listed here when the opening date on its listing falls in the past 12 months and it
               is not closed or still marked as opening soon. The date we added a place to the site is not used,
               because most listings were added long after the place opened.
@@ -211,33 +304,111 @@ export default function NewRestaurants() {
                 ` ${setAside} more ${setAside === 1 ? "place is" : "places are"} marked new or announced without a confirmed, sourced date, so ${setAside === 1 ? "it is" : "they are"} left off until one is recorded.`}
             </p>
 
-            <SinceLastVisit rows={[...opened, ...openingSoon]} />
+            <form
+              aria-label="Filter openings and closings"
+              className="mb-8 flex flex-wrap items-end gap-x-6 gap-y-4"
+              onSubmit={(e) => e.preventDefault()}
+            >
+              <div className="flex w-full items-end gap-2 sm:w-auto">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <label htmlFor="ledger-area" className="text-sm font-medium">
+                    Area
+                  </label>
+                  <select
+                    id="ledger-area"
+                    className="h-11 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    value={areaSlug}
+                    onChange={(e) => setParam("area", e.target.value)}
+                  >
+                    <option value="">Anywhere in the metro</option>
+                    {RESTAURANT_AREAS.map((a) => (
+                      <option key={a.slug} value={a.slug}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {!ledger.isUnavailable && <FollowLedgerDialog areaSlug={areaSlug} />}
+              </div>
+              <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+                {SHOW_OPTIONS.filter((o) => o.value !== "closed" || !ledger.isUnavailable).map((o) => (
+                  <Button
+                    key={o.value || "all"}
+                    type="button"
+                    size="sm"
+                    variant={show === o.value ? "default" : "outline"}
+                    aria-pressed={show === o.value}
+                    className="min-h-11"
+                    onClick={() => setParam("show", o.value)}
+                  >
+                    {o.label}
+                  </Button>
+                ))}
+              </div>
+            </form>
 
-            {months.length === 0 ? (
-              <p className="mb-12 text-muted-foreground">No openings recorded in the past 12 months.</p>
-            ) : (
-              months.map((m, i) => (
-                <section key={m.key} aria-labelledby={`opened-${m.key}`} className="mb-12">
-                  <h2 id={`opened-${m.key}`} className="text-2xl font-bold mb-4">
-                    Opened in {m.label} ({m.rows.length})
-                  </h2>
-                  <OpeningGrid rows={m.rows} now={now} priorityCount={i === 0 ? 3 : 0} />
-                </section>
-              ))
+            {show !== "closed" && <SinceLastVisit rows={[...opened, ...openingSoon]} />}
+
+            {shows("opened") && (
+              <>
+                {months.length === 0 ? (
+                  <p className="mb-12 text-muted-foreground">
+                    No openings recorded{where} in the past 12 months{alsoOpened.length > 0 ? " with a published date" : ""}.
+                  </p>
+                ) : (
+                  months.map((m, i) => (
+                    <section key={m.key} aria-labelledby={`opened-${m.key}`} className="mb-12">
+                      <h2 id={`opened-${m.key}`} className="text-2xl font-bold mb-4">
+                        Opened in {m.label} ({m.rows.length})
+                      </h2>
+                      <OpeningGrid rows={m.rows} now={now} priorityCount={i === 0 ? 3 : 0} />
+                    </section>
+                  ))
+                )}
+                {alsoOpened.length > 0 && (
+                  <section aria-labelledby="also-opened-heading" className="mb-12">
+                    <h2 id="also-opened-heading" className="text-2xl font-bold mb-2">
+                      Also opened ({alsoOpened.length})
+                    </h2>
+                    <p className="mb-4 max-w-prose text-muted-foreground">
+                      "Open by" is the day Google first showed a place open with hours. Its opening day wasn't
+                      published.
+                    </p>
+                    <RestaurantLedgerList entries={alsoOpened} today={today} />
+                  </section>
+                )}
+              </>
             )}
 
-            <section aria-labelledby="upcoming-heading" className="mb-12">
-              <h2 id="upcoming-heading" className="text-2xl font-bold mb-2">
-                Opening soon ({openingSoon.length})
-              </h2>
-              {openingSoon.length > 0 ? (
-                <OpeningGrid rows={openingSoon} now={now} />
-              ) : (
-                <p className="text-muted-foreground max-w-prose">
-                  No upcoming opening has both a future date and a source on its listing right now.
-                </p>
-              )}
-            </section>
+            {shows("soon") && (
+              <section aria-labelledby="upcoming-heading" className="mb-12">
+                <h2 id="upcoming-heading" className="text-2xl font-bold mb-2">
+                  Opening soon ({openingSoon.length + alsoAnnounced.length})
+                </h2>
+                {openingSoon.length + alsoAnnounced.length === 0 && (
+                  <p className="text-muted-foreground max-w-prose">
+                    No upcoming opening{where} has both a future date and a source on its listing right now.
+                  </p>
+                )}
+                {openingSoon.length > 0 && <OpeningGrid rows={openingSoon} now={now} />}
+                {alsoAnnounced.length > 0 && (
+                  <div className={openingSoon.length > 0 ? "mt-6" : undefined}>
+                    <RestaurantLedgerList entries={alsoAnnounced} today={today} />
+                  </div>
+                )}
+              </section>
+            )}
+
+            {shows("closed") && !ledger.isUnavailable && (
+              <Closings
+                entries={closed}
+                isLoading={ledger.isLoading}
+                error={ledger.error}
+                onRetry={() => void ledger.refetch()}
+                today={today}
+                where={where}
+              />
+            )}
           </>
         )}
 

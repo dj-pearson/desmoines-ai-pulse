@@ -24,7 +24,8 @@ import com.desmoines.aipulse.data.local.entity.CachedRestaurant
     ],
     // 2: cache_metadata.total_count (AND-OVH-019). This database is only a
     // cache, so DatabaseModule's destructive fallback rebuilds it on upgrade.
-    // 3: cached_events is keyed by (cache_key, id) and has a position.
+    // 3: cached_events is keyed by (cache_key, id) and has a position, and
+    //    cached_restaurants has new columns.
     version = 3,
     exportSchema = false,
 )

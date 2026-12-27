@@ -265,4 +265,69 @@ final class DiscoverDeckTests: XCTestCase {
         XCTAssertTrue(vm.likedItems.isEmpty)
         XCTAssertFalse(vm.favoriteSaveFailed)
     }
+
+    // MARK: - "Swipe these" keeps every Dining filter
+
+    func testDiningFiltersReachTheDecksQuery() async {
+        let fake = FakeDiscoverRestaurants()
+        var filter = DiscoverFilterContext()
+        filter.dietary = ["halal"]
+        filter.searchText = "grill"
+        filter.statuses = ["newly_opened"]
+        filter.isFeatured = true
+        let vm = DiscoverViewModel.testing(mode: .restaurants, filter: filter, lockMode: true, restaurants: fake)
+        await vm.reload()
+
+        XCTAssertEqual(fake.queries.first?.dietary, ["halal"])
+        XCTAssertEqual(fake.queries.first?.searchText, "grill")
+        XCTAssertEqual(fake.queries.first?.statuses, ["newly_opened"])
+        XCTAssertEqual(fake.queries.first?.isFeatured, true)
+        XCTAssertFalse(filter.isEmpty)
+        XCTAssertEqual(DiscoverFilterContext().dietary, [])
+        XCTAssertTrue(DiscoverFilterContext().isEmpty)
+    }
+
+    func testEveryDiningFilterReachesTheContextAndHasAChip() {
+        let vm = RestaurantsViewModel(
+            service: FakeRestaurantFeed(respond: { _ in .failure(CancellationError()) }), isOnline: { true }
+        )
+        for filter in RestaurantsViewModel.ActiveFilter.allCases {
+            // No default: a filter added to Dining has to be added here.
+            switch filter {
+            case .cuisine: vm.selectedCuisines = ["Italian"]
+            case .price: vm.selectedPriceRanges = ["$$"]
+            case .area: vm.selectedLocations = ["Ankeny"]
+            case .dietary: vm.selectedDietary = ["halal"]
+            case .rating: vm.minRating = 4
+            case .featured: vm.featuredOnly = true
+            case .newOpenings: vm.newOpeningsOnly = true
+            case .search: vm.searchText = "grill"
+            case .openNow: vm.showOpenNowOnly = true
+            }
+        }
+        XCTAssertEqual(vm.activeFilterCount, RestaurantsViewModel.ActiveFilter.allCases.count)
+
+        let context = vm.discoverFilter
+        for filter in RestaurantsViewModel.ActiveFilter.allCases {
+            switch filter {
+            case .cuisine: XCTAssertEqual(context.cuisines, ["Italian"])
+            case .price: XCTAssertEqual(context.priceRanges, ["$$"])
+            case .area: XCTAssertEqual(context.locations, ["Ankeny"])
+            case .dietary: XCTAssertEqual(context.dietary, ["halal"])
+            case .rating: XCTAssertEqual(context.minRating, 4)
+            case .featured: XCTAssertTrue(context.isFeatured)
+            case .newOpenings: XCTAssertEqual(context.statuses, RestaurantsViewModel.newOpeningStatuses)
+            case .search: XCTAssertEqual(context.searchText, "grill")
+            case .openNow: XCTAssertTrue(context.openNow)
+            }
+        }
+
+        let deck = DiscoverViewModel.testing(mode: .restaurants, filter: context, lockMode: true)
+        XCTAssertEqual(deck.activeConstraints.count, vm.activeFilterCount)
+        XCTAssertTrue(deck.activeConstraints.allSatisfy { !$0.isRemovable })
+        let source = context.toSourceContext() ?? [:]
+        for key in ["dietary", "searchText", "statuses", "isFeatured"] {
+            XCTAssertNotNil(source[key], key)
+        }
+    }
 }

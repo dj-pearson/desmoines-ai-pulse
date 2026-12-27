@@ -19,7 +19,9 @@ import com.desmoines.aipulse.ui.screens.map.MapScreen
 import com.desmoines.aipulse.ui.screens.map.MapViewModel
 import com.desmoines.aipulse.ui.screens.profile.ProfileScreen
 import com.desmoines.aipulse.ui.screens.profile.ProfileViewModel
+import com.desmoines.aipulse.ui.screens.restaurants.LedgerSummaryViewModel
 import com.desmoines.aipulse.ui.screens.restaurants.RestaurantFilterSheet
+import com.desmoines.aipulse.ui.screens.restaurants.RestaurantsActions
 import com.desmoines.aipulse.ui.screens.restaurants.RestaurantsScreen
 import com.desmoines.aipulse.ui.screens.restaurants.RestaurantsViewModel
 import com.desmoines.aipulse.ui.screens.search.SearchScreen
@@ -138,21 +140,54 @@ internal fun NavGraphBuilder.addTabDestinations(
             viewModel.loadInitialData()
         }
 
+        val ledgerViewModel: LedgerSummaryViewModel = hiltViewModel()
+        val ledgerSummary by ledgerViewModel.summary.collectAsStateWithLifecycle()
+
+        // Runs again on coming back from sign-in or a restaurant's page.
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            viewModel.loadSaved()
+            ledgerViewModel.load()
+        }
+
+        androidx.compose.runtime.LaunchedEffect(state.requestSignIn) {
+            if (state.requestSignIn) {
+                viewModel.onSignInRequested()
+                navController.navigate(Route.Auth.route) { launchSingleTop = true }
+            }
+        }
+
+        // A /restaurants/dietary link names no diet: open the sheet to pick one.
+        androidx.compose.runtime.LaunchedEffect(state.openFilterSheet) {
+            if (state.openFilterSheet) {
+                showFilterSheet = true
+                viewModel.onFilterSheetOpened()
+            }
+        }
+
         RestaurantsScreen(
             state = state,
-            onNavigateToRestaurantDetail = { id ->
-                navController.navigate(Route.RestaurantDetail.createRoute(id))
-            },
-            onNavigateToSubscription = {
-                navController.navigate(Route.Subscription.route)
-            },
-            onShowFilters = { showFilterSheet = true },
-            onSortBySelected = { viewModel.setSortBy(it) },
-            onToggleOpenNow = { viewModel.toggleOpenNowOnly() },
-            onClearFilters = { viewModel.clearFilters() },
-            onRefresh = { viewModel.refresh() },
-            onLoadMore = { viewModel.loadMoreIfNeeded(state.restaurants.size - 1) },
-            onFavoriteClick = null, // Favorites wired in AND-024
+            actions = RestaurantsActions(
+                onOpenRestaurant = { id -> navController.navigate(Route.RestaurantDetail.createRoute(id)) },
+                onNavigateToSubscription = { navController.navigate(Route.Subscription.route) },
+                onShowFilters = { showFilterSheet = true },
+                onSearchTextChanged = viewModel::setSearchText,
+                onSortBySelected = viewModel::setSortBy,
+                onToggleOpenNow = viewModel::toggleOpenNowOnly,
+                onFiltersChanged = viewModel::setFilters,
+                onClearFilters = viewModel::clearFilters,
+                onRefresh = viewModel::refresh,
+                onRetry = viewModel::retry,
+                onLoadMore = viewModel::loadMoreIfNeeded,
+                onCheckMore = viewModel::startOpenNowFill,
+                onRetryDishes = viewModel::retryDishes,
+                onTick = viewModel::onTick,
+                onLocationRequested = viewModel::onLocationRequested,
+                onLocationPermissionResult = viewModel::onLocationPermissionResult,
+                onToggleSaved = viewModel::toggleSaved,
+                onSaveNoticeShown = viewModel::onSaveNoticeShown,
+                onOpenLedger = { navController.navigate(Route.RestaurantLedger.route) { launchSingleTop = true } },
+            ),
+            ledgerSummary = ledgerSummary,
             scrollToTopTrigger = scrollToTopTrigger,
         )
 
@@ -163,12 +198,11 @@ internal fun NavGraphBuilder.addTabDestinations(
 
         if (showFilterSheet) {
             RestaurantFilterSheet(
-                availableCuisines = state.availableCuisines,
-                selectedCuisines = state.selectedCuisines,
-                selectedPriceRanges = state.selectedPriceRanges,
-                onToggleCuisine = { viewModel.toggleCuisine(it) },
-                onTogglePriceRange = { viewModel.togglePriceRange(it) },
-                onClearFilters = { viewModel.clearFilters() },
+                filters = state.filters,
+                cuisines = state.cuisines,
+                onFiltersChanged = viewModel::setFilters,
+                onRetryCuisines = viewModel::loadCuisines,
+                onClearFilters = viewModel::clearFilters,
                 onDismiss = { showFilterSheet = false },
             )
         }

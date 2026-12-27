@@ -85,7 +85,7 @@ enum SwipeItem: Identifiable, Hashable {
             if e.isFree { out.append("Free") }
             return out
         case .restaurant(let r):
-            return r.openStatus().line.map { [$0] } ?? []
+            return r.hoursLine().map { [$0] } ?? []
         }
     }
 
@@ -145,6 +145,13 @@ struct DiscoverFilterContext: Equatable {
     var priceRanges: [String] = []
     var minRating: Double = 0
     var openNow: Bool = false
+    /// The rest of the Dining screen's filters. "Swipe these" dropped them, so
+    /// someone who had filtered to Halal was dealt steakhouses.
+    var dietary: [String] = []
+    var searchText: String = ""
+    /// Lifecycle statuses, set by "New & coming soon".
+    var statuses: [String] = []
+    var isFeatured: Bool = false
 
     var eventCategory: EventCategory? = nil
     var datePreset: DateFilterPreset? = nil
@@ -153,6 +160,7 @@ struct DiscoverFilterContext: Equatable {
     var isEmpty: Bool {
         cuisines.isEmpty && locations.isEmpty && priceRanges.isEmpty &&
         minRating == 0 && !openNow &&
+        dietary.isEmpty && searchText.isEmpty && statuses.isEmpty && !isFeatured &&
         eventCategory == nil && datePreset == nil && !freeOnly
     }
 
@@ -168,6 +176,10 @@ struct DiscoverFilterContext: Equatable {
         if openNow { ctx["openNow"] = ["true"] }
         if freeOnly { ctx["freeOnly"] = ["true"] }
         if minRating > 0 { ctx["minRating"] = [String(minRating)] }
+        if !dietary.isEmpty { ctx["dietary"] = dietary }
+        if !searchText.isEmpty { ctx["searchText"] = [searchText] }
+        if !statuses.isEmpty { ctx["statuses"] = statuses }
+        if isFeatured { ctx["isFeatured"] = ["true"] }
         return ctx.isEmpty ? nil : ctx
     }
 }
@@ -184,6 +196,25 @@ enum FilterConstraint: Hashable {
     case datePreset
     case openNow
     case freeOnly
+    case minRating
+    case dietary(String)
+    case search
+    case statuses
+    case featured
+}
+
+/// Chip text for restaurant filters, shared by the Dining list and the deck.
+enum RestaurantFilterLabel {
+    static let newOpenings = "New & coming soon"
+    /// Only sponsored rows are featured now (IOS-DD-RESTAURANTS-08).
+    static let sponsored = "Sponsored"
+
+    /// "4★+" or "4.5★+".
+    static func rating(_ r: Double) -> String {
+        r.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(r))★+" : String(format: "%.1f★+", r)
+    }
+
+    static func dietary(_ key: String) -> String { key.capitalized }
 }
 
 /// A filter chip: what it says, whether "More like this" put it there, and
@@ -566,6 +597,12 @@ final class DiscoverViewModel {
         if let preset = filter.datePreset { add(.datePreset, preset.rawValue, "calendar") }
         if filter.openNow { add(.openNow, "Open Now", "clock.fill") }
         if filter.freeOnly { add(.freeOnly, "Free", "ticket") }
+        // The Dining screen's labels, so the deck reads as the same list.
+        if !filter.searchText.isEmpty { add(.search, "\"\(filter.searchText)\"", "magnifyingglass") }
+        if !filter.statuses.isEmpty { add(.statuses, RestaurantFilterLabel.newOpenings, "sparkles") }
+        if filter.isFeatured { add(.featured, RestaurantFilterLabel.sponsored, "megaphone") }
+        if filter.minRating > 0 { add(.minRating, RestaurantFilterLabel.rating(filter.minRating), "star.fill") }
+        for d in filter.dietary { add(.dietary(d), RestaurantFilterLabel.dietary(d), "leaf.fill") }
         return out
     }
 
@@ -580,6 +617,11 @@ final class DiscoverViewModel {
         case .datePreset: return filter.datePreset != baseFilter.datePreset
         case .openNow: return filter.openNow != baseFilter.openNow
         case .freeOnly: return filter.freeOnly != baseFilter.freeOnly
+        case .minRating: return filter.minRating != baseFilter.minRating
+        case .dietary(let v): return !baseFilter.dietary.contains(v)
+        case .search: return filter.searchText != baseFilter.searchText
+        case .statuses: return filter.statuses != baseFilter.statuses
+        case .featured: return filter.isFeatured != baseFilter.isFeatured
         }
     }
 
@@ -605,6 +647,16 @@ final class DiscoverViewModel {
             f.openNow = baseFilter.openNow
         case .freeOnly:
             f.freeOnly = baseFilter.freeOnly
+        case .minRating:
+            f.minRating = baseFilter.minRating
+        case .dietary(let v):
+            f.dietary.removeAll { $0 == v }
+        case .search:
+            f.searchText = baseFilter.searchText
+        case .statuses:
+            f.statuses = baseFilter.statuses
+        case .featured:
+            f.isFeatured = baseFilter.isFeatured
         }
         boostRevert = nil
         await updateFilter(f)
@@ -883,6 +935,10 @@ final class DiscoverViewModel {
         query.locations = filter.locations.isEmpty ? nil : filter.locations
         query.priceRanges = filter.priceRanges.isEmpty ? nil : filter.priceRanges
         query.minRating = filter.minRating > 0 ? filter.minRating : nil
+        query.dietary = filter.dietary.isEmpty ? nil : filter.dietary
+        query.searchText = filter.searchText.isEmpty ? nil : filter.searchText
+        query.statuses = filter.statuses.isEmpty ? nil : filter.statuses
+        query.isFeatured = filter.isFeatured ? true : nil
         query.sortBy = .popularity
         query.limit = pageSize
         query.offset = restaurantOffset
