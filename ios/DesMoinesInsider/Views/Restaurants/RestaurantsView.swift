@@ -3,6 +3,7 @@ import SwiftUI
 /// Restaurants listing with smart presets, inline filter pills, and sorting.
 struct RestaurantsView: View {
     @State private var viewModel = RestaurantsViewModel()
+    @State private var ledger = RestaurantLedgerViewModel()
     @State private var toast: ToastMessage?
     @State private var showScrollToTop = false
     @State private var showDiscover = false
@@ -20,6 +21,10 @@ struct RestaurantsView: View {
 
                         // Smart Presets — one-tap filter combos
                         RestaurantSmartPresets(viewModel: viewModel)
+
+                        if viewModel.searchText.isEmpty {
+                            RestaurantLedgerLink(viewModel: ledger)
+                        }
 
                         // No ad above the results: Dining opened on an ad before
                         // any restaurant. The in-feed slots below remain
@@ -211,6 +216,7 @@ struct RestaurantsView: View {
                 await viewModel.loadInitialData()
             }
             .modifier(DiningUpdates(viewModel: viewModel))
+            .modifier(RestaurantLedgerRoute(viewModel: ledger))
             .onChange(of: deepLink.pendingRestaurantLink) { _, _ in
                 applyPendingLink()
             }

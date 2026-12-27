@@ -605,6 +605,25 @@ actor RestaurantsService {
         }
     }
 
+    // MARK: - Openings and Closings
+
+    private struct LedgerParams: Encodable {
+        let p_days: Int
+    }
+
+    /// What was announced, opened and closed in the last year, in the
+    /// server's order. Throws a missing-function error (see
+    /// isMissingFunctionError) on a backend without `restaurant_ledger`.
+    func fetchLedger() async throws -> [LedgerEntry] {
+        try await withRetry { [self] in
+            let rows: [LedgerEntry.Lossy] = try await db()
+                .rpc("restaurant_ledger", params: LedgerParams(p_days: 365))
+                .execute()
+                .value
+            return rows.compactMap(\.entry)
+        }
+    }
+
     // MARK: - Report Closed
 
     private struct ClosureReportParams: Encodable {
@@ -703,3 +722,10 @@ protocol RestaurantDetailProviding: Sendable {
 }
 
 extension RestaurantsService: RestaurantDetailProviding {}
+
+/// What the openings and closings list needs.
+protocol RestaurantLedgerProviding: Sendable {
+    func fetchLedger() async throws -> [LedgerEntry]
+}
+
+extension RestaurantsService: RestaurantLedgerProviding {}

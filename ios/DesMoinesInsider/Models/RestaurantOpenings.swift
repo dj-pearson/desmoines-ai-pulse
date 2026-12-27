@@ -18,6 +18,7 @@ enum RestaurantOpenings {
     private static let isoDay = formatter("yyyy-MM-dd")
     private static let shortDay = formatter("MMM d")
     private static let longDay = formatter("MMM d, yyyy")
+    private static let month = formatter("MMMM yyyy")
 
     /// The Des Moines day an opening_date names, as "yyyy-MM-dd". A bare date
     /// is taken as written; only a full timestamp is converted.
@@ -26,6 +27,20 @@ enum RestaurantOpenings {
         let head = String(value.prefix(10))
         if value.count > 10, let instant = DateParser.parse(value) { return isoDay.string(from: instant) }
         return isoDay.date(from: head) == nil ? nil : head
+    }
+
+    /// "Oct 12", or "Oct 12, 2027" outside the current Des Moines year. Nil
+    /// for anything that is not a date.
+    static func dayText(_ raw: String?, at date: Date) -> String? {
+        guard let day = openingDay(raw), let parsed = isoDay.date(from: day) else { return nil }
+        let sameYear = day.prefix(4) == isoDay.string(from: date).prefix(4)
+        return (sameYear ? shortDay : longDay).string(from: parsed)
+    }
+
+    /// "December 2026" for a day, for month headings.
+    static func monthText(_ raw: String?) -> String? {
+        guard let day = openingDay(raw), let parsed = isoDay.date(from: day) else { return nil }
+        return month.string(from: parsed)
     }
 
     /// The first four-digit year in "Summer 2025" or "late 2026".
@@ -46,9 +61,7 @@ enum RestaurantOpenings {
 
     static func label(openingDate: String?, timeframe: String?, at date: Date) -> String {
         let stale = isStale(openingDate: openingDate, timeframe: timeframe, at: date)
-        if let day = openingDay(openingDate), let parsed = isoDay.date(from: day) {
-            let sameYear = day.prefix(4) == isoDay.string(from: date).prefix(4)
-            let shown = (sameYear ? shortDay : longDay).string(from: parsed)
+        if let shown = dayText(openingDate, at: date) {
             return stale ? "Announced for \(shown), not confirmed" : "Opens \(shown)"
         }
         if let timeframe = timeframe?.trimmingCharacters(in: .whitespacesAndNewlines), !timeframe.isEmpty {
