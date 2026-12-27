@@ -411,10 +411,13 @@ struct SettingsView: View {
                 Label("Personalized Suggestions", systemImage: "sparkles")
             }
             .disabled(personalization.enabled == nil)
+
+            TasteSignalsLink(editInterests: { dismiss() })
         } footer: {
             Text("Rank For You from the events you swipe and save. When off, you see what's trending. Also controllable on the website.")
         }
         .task { await personalization.load() }
+        .task { await TasteSignalsService.shared.checkAvailability() }
 
         Section {
             Button {

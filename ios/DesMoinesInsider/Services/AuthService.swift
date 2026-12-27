@@ -441,6 +441,7 @@ final class AuthService {
         ConsentService.shared.emailConsent = false
         ForYouService.shared.reset()
         FinishSetupService.shared.reset()
+        TasteSignalsService.shared.reset()
         // Spotlight + QueryCache are actor-isolated; fire-and-forget detached tasks.
         Task.detached {
             await SpotlightService.shared.removeAllItems()
