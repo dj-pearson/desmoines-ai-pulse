@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { CheckCircle2, CircleAlert, LogOut } from "lucide-react";
+import { SignedInDevices } from "@/components/account/SignedInDevices";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
 import { useMFAFactors } from "@/hooks/useMFA";
+import { useRefreshMySessions } from "@/hooks/useMySessions";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { handleError } from "@/lib/errorHandler";
@@ -59,14 +61,13 @@ function jumpTo(id: string) {
  * A security checkup built only from what the client already knows (account
  * plan bet 4, WP5 item 2).
  *
- * Every line is read from the signed-in user object or one listFactors() call,
- * so nothing here depends on a table production doesn't have. It replaces the
- * "Active sessions" panel, which read user_sessions and two RPCs that don't
- * exist and showed "Failed to Load Sessions" on every visit. A real device list
- * needs an edge function over auth.sessions (deferred D11); until then the
- * honest control is "Sign out of other devices", which GoTrue does for real.
+ * Every line is read from the signed-in user object or one listFactors() call.
+ * The device list is SignedInDevices, over auth.sessions through
+ * list_my_sessions(); it hides itself where that function isn't deployed, and
+ * "Sign out of other devices" goes through GoTrue and works either way.
  */
 export function SecurityCheckup() {
+  const refreshSessions = useRefreshMySessions();
   const { user, resendVerification } = useAuth();
   const { toast } = useToast();
   const { summary, isLoading: factorsLoading, isError: factorsError, refetch } = useMFAFactors();
@@ -86,6 +87,7 @@ export function SecurityCheckup() {
     try {
       const { error } = await supabase.auth.signOut({ scope: "others" });
       if (error) throw error;
+      void refreshSessions();
       toast({
         title: "Other devices signed out",
         description: "Every other browser and app now has to sign in again. This one stays signed in.",
@@ -153,7 +155,7 @@ export function SecurityCheckup() {
         <CardDescription>What protects this account right now, and how to fix what doesn't.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <ul className="divide-y">
+        <ul className="divide-y divide-border">
           <CheckRow
             ok={emailConfirmed}
             label={emailConfirmed ? "Email confirmed" : "Email not confirmed"}
@@ -198,6 +200,8 @@ export function SecurityCheckup() {
             }
           />
         </ul>
+
+        <SignedInDevices />
 
         <div className="flex flex-col gap-3 rounded-lg bg-muted p-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm">
