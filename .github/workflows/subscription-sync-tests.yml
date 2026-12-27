@@ -820,6 +820,9 @@ jobs:
       # support-chat is anon-callable; these caps are what bound one request's
       # input tokens.
       - run: deno test supabase/functions/support-chat/history.test.ts
+      # Support replies are emailed, a failed email is reported, a signed-out
+      # person is asked for an address, and the thread policies hold.
+      - run: deno test --allow-read --allow-env supabase/functions/_tests/support-replies.test.ts
       # The Ticketmaster scraper keeps source_url the real page and puts the
       # affiliate redirect in affiliate_url (plan WP6).
       - run: deno test supabase/functions/scrape-ticketmaster-events/links.test.ts

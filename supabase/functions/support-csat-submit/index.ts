@@ -15,6 +15,7 @@ import { checkRateLimitPersistent, addRateLimitHeaders } from "../_shared/rateLi
 import { createAgentTask } from "../_shared/agentTasks.ts";
 import { writeAgentAudit } from "../_shared/auditLog.ts";
 import { serviceKey } from "../_shared/supabaseKeys.ts";
+import { addLateComment } from "./lateComment.ts";
 
 const AGENT_KEY = "csat-agent";
 const LOW_CSAT = 2; // ≤ this re-escalates
@@ -69,15 +70,22 @@ Deno.serve(async (req) => {
     return j({ error: "Not authorized to rate this ticket" }, 403, corsHeaders);
   }
 
-  if (ticket.csat_score != null) return j({ ok: true, alreadyRated: true }, 200, corsHeaders);
+  if (ticket.csat_score != null) {
+    if (!comment) return j({ ok: true, alreadyRated: true }, 200, corsHeaders);
+    const late = await addLateComment(supabase, ticketId, comment);
+    if (late === "failed") return j({ error: "Your comment was not saved. Please try again." }, 500, corsHeaders);
+    return j({ ok: true, alreadyRated: true, commentSaved: late === "saved" }, 200, corsHeaders);
+  }
 
-  await supabase.from("support_csat").insert({
+  const { error: csatError } = await supabase.from("support_csat").insert({
     ticket_id: ticketId,
     score,
     comment,
     channel: ticket.channel,
     resolved_by: ticket.resolved_by ?? null,
   });
+  // Before the ticket is marked rated, or a failed save could not be retried.
+  if (csatError) return j({ error: "Your rating was not saved. Please try again." }, 500, corsHeaders);
   await supabase.from("support_tickets").update({ csat_score: score, updated_at: new Date().toISOString() }).eq("id", ticketId);
   await writeAgentAudit(supabase, { agentKey: AGENT_KEY, actionType: "csat_recorded", targetRef: `support_tickets:${ticketId}`, after: { score, resolvedBy: ticket.resolved_by } });
 
