@@ -6,6 +6,7 @@ import com.desmoines.aipulse.data.model.Attraction
 import com.desmoines.aipulse.data.remote.AttractionsQuery
 import com.desmoines.aipulse.data.remote.AttractionsRemoteDataSource
 import com.desmoines.aipulse.data.remote.AttractionsResponse
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.suspendRunCatching
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,7 +38,7 @@ class AttractionsRepositoryImpl @Inject constructor(
                 cacheManager.cacheAttractions(cacheKey, response.attractions)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchAttractions failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchAttractions failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             val stale = cacheManager.getCachedAttractions(cacheKey, allowStale = true)
                 ?: throw error
             AttractionsResponse(attractions = stale, totalCount = stale.size, hasMore = false)
@@ -53,7 +54,7 @@ class AttractionsRepositoryImpl @Inject constructor(
             remoteDataSource.fetchAttraction(id).also { attraction ->
                 cacheManager.cacheAttractions(CacheManager.attractionsKey("single", id), listOf(attraction))
             }
-        }.onFailure { AppLogger.network.error("fetchAttraction($id) failed: ${it.message}", it) }
+        }.onFailure { AppLogger.network.error("fetchAttraction($id) failed: ${SafeErrorText.describe(it)}", it) }
     }
 
     override suspend fun fetchNearbyAttractions(
@@ -72,7 +73,7 @@ class AttractionsRepositoryImpl @Inject constructor(
                 cacheManager.cacheAttractions(cacheKey, attractions)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchNearbyAttractions failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchNearbyAttractions failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cacheManager.getCachedAttractions(cacheKey, allowStale = true) ?: throw error
         }
     }

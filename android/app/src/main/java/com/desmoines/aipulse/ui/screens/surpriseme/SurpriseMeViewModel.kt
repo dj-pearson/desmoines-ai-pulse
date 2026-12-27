@@ -9,9 +9,9 @@ import com.desmoines.aipulse.data.remote.BillingService
 import com.desmoines.aipulse.data.remote.FavoritesException
 import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.data.repository.FavoritesRepository
-import com.desmoines.aipulse.data.repository.SurpriseMeException
 import com.desmoines.aipulse.data.repository.SurpriseMeRepository
 import com.desmoines.aipulse.util.SoftPaywallService
+import com.desmoines.aipulse.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,8 +78,7 @@ class SurpriseMeViewModel @Inject constructor(
                         it.copy(
                             isRolling = false,
                             pick = null,
-                            errorMessage = (error as? SurpriseMeException)?.message
-                                ?: "Couldn't roll a pick. Check your connection and try again.",
+                            errorMessage = error.userMessage("Couldn't roll a pick. Try again."),
                         )
                     }
                 }

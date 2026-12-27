@@ -18,6 +18,7 @@ import com.desmoines.aipulse.util.EventReminderTiming
 import com.desmoines.aipulse.util.EventShareText
 import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.LocationService
+import com.desmoines.aipulse.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,7 +77,7 @@ class EventDetailViewModel @Inject constructor(
                     loadRelatedEvents(event.id, event.category)
                 }
                 .onFailure { error ->
-                    _errorMessage.value = error.message
+                    _errorMessage.value = error.userMessage("Couldn't load this event. Try again in a moment.")
                 }
 
             _isLoading.value = false
@@ -135,7 +136,7 @@ class EventDetailViewModel @Inject constructor(
                 tier = billingService.currentTier.value,
             )
                 .onSuccess { _isFavorited.value = it }
-                .onFailure { _favoriteError.value = it.message }
+                .onFailure { _favoriteError.value = it.userMessage("Couldn't update your saved events. Try again.") }
         }
     }
 

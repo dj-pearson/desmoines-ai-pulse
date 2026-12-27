@@ -13,6 +13,7 @@ import com.desmoines.aipulse.util.AnalyticsService
 import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.util.ConsentService
 import com.desmoines.aipulse.util.NetworkMonitor
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.suspendRunCatching
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
@@ -176,7 +177,7 @@ class AdTrackingService @Inject constructor(
                     )
                     else -> Unit
                 }
-            }.onFailure { AppLogger.network.warning("ad event flush failed: ${it.message}") }.isSuccess
+            }.onFailure { AppLogger.network.warning("ad event flush failed: ${SafeErrorText.describe(it)}") }.isSuccess
             if (!sent) remaining.add(event)
         }
         saveQueue(remaining)

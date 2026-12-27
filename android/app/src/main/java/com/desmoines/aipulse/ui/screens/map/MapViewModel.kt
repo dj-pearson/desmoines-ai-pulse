@@ -13,6 +13,7 @@ import com.desmoines.aipulse.data.repository.AttractionsRepository
 import com.desmoines.aipulse.data.repository.EventsRepository
 import com.desmoines.aipulse.data.repository.RestaurantsRepository
 import com.desmoines.aipulse.util.Config
+import com.desmoines.aipulse.util.SafeErrorText
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -234,7 +235,7 @@ class MapViewModel @Inject constructor(
                 currentLongitude = location.longitude
                 _cameraPosition.value = CameraPosition.fromLatLngZoom(location, 13f)
             } catch (e: Exception) {
-                AppLogger.ui.debug("Location unavailable, using Des Moines default: ${e.message}")
+                AppLogger.ui.debug("Location unavailable, using Des Moines default: ${SafeErrorText.describe(e)}")
                 currentLatitude = Config.DEFAULT_LATITUDE
                 currentLongitude = Config.DEFAULT_LONGITUDE
             }

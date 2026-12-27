@@ -15,7 +15,9 @@ import com.desmoines.aipulse.util.FetchGeneration
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.PaginationGuard
 import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.onReconnect
+import com.desmoines.aipulse.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -307,9 +309,9 @@ class RestaurantsViewModel @Inject constructor(
             // Surface this page to on-device system search (ANDP-070).
         }.onFailure { error ->
             if (!restaurantsFetch.isCurrent(token)) return@onFailure
-            AppLogger.ui.error("fetchRestaurants failed: ${error.message}", error)
+            AppLogger.ui.error("fetchRestaurants failed: ${SafeErrorText.describe(error)}", error)
             if (_restaurants.value.isEmpty()) {
-                _errorMessage.value = error.localizedMessage ?: "Failed to load restaurants"
+                _errorMessage.value = error.userMessage("Couldn't load restaurants. Try again in a moment.")
             }
         }
 
@@ -341,7 +343,7 @@ class RestaurantsViewModel @Inject constructor(
         restaurantsRepository.fetchAvailableCuisines().onSuccess { cuisines ->
             _availableCuisines.value = cuisines
         }.onFailure {
-            AppLogger.ui.error("loadCuisines failed: ${it.message}", it)
+            AppLogger.ui.error("loadCuisines failed: ${SafeErrorText.describe(it)}", it)
             _availableCuisines.value = emptyList()
         }
     }

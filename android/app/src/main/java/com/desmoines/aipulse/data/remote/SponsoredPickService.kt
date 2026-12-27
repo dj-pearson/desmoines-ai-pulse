@@ -3,6 +3,7 @@ package com.desmoines.aipulse.data.remote
 import com.desmoines.aipulse.data.model.SponsoredPick
 import com.desmoines.aipulse.data.model.SponsoredPickResponse
 import com.desmoines.aipulse.util.AppLogger
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.suspendRunCatching
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.functions.functions
@@ -47,7 +48,7 @@ class SponsoredPickService @Inject constructor(
             json.decodeFromString(SponsoredPickResponse.serializer(), response.bodyAsText())
                 .pick
                 ?.takeIf { it.isRenderable }
-        }.onFailure { AppLogger.network.warning("get-sponsored-pick failed: ${it.message}") }
+        }.onFailure { AppLogger.network.warning("get-sponsored-pick failed: ${SafeErrorText.describe(it)}") }
             .getOrNull()
     }
 }

@@ -103,7 +103,7 @@ class CrashReportingService(
             file.setLastModified(clock())
             enforceCap()
         } catch (error: Throwable) {
-            AppLogger.general.warning("CrashReportingService.capture failed: ${error.message}")
+            AppLogger.general.warning("CrashReportingService.capture failed: ${SafeErrorText.describe(error)}")
         }
     }
 

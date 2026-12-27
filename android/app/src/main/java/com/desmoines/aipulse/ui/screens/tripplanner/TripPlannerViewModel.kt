@@ -14,6 +14,7 @@ import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.data.repository.TripPlannerRepository
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.SoftPaywallService
+import com.desmoines.aipulse.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -193,8 +194,7 @@ class TripPlannerViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isGenerating = false,
-                            errorMessage = error.message
-                                ?: "Couldn't build your itinerary. Try again.",
+                            errorMessage = error.userMessage("Couldn't build your itinerary. Try again."),
                             navigateToSubscription = it.navigateToSubscription ||
                                 serverError?.code == "upgrade_required",
                         )

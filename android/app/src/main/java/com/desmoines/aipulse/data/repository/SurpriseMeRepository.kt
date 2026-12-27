@@ -3,6 +3,8 @@ package com.desmoines.aipulse.data.repository
 import com.desmoines.aipulse.data.model.SurprisePick
 import com.desmoines.aipulse.data.remote.SurpriseMeRemoteDataSource
 import com.desmoines.aipulse.util.AppLogger
+import com.desmoines.aipulse.util.SafeErrorText
+import com.desmoines.aipulse.util.UserFacingError
 import com.desmoines.aipulse.util.suspendRunCatching
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -28,9 +30,9 @@ class SurpriseMeRepositoryImpl @Inject constructor(
 
     override suspend fun track(pick: SurprisePick, outcome: String) {
         suspendRunCatching { remote.track(pick, outcome) }
-            .onFailure { AppLogger.network.warning("surprise track($outcome) failed: ${it.message}") }
+            .onFailure { AppLogger.network.warning("surprise track($outcome) failed: ${SafeErrorText.describe(it)}") }
     }
 }
 
 /** Carries a user-facing message for a failed roll. */
-class SurpriseMeException(message: String) : Exception(message)
+class SurpriseMeException(override val userMessage: String) : Exception(userMessage), UserFacingError

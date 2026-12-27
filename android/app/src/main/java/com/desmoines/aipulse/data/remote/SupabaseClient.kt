@@ -4,6 +4,7 @@ import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.BuildConfig
 import com.desmoines.aipulse.util.CertificatePinningService
 import com.desmoines.aipulse.util.Config
+import com.desmoines.aipulse.util.SafeErrorText
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.auth.FlowType
@@ -88,7 +89,7 @@ object SupabaseClientProvider {
                 AppLogger.network.info("Supabase client initialized successfully.")
             }
         } catch (e: Exception) {
-            AppLogger.network.error("Failed to create Supabase client: ${e.message}", e)
+            AppLogger.network.error("Failed to create Supabase client: ${SafeErrorText.describe(e)}", e)
             null
         }
     }

@@ -5,6 +5,7 @@ import com.desmoines.aipulse.data.model.Event
 import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.UserEventInteraction
 import com.desmoines.aipulse.data.model.UserRestaurantInteraction
+import com.desmoines.aipulse.util.UserFacingError
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Order
@@ -168,5 +169,8 @@ sealed class FavoritesException(message: String) : Exception(message) {
     data object NotConfigured : FavoritesException("Supabase is not configured.")
     data object NotAuthenticated : FavoritesException("Please sign in to save favorites.")
     data class LimitReached(val max: Int) :
-        FavoritesException("You've reached the limit of $max favorites. Upgrade to Insider for unlimited saves.")
+        FavoritesException("You've reached the limit of $max favorites. Upgrade to Insider for unlimited saves."),
+        UserFacingError {
+        override val userMessage: String get() = message.orEmpty()
+    }
 }

@@ -3,7 +3,9 @@ package com.desmoines.aipulse.data.repository
 import com.desmoines.aipulse.data.model.LatLng
 import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.util.ConsentService
+import com.desmoines.aipulse.util.SafeErrorText
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.functions.functions
 import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.KSerializer
@@ -185,14 +187,15 @@ class AskPulseRepositoryImpl @Inject constructor(
                 }
             }
         } catch (error: Exception) {
-            AppLogger.network.warning("discover-chat failed: ${error.message}")
+            AppLogger.network.warning("discover-chat failed: ${SafeErrorText.describe(error)}")
             if (isQuotaError(error)) Result.failure(QuotaExceededException()) else Result.failure(error)
         }
     }
 
-    /** Some Supabase/Ktor configs throw on non-2xx — detect 429 from the message. */
+    /** supabase-kt throws on a non-2xx, with the function's body in `error`. */
     private fun isQuotaError(error: Throwable): Boolean {
-        val message = (error.message ?: "").lowercase()
-        return "429" in message || "limit reached" in message || "too many" in message
+        if (error !is RestException) return false
+        val said = error.error.lowercase()
+        return error.statusCode == 429 || "limit reached" in said || "too many" in said
     }
 }

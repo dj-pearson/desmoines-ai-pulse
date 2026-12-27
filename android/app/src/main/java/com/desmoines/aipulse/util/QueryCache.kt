@@ -54,7 +54,7 @@ class QueryCache(
             file.setLastModified(clock())
             enforceBudget()
         } catch (error: Throwable) {
-            AppLogger.cache.warning("QueryCache.set failed for '$key': ${error.message}")
+            AppLogger.cache.warning("QueryCache.set failed for '$key': ${SafeErrorText.describe(error)}")
         }
     }
 
@@ -79,7 +79,7 @@ class QueryCache(
             json.decodeFromString(serializer, envelope.payload)
         } catch (error: Throwable) {
             // Corrupt or unreadable entry — drop it, never crash the caller.
-            AppLogger.cache.warning("QueryCache.get failed for '$key': ${error.message}")
+            AppLogger.cache.warning("QueryCache.get failed for '$key': ${SafeErrorText.describe(error)}")
             file.delete()
             null
         }

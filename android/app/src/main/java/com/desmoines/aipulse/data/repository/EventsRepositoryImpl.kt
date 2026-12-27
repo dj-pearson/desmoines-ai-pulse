@@ -7,6 +7,7 @@ import com.desmoines.aipulse.data.model.Event
 import com.desmoines.aipulse.data.remote.EventsQuery
 import com.desmoines.aipulse.data.remote.EventsRemoteDataSource
 import com.desmoines.aipulse.data.remote.EventsResponse
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.suspendRunCatching
 import com.desmoines.aipulse.util.EventSeriesDef
 import com.desmoines.aipulse.util.SeriesEventRow
@@ -40,7 +41,7 @@ class EventsRepositoryImpl @Inject constructor(
                 cacheManager.cacheEvents(cacheKey, response.events, totalCount = response.totalCount)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchEvents failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchEvents failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             val stale = cacheManager.getCachedEventsPage(cacheKey, allowStale = true)
                 ?: throw error
             cachedEventsResponse(stale, query)
@@ -58,7 +59,7 @@ class EventsRepositoryImpl @Inject constructor(
                 cacheManager.cacheEvents(CacheManager.eventsKey("single", id), listOf(event))
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchEvent($id) failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchEvent($id) failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cacheManager.getCachedEvent(id, allowStale = true) ?: throw error
         }
     }
@@ -75,7 +76,7 @@ class EventsRepositoryImpl @Inject constructor(
                 cacheManager.cacheEvents(cacheKey, events)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchFeaturedEvents failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchFeaturedEvents failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cacheManager.getCachedEvents(cacheKey, allowStale = true) ?: throw error
         }
     }
@@ -96,7 +97,7 @@ class EventsRepositoryImpl @Inject constructor(
                 cacheManager.cacheEvents(cacheKey, events)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchRelatedEvents failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchRelatedEvents failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cacheManager.getCachedEvents(cacheKey, allowStale = true) ?: throw error
         }
     }
@@ -104,7 +105,7 @@ class EventsRepositoryImpl @Inject constructor(
     override suspend fun fetchSeriesRows(def: EventSeriesDef): Result<List<SeriesEventRow>> =
         suspendRunCatching { remoteDataSource.fetchSeriesRows(def) }
             .onFailure { error ->
-                AppLogger.network.error("fetchSeriesRows(${def.slug}) failed: ${error.message}", error)
+                AppLogger.network.error("fetchSeriesRows(${def.slug}) failed: ${SafeErrorText.describe(error)}", error)
             }
 
     override suspend fun fuzzySearchEvents(query: String, limit: Int): Result<List<Event>> {
@@ -119,7 +120,7 @@ class EventsRepositoryImpl @Inject constructor(
                 cacheManager.cacheEvents(cacheKey, events)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fuzzySearchEvents failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fuzzySearchEvents failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cacheManager.getCachedEvents(cacheKey, allowStale = true) ?: throw error
         }
     }
@@ -141,7 +142,7 @@ class EventsRepositoryImpl @Inject constructor(
                 cacheManager.cacheEvents(cacheKey, events)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchNearbyEvents failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchNearbyEvents failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cacheManager.getCachedEvents(cacheKey, allowStale = true) ?: throw error
         }
     }

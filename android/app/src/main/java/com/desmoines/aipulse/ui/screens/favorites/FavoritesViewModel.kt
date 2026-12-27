@@ -16,6 +16,7 @@ import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
 import com.desmoines.aipulse.util.onReconnect
+import com.desmoines.aipulse.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -165,7 +166,7 @@ class FavoritesViewModel @Inject constructor(
                 _favoriteRestaurantIds.value = state.favoriteRestaurantIds
             }.onFailure {
                 if (!favoritesFetch.isCurrent(token)) return@launch
-                _errorMessage.value = it.message
+                _errorMessage.value = it.userMessage(LOAD_FAILED_MESSAGE)
             }
 
             // Fetch full event objects and split into upcoming/past
@@ -181,7 +182,7 @@ class FavoritesViewModel @Inject constructor(
                 }
             }.onFailure {
                 if (!favoritesFetch.isCurrent(token)) return@launch
-                _errorMessage.value = it.message
+                _errorMessage.value = it.userMessage(LOAD_FAILED_MESSAGE)
             }
 
             // Fetch full restaurant objects
@@ -213,7 +214,7 @@ class FavoritesViewModel @Inject constructor(
                     _upcomingEvents.value = _upcomingEvents.value.filter { it.id != eventId }
                     _pastEvents.value = _pastEvents.value.filter { it.id != eventId }
                 }
-                .onFailure { _errorMessage.value = it.message }
+                .onFailure { _errorMessage.value = it.userMessage("Couldn't remove that. Try again.") }
         }
     }
 
@@ -227,7 +228,7 @@ class FavoritesViewModel @Inject constructor(
                     _favoriteRestaurantIds.value = _favoriteRestaurantIds.value - restaurantId
                     _favoriteRestaurants.value = _favoriteRestaurants.value.filter { it.id != restaurantId }
                 }
-                .onFailure { _errorMessage.value = it.message }
+                .onFailure { _errorMessage.value = it.userMessage("Couldn't remove that. Try again.") }
         }
     }
 
@@ -318,3 +319,5 @@ private data class FavoritesStateExtra(
     val favoriteRestaurantIds: Set<String>,
     val currentTier: SubscriptionTier,
 )
+
+private const val LOAD_FAILED_MESSAGE = "Couldn't load your saved items. Try again in a moment."

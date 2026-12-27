@@ -4,6 +4,7 @@ import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.RestaurantSortOption
 import com.desmoines.aipulse.util.Config
+import com.desmoines.aipulse.util.SafeErrorText
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
@@ -67,7 +68,7 @@ class RestaurantsRemoteDataSource @Inject constructor(
             try {
                 return fetchRestaurantsRotated(query)
             } catch (e: Exception) {
-                AppLogger.network.warning("Rotated RPC failed, falling back to direct query: ${e.message}")
+                AppLogger.network.warning("Rotated RPC failed, falling back to direct query: ${SafeErrorText.describe(e)}")
             }
         }
 
@@ -255,7 +256,7 @@ class RestaurantsRemoteDataSource @Inject constructor(
             val rpcResults = fetchNearbyRestaurantsViaRPC(latitude, longitude, radiusMiles, limit)
             if (rpcResults.isNotEmpty()) return rpcResults
         } catch (e: Exception) {
-            AppLogger.network.warning("Nearby restaurants RPC failed, falling back to table query: ${e.message}")
+            AppLogger.network.warning("Nearby restaurants RPC failed, falling back to table query: ${SafeErrorText.describe(e)}")
         }
 
         // Fallback: direct table query with client-side distance filtering

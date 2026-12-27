@@ -202,7 +202,7 @@ class PushNotificationService : FirebaseMessagingService() {
                     AppLogger.network.debug("FCM token obtained")
                 }
                 .addOnFailureListener { e ->
-                    AppLogger.network.error("Failed to get FCM token: ${e.message}")
+                    AppLogger.network.error("Failed to get FCM token: ${SafeErrorText.describe(e)}")
                 }
         }
 
@@ -226,7 +226,7 @@ class PushNotificationService : FirebaseMessagingService() {
 
                 AppLogger.network.debug("Device token synced to backend")
             } catch (e: Exception) {
-                AppLogger.network.error("Failed to sync device token: ${e.message}")
+                AppLogger.network.error("Failed to sync device token: ${SafeErrorText.describe(e)}")
             }
         }
 

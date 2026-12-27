@@ -22,8 +22,10 @@ import com.desmoines.aipulse.util.LocationService
 import com.desmoines.aipulse.util.PaginationGuard
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.SoftPaywallService
 import com.desmoines.aipulse.util.onReconnect
+import com.desmoines.aipulse.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -381,10 +383,10 @@ class EventsViewModel @Inject constructor(
             }
             .onFailure { error ->
                 if (!eventsFetch.isCurrent(token)) return@onFailure
-                AppLogger.ui.error("fetchEvents failed: ${error.message}", error)
+                AppLogger.ui.error("fetchEvents failed: ${SafeErrorText.describe(error)}", error)
                 // If offline and we have cached data, don't overwrite with an error
                 if (_events.value.isEmpty()) {
-                    _errorMessage.value = error.message ?: "Failed to load events"
+                    _errorMessage.value = error.userMessage("Couldn't load events. Try again in a moment.")
                 }
             }
 
@@ -405,7 +407,7 @@ class EventsViewModel @Inject constructor(
                 _featuredEvents.value = featured
             }
             .onFailure { error ->
-                AppLogger.ui.error("fetchFeaturedEvents failed: ${error.message}", error)
+                AppLogger.ui.error("fetchFeaturedEvents failed: ${SafeErrorText.describe(error)}", error)
                 // Keep existing cached featured events on failure
             }
     }
@@ -424,7 +426,7 @@ class EventsViewModel @Inject constructor(
         ).onSuccess { response ->
             _restaurants.value = response.restaurants
         }.onFailure { error ->
-            AppLogger.ui.error("fetchPopularRestaurants failed: ${error.message}", error)
+            AppLogger.ui.error("fetchPopularRestaurants failed: ${SafeErrorText.describe(error)}", error)
         }
     }
 

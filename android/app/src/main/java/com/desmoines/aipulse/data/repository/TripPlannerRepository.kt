@@ -5,6 +5,8 @@ import com.desmoines.aipulse.data.model.TripPlanItem
 import com.desmoines.aipulse.data.remote.TripPlannerRemoteDataSource
 import com.desmoines.aipulse.data.remote.TripPreferences
 import com.desmoines.aipulse.util.AppLogger
+import com.desmoines.aipulse.util.SafeErrorText
+import com.desmoines.aipulse.util.UserFacingError
 import com.desmoines.aipulse.util.suspendRunCatching
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -73,7 +75,7 @@ class TripPlannerRepositoryImpl @Inject constructor(
         if (userId == null) return 0
         return suspendRunCatching { remote.monthlyTripCount(userId) }
             .reportingStorage()
-            .onFailure { AppLogger.network.warning("monthlyTripCount failed: ${it.message}") }
+            .onFailure { AppLogger.network.warning("monthlyTripCount failed: ${SafeErrorText.describe(it)}") }
             .getOrDefault(0)
     }
 
@@ -96,9 +98,9 @@ class TripPlannerRepositoryImpl @Inject constructor(
 
     override suspend fun persistOrder(items: List<TripPlanItem>): Boolean =
         suspendRunCatching { remote.persistOrder(items) }
-            .onFailure { AppLogger.network.warning("persistOrder failed: ${it.message}") }
+            .onFailure { AppLogger.network.warning("persistOrder failed: ${SafeErrorText.describe(it)}") }
             .getOrDefault(false)
 }
 
 /** Carries the server's user-facing error message for a failed generation. */
-class TripPlannerException(message: String) : Exception(message)
+class TripPlannerException(override val userMessage: String) : Exception(userMessage), UserFacingError

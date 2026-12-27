@@ -6,6 +6,7 @@ import com.desmoines.aipulse.util.Config
 import com.desmoines.aipulse.util.EventSeries
 import com.desmoines.aipulse.util.EventSeriesDef
 import com.desmoines.aipulse.util.EventSlug
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.SeriesEventRow
 import com.desmoines.aipulse.util.SeriesEventRows
 import com.desmoines.aipulse.util.KidsEventsFilter
@@ -342,7 +343,7 @@ class EventsRemoteDataSource @Inject constructor(
             val rpcResults = fetchNearbyEventsViaRPC(latitude, longitude, radiusMiles, limit)
             if (rpcResults.isNotEmpty()) return rpcResults
         } catch (e: Exception) {
-            AppLogger.network.warning("Nearby events RPC failed, falling back to table query: ${e.message}")
+            AppLogger.network.warning("Nearby events RPC failed, falling back to table query: ${SafeErrorText.describe(e)}")
         }
 
         // Fallback: direct table query with client-side distance filtering

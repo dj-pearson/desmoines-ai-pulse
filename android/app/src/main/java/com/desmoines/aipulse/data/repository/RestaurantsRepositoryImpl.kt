@@ -6,6 +6,7 @@ import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.remote.RestaurantsQuery
 import com.desmoines.aipulse.data.remote.RestaurantsRemoteDataSource
 import com.desmoines.aipulse.data.remote.RestaurantsResponse
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.suspendRunCatching
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -38,7 +39,7 @@ class RestaurantsRepositoryImpl @Inject constructor(
                 cacheManager.cacheRestaurants(cacheKey, response.restaurants)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchRestaurants failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchRestaurants failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             val stale = cacheManager.getCachedRestaurants(cacheKey, allowStale = true)
                 ?: throw error
             RestaurantsResponse(restaurants = stale, totalCount = stale.size, hasMore = false)
@@ -54,7 +55,7 @@ class RestaurantsRepositoryImpl @Inject constructor(
             remoteDataSource.fetchRestaurant(id).also { restaurant ->
                 cacheManager.cacheRestaurants(CacheManager.restaurantsKey("single", id), listOf(restaurant))
             }
-        }.onFailure { AppLogger.network.error("fetchRestaurant($id) failed: ${it.message}", it) }
+        }.onFailure { AppLogger.network.error("fetchRestaurant($id) failed: ${SafeErrorText.describe(it)}", it) }
     }
 
     override suspend fun fuzzySearchRestaurants(query: String, limit: Int): Result<List<Restaurant>> {
@@ -69,7 +70,7 @@ class RestaurantsRepositoryImpl @Inject constructor(
                 cacheManager.cacheRestaurants(cacheKey, restaurants)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fuzzySearchRestaurants failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fuzzySearchRestaurants failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cacheManager.getCachedRestaurants(cacheKey, allowStale = true) ?: throw error
         }
     }
@@ -91,7 +92,7 @@ class RestaurantsRepositoryImpl @Inject constructor(
                 cacheManager.cacheRestaurants(cacheKey, restaurants)
             }
         }.recoverCatching { error ->
-            AppLogger.network.error("fetchNearbyRestaurants failed, trying stale cache: ${error.message}", error)
+            AppLogger.network.error("fetchNearbyRestaurants failed, trying stale cache: ${SafeErrorText.describe(error)}", error)
             cacheManager.getCachedRestaurants(cacheKey, allowStale = true) ?: throw error
         }
     }
@@ -100,6 +101,6 @@ class RestaurantsRepositoryImpl @Inject constructor(
         // Cuisines are a simple list, cache with a fixed key
         return suspendRunCatching {
             remoteDataSource.fetchAvailableCuisines()
-        }.onFailure { AppLogger.network.error("fetchAvailableCuisines failed: ${it.message}", it) }
+        }.onFailure { AppLogger.network.error("fetchAvailableCuisines failed: ${SafeErrorText.describe(it)}", it) }
     }
 }

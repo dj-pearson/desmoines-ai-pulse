@@ -2,6 +2,7 @@ package com.desmoines.aipulse.data.remote
 
 import com.desmoines.aipulse.data.model.CampaignAd
 import com.desmoines.aipulse.util.AppLogger
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.suspendRunCatching
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
@@ -51,7 +52,7 @@ class CampaignAdService @Inject constructor(
             client.postgrest.rpc("get_active_ads", Params(placementType = placement))
                 .decodeList<CampaignAd>()
                 .firstOrNull { it.isRenderable }
-        }.onFailure { AppLogger.network.warning("get_active_ads failed: ${it.message}") }
+        }.onFailure { AppLogger.network.warning("get_active_ads failed: ${SafeErrorText.describe(it)}") }
             .getOrNull()
 
         mutex.withLock { cache[placement] = Cached(ad, now()) }

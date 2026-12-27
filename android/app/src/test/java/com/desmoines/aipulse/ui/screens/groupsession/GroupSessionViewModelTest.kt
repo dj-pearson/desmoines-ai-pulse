@@ -3,6 +3,7 @@ package com.desmoines.aipulse.ui.screens.groupsession
 import com.desmoines.aipulse.data.model.ActiveGroupSession
 import com.desmoines.aipulse.data.model.SwipeSession
 import com.desmoines.aipulse.data.repository.AuthRepository
+import com.desmoines.aipulse.data.repository.GroupSessionException
 import com.desmoines.aipulse.data.repository.GroupSessionManager
 import com.desmoines.aipulse.data.repository.GroupSessionRepository
 import io.mockk.coEvery
@@ -107,7 +108,7 @@ class GroupSessionViewModelTest {
 
     @Test
     fun `join failure surfaces the message`() = runTest(testDispatcher) {
-        coEvery { repository.joinByCode(any(), any(), any()) } returns Result.failure(IllegalStateException("That session has ended or expired."))
+        coEvery { repository.joinByCode(any(), any(), any()) } returns Result.failure(GroupSessionException("That session has ended or expired."))
         val viewModel = vm()
 
         viewModel.onJoinCodeChanged("DSM-ZZZZ")

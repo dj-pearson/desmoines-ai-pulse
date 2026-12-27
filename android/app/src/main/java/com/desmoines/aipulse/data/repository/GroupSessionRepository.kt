@@ -4,6 +4,7 @@ import com.desmoines.aipulse.data.model.SessionParticipant
 import com.desmoines.aipulse.data.model.SwipeSession
 import com.desmoines.aipulse.data.model.SwipeSessionMatch
 import com.desmoines.aipulse.data.remote.GroupSessionRemoteDataSource
+import com.desmoines.aipulse.util.UserFacingError
 import com.desmoines.aipulse.util.suspendRunCatching
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,6 +18,9 @@ interface GroupSessionRepository {
     suspend fun fetchMatches(sessionId: String): Result<List<SwipeSessionMatch>>
     suspend fun endSession(sessionId: String): Result<Unit>
 }
+
+/** Why a code can't be joined, in words for the person who typed it. */
+class GroupSessionException(override val userMessage: String) : Exception(userMessage), UserFacingError
 
 @Singleton
 class GroupSessionRepositoryImpl @Inject constructor(
@@ -34,8 +38,8 @@ class GroupSessionRepositoryImpl @Inject constructor(
     override suspend fun joinByCode(code: String, userId: String, displayName: String?): Result<SwipeSession> =
         suspendRunCatching {
             val session = remote.fetchByCode(code)
-                ?: throw IllegalStateException("No session found for that code.")
-            if (!session.isLive()) throw IllegalStateException("That session has ended or expired.")
+                ?: throw GroupSessionException("No session found for that code.")
+            if (!session.isLive()) throw GroupSessionException("That session has ended or expired.")
             remote.addParticipant(session.id, userId, displayName)
             session
         }

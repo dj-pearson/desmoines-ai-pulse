@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.data.remote
 
+import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.SecondFactorGate
 import io.github.jan.supabase.auth.user.UserSession
 import com.desmoines.aipulse.util.AppLogger
@@ -623,7 +624,7 @@ class BillingService internal constructor(
                 return
             }
         } catch (e: Exception) {
-            AppLogger.billing.warning("Cannot sync entitlement — auth error: ${e.message}")
+            AppLogger.billing.warning("Cannot sync entitlement — auth error: ${SafeErrorText.describe(e)}")
             return
         }
 
@@ -668,7 +669,7 @@ class BillingService internal constructor(
             // failure gives up on the first one, and a log that overstates what
             // was tried is how you end up chasing the wrong thing.
             AppLogger.billing.warning("Server validation produced no verdict (grace period): " +
-                    "${e::class.java.simpleName}: ${e.message}, product=$productId, user=$userId"
+                    "${SafeErrorText.describe(e)}, product=$productId, user=$userId"
             )
             return
         }
@@ -738,7 +739,7 @@ class BillingService internal constructor(
                 return
             }
         } catch (e: Exception) {
-            AppLogger.billing.debug("Cannot refresh backend tier — auth error: ${e.message}")
+            AppLogger.billing.debug("Cannot refresh backend tier — auth error: ${SafeErrorText.describe(e)}")
             return
         }
 
@@ -784,7 +785,7 @@ class BillingService internal constructor(
             recomputeCurrentTier()
         } catch (e: Exception) {
             // Keep prior backendTier on transient failure (don't downgrade UX).
-            AppLogger.billing.warning("Failed to refresh backend tier: ${e.message}")
+            AppLogger.billing.warning("Failed to refresh backend tier: ${SafeErrorText.describe(e)}")
         }
     }
 

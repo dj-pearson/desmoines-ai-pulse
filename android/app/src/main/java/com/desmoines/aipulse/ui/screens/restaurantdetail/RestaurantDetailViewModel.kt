@@ -11,6 +11,7 @@ import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.data.repository.RestaurantsRepository
 import com.desmoines.aipulse.util.LocationService
 import com.desmoines.aipulse.util.PlaceShareLinks
+import com.desmoines.aipulse.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,7 +58,7 @@ class RestaurantDetailViewModel @Inject constructor(
                     _restaurant.value = it
                     refreshFavoriteState(it.id)
                 }
-                .onFailure { _errorMessage.value = it.message }
+                .onFailure { _errorMessage.value = it.userMessage("Couldn't load this restaurant. Try again in a moment.") }
 
             _isLoading.value = false
         }
@@ -100,7 +101,7 @@ class RestaurantDetailViewModel @Inject constructor(
                 tier = billingService.currentTier.value,
             )
                 .onSuccess { _isFavorited.value = it }
-                .onFailure { _favoriteError.value = it.message }
+                .onFailure { _favoriteError.value = it.userMessage("Couldn't update your saved restaurants. Try again.") }
         }
     }
 

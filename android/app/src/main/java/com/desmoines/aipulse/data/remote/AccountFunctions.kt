@@ -34,18 +34,21 @@ class AccountFunctions @Inject constructor(
             val response = if (body == null) client.functions(name) else client.functions(name, body = body)
             FunctionResponse(response.status.value, response.bodyAsText())
         } catch (error: RestException) {
-            FunctionResponse(error.statusCode, bodyOf(error))
+            FunctionResponse(error.statusCode, error.bodyText())
         }
     }
-
-    // supabase-kt has already read the body into `error` for these; the
-    // response is asked first because that is where a body belongs.
-    private suspend fun bodyOf(error: RestException): String =
-        try {
-            error.response.bodyAsText().ifEmpty { error.error }
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Exception) {
-            error.error
-        }
 }
+
+/**
+ * The body an edge function sent with a non-2xx. supabase-kt has already read
+ * it into `error` for these; the response is asked first because that is where
+ * a body belongs.
+ */
+internal suspend fun RestException.bodyText(): String =
+    try {
+        response.bodyAsText().ifEmpty { error }
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Exception) {
+        error
+    }
