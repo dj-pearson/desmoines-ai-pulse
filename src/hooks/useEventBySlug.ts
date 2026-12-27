@@ -138,13 +138,13 @@ const EVENT_DETAIL_BASE_COLUMNS = `${EVENT_LIST_COLUMNS}, seo_title, seo_descrip
 
 /**
  * Columns later migrations add and scripts/db-snapshot.json does not have:
- * affiliate_url (20261006000001) and event_status (20261223150010). Until one
- * is applied PostgREST answers 42703 for the whole select, so fetchFullEvent
+ * affiliate_url (20261006000001), event_status (20261223150010) and
+ * previous_days (20261224110010). Until one is applied PostgREST answers 42703 for the whole select, so fetchFullEvent
  * drops whichever the error names and asks again rather than blanking every
  * detail page. An array, as RESTAURANT_DETAIL_OPTIONAL_COLUMNS is, so
  * check-list-columns does not hold the types.ts gap against it.
  */
-const EVENT_DETAIL_OPTIONAL_COLUMNS = ["affiliate_url", "event_status"];
+const EVENT_DETAIL_OPTIONAL_COLUMNS = ["affiliate_url", "event_status", "previous_days"];
 
 /** What the unpublish columns say about a row the visible lookup didn't return. */
 export interface UnlistedRow {

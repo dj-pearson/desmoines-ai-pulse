@@ -12,7 +12,9 @@ import {
   centralDayStartUtc,
   type EventFilterBuilder,
   type EventListParams,
+  readWithEventStatus,
 } from "./listQuery.ts";
+import { eventStatusOf } from "../_shared/eventStatus.ts";
 
 function assertEquals(actual: unknown, expected: unknown): void {
   const a = JSON.stringify(actual);
@@ -187,4 +189,48 @@ Deno.test("Central day bounds follow the DST offset and refuse impossible dates"
   assertEquals(centralDayEndUtc("2026-11-01"), "2026-11-02T05:59:59.999Z");
   assertEquals(centralDayStartUtc("2026-02-30"), null);
   assertEquals(centralDayStartUtc("next week"), null);
+});
+
+// --- event_status -----------------------------------------------------------
+
+type Answer = { data: Record<string, unknown>[] | null; error: { code?: string; message?: string } | null };
+
+/** Records the column lists asked for and answers each in turn. */
+function reader(...answers: Answer[]) {
+  const asked: string[] = [];
+  const read = (columns: string) => {
+    asked.push(columns);
+    return Promise.resolve(answers[asked.length - 1]);
+  };
+  return { asked, read };
+}
+
+Deno.test("the list asks for event_status, and a title's own notice counts without it", async () => {
+  const rows = [
+    { title: "Opera", event_status: "cancelled" },
+    { title: "Jazz Night/CANCELLED", event_status: null },
+    { title: "Trivia", event_status: null },
+  ];
+  const { asked, read } = reader({ data: rows, error: null });
+  const { data } = await readWithEventStatus("id, title", read);
+  assertEquals(asked, ["id, title, event_status"]);
+  assertEquals(data!.map(eventStatusOf), ["cancelled", "cancelled", "scheduled"]);
+});
+
+Deno.test("where the column does not exist the same read runs again without it", async () => {
+  const { asked, read } = reader(
+    { data: null, error: { code: "42703", message: "column events.event_status does not exist" } },
+    { data: [{ title: "POSTPONED: Jazz Night" }], error: null },
+  );
+  const { data, error } = await readWithEventStatus("id, title", read);
+  assertEquals(asked, ["id, title, event_status", "id, title"]);
+  assertEquals(error, null);
+  assertEquals(data!.map(eventStatusOf), ["postponed"]);
+});
+
+Deno.test("any other failure is reported, not retried", async () => {
+  const { asked, read } = reader({ data: null, error: { code: "42703", message: "column events.venue does not exist" } });
+  const { error } = await readWithEventStatus("id, venue", read);
+  assertEquals(asked.length, 1);
+  assertEquals(error?.code, "42703");
 });

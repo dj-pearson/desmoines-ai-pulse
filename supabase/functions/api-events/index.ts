@@ -4,12 +4,23 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handleCors, addCorsHeaders } from "../_shared/cors.ts";
 import { checkRateLimit, addRateLimitHeaders } from "../_shared/rateLimit.ts";
 import { validateQueryParams } from "../_shared/validation.ts";
-import { applyEventListFilters, applyEventVisibility } from "./listQuery.ts";
+import { applyEventListFilters, applyEventVisibility, readWithEventStatus } from "./listQuery.ts";
+import { eventStatusOf } from "../_shared/eventStatus.ts";
 import { publicKey } from "../_shared/supabaseKeys.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const supabaseKey = publicKey();
 
+const LIST_COLUMNS =
+  "id, title, date, end_date, event_start_local, location, venue, price, category, enhanced_description, original_description, image_url, source_url, event_start_utc, city, latitude, longitude, is_featured";
+
+/** Stated because a column list held in a variable gives supabase-js no row type. */
+interface ListAnswer {
+  // deno-lint-ignore no-explicit-any
+  data: Record<string, any>[] | null;
+  error: { code?: string; message?: string } | null;
+  count: number | null;
+}
 
 /**
  * The wall-clock time an event starts, as HH:MM.
@@ -101,26 +112,19 @@ serve(async (req) => {
       // Visibility, the Central-time date window (with the running arm),
       // category, location and search all live in listQuery.ts, which the
       // suite next to it covers offline. WEB-FEAT-078.
-      let query = applyEventListFilters(
-        supabase
-          .from("events")
-          .select(
-            "id, title, date, end_date, event_start_local, location, venue, price, category, enhanced_description, original_description, image_url, source_url, event_start_utc, city, latitude, longitude, is_featured",
-            { count: "exact" }
-          ),
-        {
-          category: params.category,
-          location: params.location || params.city,
-          search: params.search,
-          start_date: params.start_date,
-          end_date: params.end_date,
-        },
-      ).order("date", { ascending: true });
-
-      // Pagination
-      query = query.range(params.offset, params.offset + params.limit - 1);
-
-      const { data, error, count } = await query;
+      const { data, error, count } = await readWithEventStatus<ListAnswer>(LIST_COLUMNS, (columns) =>
+        applyEventListFilters(
+          supabase.from("events").select(columns, { count: "exact" }),
+          {
+            category: params.category,
+            location: params.location || params.city,
+            search: params.search,
+            start_date: params.start_date,
+            end_date: params.end_date,
+          },
+        )
+          .order("date", { ascending: true })
+          .range(params.offset, params.offset + params.limit - 1) as unknown as PromiseLike<ListAnswer>);
 
       if (error) throw error;
 
@@ -150,6 +154,7 @@ serve(async (req) => {
               }
             : null,
         is_featured: event.is_featured,
+        event_status: eventStatusOf(event),
       }));
 
       const response = new Response(
@@ -224,6 +229,7 @@ serve(async (req) => {
               }
             : null,
         is_featured: data.is_featured,
+        event_status: eventStatusOf(data),
         ai_writeup: data.ai_writeup,
         source: data.source,
       };

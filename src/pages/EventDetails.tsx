@@ -60,6 +60,7 @@ import { eventPriceLabel, isFreePrice } from "@/lib/eventPrice";
 import { findEventArea, isInBBox } from "@/lib/eventAreas";
 import { STATUS_BADGE } from "@/lib/categoryStyles";
 import { eventStatusLabel, eventStatusNotice, eventStatusOf } from "@/lib/eventStatus";
+import { movedFromLabel } from "@/lib/movedEvent";
 import { handleError } from "@/lib/errorHandler";
 import { markdownToPlainText } from "@/lib/aiText";
 import { EVENING_START_HOUR, type TonightEvent } from "@/lib/tonightTime";
@@ -205,6 +206,11 @@ export default function EventDetails() {
 
   const timing = event ? eventTiming(event, now) : null;
   const isUpcoming = timing ? !timing.isOver && !archived : false;
+  const status = eventStatusOf(event ?? {});
+  const calledOff = eventStatusLabel(status);
+  // Everything that helps someone go: calendar, reminders, check-in, hotels,
+  // dinner. None of it belongs on a cancelled or postponed event.
+  const canAttend = isUpcoming && !calledOff;
 
   // The rails wait for the event (WP8 item 7). Each hook takes null until then.
   const { events: relatedEvents } = useRelatedEvents(event);
@@ -214,7 +220,7 @@ export default function EventDetails() {
 
   const dinnerEvent = useMemo<TonightEvent | null>(
     () =>
-      event
+      event && !calledOff
         ? {
             id: event.id,
             title: event.title,
@@ -226,7 +232,7 @@ export default function EventDetails() {
             longitude,
           }
         : null,
-    [event, latitude, longitude]
+    [event, calledOff, latitude, longitude]
   );
   const { picks: dinnerPicks } = useDinnerBeforeShow(dinnerEvent);
 
@@ -345,8 +351,6 @@ export default function EventDetails() {
   // ticketing host; otherwise the button names where it goes, "Event listing
   // on catchdesmoines.com" (events-pass2 WP4 item 5). The sticky bar uses the
   // same value.
-  const status = eventStatusOf(event);
-  const calledOff = eventStatusLabel(status);
   const statusNotice = eventStatusNotice(status);
   const outbound = eventOutboundLink(event);
   const ticketUrl = outbound?.href ?? null;
@@ -354,7 +358,7 @@ export default function EventDetails() {
     if (!outbound) return;
     trackClick();
     logOutboundClick({
-      kind: outbound.sellsTickets ? "ticket" : "event_listing",
+      kind: outbound.sellsTickets && !calledOff ? "ticket" : "event_listing",
       contentType: "event",
       contentId: event.id,
       href: outbound.href,
@@ -368,12 +372,13 @@ export default function EventDetails() {
   // "Aug 13 - Aug 23", "7:00 - 10:00 PM CT" or "Runs through Sun, Aug 23"
   // whenever end_date is at or after the start (events-pass2 WP4 item 7).
   const runLabel = eventRunLabel(event, now);
+  const movedFrom = canAttend ? movedFromLabel(event) : null;
   // Evening or daytime, on the Central clock. An untimed row's hour is a
   // placeholder, so it counts as neither: no dinner advice, "that day".
   const startHour = timing?.hasTime && timing.start ? centralHour(timing.start) : null;
   const isEvening = startHour !== null && startHour >= EVENING_START_HOUR;
   // Dinner advice whose time has passed isn't advice (events-pass2 WP4 item 8).
-  const freshDinnerPicks = isUpcoming && isEvening
+  const freshDinnerPicks = canAttend && isEvening
     ? dinnerPicks.filter((pick) => pick.dinnerAt.getTime() > now.getTime())
     : [];
   // Hotels when someone would book one (events-pass2 WP4 item 17): a run over
@@ -529,6 +534,9 @@ export default function EventDetails() {
                           </>
                         )}
                         {runLabel && <span className="block">{runLabel}</span>}
+                        {movedFrom && (
+                          <span className="block font-medium text-foreground">{movedFrom}</span>
+                        )}
                         <EventProvenance event={event} className="mt-1 block text-xs text-muted-foreground" />
                       </FactRow>
                       <FactRow term="Where">
@@ -587,7 +595,7 @@ export default function EventDetails() {
 
                     {/* Quick Actions Row */}
                     <div className="flex flex-wrap gap-2 pb-2">
-                      {outbound && (
+                      {outbound && !calledOff && (
                         <Button asChild size="sm">
                           <a
                             href={outbound.href}
@@ -601,7 +609,19 @@ export default function EventDetails() {
                           </a>
                         </Button>
                       )}
-                      {isUpcoming && (
+                      {outbound && calledOff && (
+                        <a
+                          href={outbound.href}
+                          target="_blank"
+                          rel={outbound.rel}
+                          onClick={trackOutbound}
+                          className="inline-flex min-h-11 items-center px-2 text-sm font-medium text-primary hover:underline"
+                        >
+                          Check the listing
+                          <span className="sr-only"> (opens in a new tab)</span>
+                        </a>
+                      )}
+                      {canAttend && (
                         // WEB-FEAT-026: Google, Outlook and Apple, with correct UTC.
                         <AddToCalendarButton event={event} variant="outline" size="sm" />
                       )}
@@ -619,7 +639,7 @@ export default function EventDetails() {
                         shareTarget={{ type: "event", id: event.id }}
                       />
                       <ShareCountNote target={{ type: "event", id: event.id }} />
-                      {isUpcoming && (
+                      {canAttend && (
                         // WEB-SHARE-006: signed-in only; renders nothing signed out.
                         <AskWhosInButton
                           targetType="event"
@@ -746,7 +766,7 @@ export default function EventDetails() {
                     only for events that have not ended. The photo uploader is
                     gone from this page: uploads were stored and never shown
                     here (WP8 item 11). */}
-                {isUpcoming && (
+                {canAttend && (
                   <DeferredWidget minHeight={320} label="Event check-in">
                     <EventCheckIn eventId={event.id} eventTitle={event.title} />
                   </DeferredWidget>
@@ -786,7 +806,7 @@ export default function EventDetails() {
                   </Card>
                 )}
 
-                {isUpcoming && (
+                {canAttend && (
                   <DeferredWidget minHeight={160} label="Event reminders">
                     <EventReminderSettings
                       eventId={event.id}
@@ -865,7 +885,7 @@ export default function EventDetails() {
 
             {/* One hotel section, upcoming events only: linked hotels, else
                 NearbyHotels by distance (WP8 item 9). */}
-            {isUpcoming && !showHotelList && (
+            {canAttend && !showHotelList && (
               <EventHotelCallout
                 eventId={event.id}
                 placeName={event.venue || "this event"}
@@ -875,7 +895,7 @@ export default function EventDetails() {
             )}
             {/* The list makes two hotel reads; defer them until the reader is
                 near. 280 and mt-8 match the callout's own loading reserve. */}
-            {isUpcoming && showHotelList && (
+            {canAttend && showHotelList && (
               <LazySection minHeight={280} className="mt-8" label="Hotels nearby">
                 <EventHotelCallout
                   eventId={event.id}
@@ -971,9 +991,9 @@ export default function EventDetails() {
 
       <StickyMobileCTA
         variant="event"
-        note={outbound?.sponsored ? TICKET_AFFILIATE_NOTE : undefined}
+        note={outbound?.sponsored && !calledOff ? TICKET_AFFILIATE_NOTE : undefined}
         primaryAction={
-          outbound
+          outbound && !calledOff
             ? {
                 label: outbound.label,
                 href: outbound.href,
@@ -982,7 +1002,7 @@ export default function EventDetails() {
                 rel: outbound.rel,
                 onClick: trackOutbound,
               }
-            : isUpcoming
+            : canAttend
             ? {
                 label: "Add to Calendar",
                 onClick: addToCalendar,
@@ -991,7 +1011,7 @@ export default function EventDetails() {
             : undefined
         }
         secondaryAction={
-          outbound && isUpcoming
+          outbound && canAttend
             ? {
                 label: "Add to Calendar",
                 onClick: addToCalendar,
