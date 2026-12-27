@@ -89,6 +89,12 @@ final class ProfileViewModel {
     /// thing (IOS-AUDIT-BUG-018 AC3).
     private(set) var deletionFailed = false
 
+    /// Which of the three actions the current errorMessage is about.
+    var errorTitle: String {
+        if deletionFailed { return "Couldn't Delete Account" }
+        return errorMessage == Self.signOutIncomplete ? "Signed Out" : "Couldn't Save"
+    }
+
     /// The typed deletion failure, so the alert can offer Manage
     /// Subscription for the billing refusals (IOS-DD-ACCOUNT-08).
     private(set) var lastDeletionError: AccountDeletionService.DeletionError?
@@ -137,7 +143,8 @@ final class ProfileViewModel {
             clearForm()
         }
         if let profile = auth.currentProfile, UserID.same(profile.userId, userId) {
-            if loadedUserId == nil || !isDirty {
+            // A save settles the form itself when it returns.
+            if loadedUserId == nil || (!isDirty && !isSaving) {
                 fill(from: profile)
                 loadedUserId = userId
             }
@@ -165,13 +172,36 @@ final class ProfileViewModel {
     }
 
     private func fill(from profile: UserProfile) {
-        firstName = profile.firstName ?? ""
-        lastName = profile.lastName ?? ""
+        let saved = Self.snapshot(of: profile)
+        firstName = saved.firstName
+        lastName = saved.lastName
         email = profile.email ?? ""
-        phone = profile.phone ?? ""
-        location = profile.location ?? ""
-        selectedInterests = Set(InterestCatalog.normalize(profile.interests))
-        savedSnapshot = currentSnapshot
+        phone = saved.phone
+        location = saved.location
+        selectedInterests = saved.interests
+        savedSnapshot = saved
+    }
+
+    private static func snapshot(of profile: UserProfile) -> Snapshot {
+        Snapshot(
+            firstName: profile.firstName ?? "",
+            lastName: profile.lastName ?? "",
+            phone: profile.phone ?? "",
+            location: profile.location ?? "",
+            interests: Set(InterestCatalog.normalize(profile.interests))
+        )
+    }
+
+    /// After a save: a field that still holds what was sent takes the saved
+    /// value, and one that was edited meanwhile keeps the edit, unsaved.
+    private func settle(sent: Snapshot, saved: UserProfile) {
+        let row = Self.snapshot(of: saved)
+        if firstName == sent.firstName { firstName = row.firstName }
+        if lastName == sent.lastName { lastName = row.lastName }
+        if phone == sent.phone { phone = row.phone }
+        if location == sent.location { location = row.location }
+        if selectedInterests == sent.interests { selectedInterests = row.interests }
+        savedSnapshot = row
     }
 
     func toggleInterest(_ id: String) {
@@ -186,6 +216,7 @@ final class ProfileViewModel {
 
     func saveProfile() async {
         guard canSave else { return }
+        let sent = currentSnapshot
         let changes = pendingChanges
         isSaving = true
         errorMessage = nil
@@ -193,7 +224,7 @@ final class ProfileViewModel {
         do {
             try await auth.saveProfile(changes)
             if let profile = auth.currentProfile, UserID.same(profile.userId, loadedUserId) {
-                fill(from: profile)
+                settle(sent: sent, saved: profile)
             }
             toast = .success("Profile saved")
             // Interests order the For You fallback on Home.
@@ -202,7 +233,10 @@ final class ProfileViewModel {
             }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
-            errorMessage = error.localizedDescription
+            AppLogger.auth.warning("Profile save failed: \(error.localizedDescription)")
+            errorMessage = AuthErrorMapper.classify(error) == .network
+                ? "Couldn't reach Des Moines Insider, so your changes aren't saved. They're still here. Check your connection and try again."
+                : "Your profile wasn't saved. Please try again."
         }
 
         isSaving = false
@@ -247,7 +281,7 @@ final class ProfileViewModel {
             // purges local state in a defer either way.
             try? await auth.signOut(reason: .accountDeleted)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = AccountDeletionService.message(for: error)
             deletionFailed = true
             lastDeletionError = error as? AccountDeletionService.DeletionError
         }
@@ -261,7 +295,13 @@ final class ProfileViewModel {
         do {
             try await auth.signOut(reason: .userRequested)
         } catch {
-            errorMessage = error.localizedDescription
+            // The session on this phone is gone either way; only the request
+            // that ends the others failed.
+            AppLogger.auth.warning("Sign-out request failed: \(error.localizedDescription)")
+            errorMessage = Self.signOutIncomplete
         }
     }
+
+    static let signOutIncomplete =
+        "You're signed out on this phone. We couldn't confirm that your other devices were signed out too. To end those sessions, sign in again and use Sign Out Other Devices in Account Security."
 }

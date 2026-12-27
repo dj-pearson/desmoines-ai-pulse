@@ -15,6 +15,10 @@ final class ProfileFormSyncTests: XCTestCase {
 
         var saved: [ProfilePatch] = []
         var saveError: Error?
+        var signOutError: Error?
+        /// Runs while the save is on its way, then the row the server returns.
+        var duringSave: () -> Void = {}
+        var savedRow: UserProfile?
         /// What reloadProfile finds.
         var reloadResult: ProfileFetchResult = .failed
 
@@ -27,10 +31,16 @@ final class ProfileFormSyncTests: XCTestCase {
 
         func saveProfile(_ patch: ProfilePatch) async throws {
             saved.append(patch)
+            duringSave()
             if let saveError { throw saveError }
+            if let savedRow { currentProfile = savedRow }
         }
 
-        func signOut(reason: SignOutReason) async throws {}
+        func signOut(reason: SignOutReason) async throws {
+            signedInUserId = nil
+            currentProfile = nil
+            if let signOutError { throw signOutError }
+        }
     }
 
     private func profile(_ userId: String, first: String? = "Ada", interests: [String] = ["food", "music"]) -> UserProfile {
@@ -200,6 +210,84 @@ final class ProfileFormSyncTests: XCTestCase {
         XCTAssertEqual(vm.errorMessage, "Your profile wasn't saved. Please try again.")
         XCTAssertEqual(vm.location, "Sherman Hill")
         XCTAssertTrue(vm.canSave)
+    }
+
+    /// The whole form used to be refilled from the saved row, which erased
+    /// anything typed while a slow save was on its way.
+    func testTypingDuringASaveIsKept() async {
+        let (auth, vm) = loaded()
+        vm.firstName = " Grace "
+        vm.location = "Sherman Hill"
+        auth.savedRow = profile("user-a", first: "Grace")
+        auth.duringSave = {
+            XCTAssertFalse(vm.canSave, "one save at a time")
+            vm.location = "Sherman Hill, Des Moines"
+            vm.toggleInterest("sports")
+            vm.sync()
+        }
+        await vm.saveProfile()
+        XCTAssertEqual(vm.firstName, "Grace", "an untouched field takes the saved value")
+        XCTAssertEqual(vm.location, "Sherman Hill, Des Moines")
+        XCTAssertTrue(vm.selectedInterests.contains("sports"))
+        XCTAssertEqual(vm.savedSnapshot.firstName, "Grace")
+        XCTAssertTrue(vm.canSave, "what was typed meanwhile is not saved yet")
+
+        // And the next save sends only that.
+        auth.duringSave = {}
+        await vm.saveProfile()
+        XCTAssertNil(auth.saved.last?.firstName)
+        XCTAssertEqual(auth.saved.last?.location, .some(.some("Sherman Hill, Des Moines")))
+    }
+
+    func testASaveWithNothingTypedMeanwhileLeavesNothingToSave() async {
+        let (auth, vm) = loaded()
+        vm.firstName = "Grace"
+        auth.savedRow = profile("user-a", first: "Grace")
+        await vm.saveProfile()
+        XCTAssertFalse(vm.isDirty)
+    }
+
+    // MARK: - What a failure says
+
+    private struct DatabaseError: LocalizedError {
+        var errorDescription: String? { "new row violates row-level security policy for table \"profiles\"" }
+    }
+
+    func testAFailedSaveNeverShowsTheDatabasesWords() async {
+        let (auth, vm) = loaded()
+        auth.saveError = DatabaseError()
+        vm.location = "Sherman Hill"
+        await vm.saveProfile()
+        XCTAssertEqual(vm.errorMessage, "Your profile wasn't saved. Please try again.")
+        XCTAssertEqual(vm.errorTitle, "Couldn't Save")
+
+        auth.saveError = URLError(.notConnectedToInternet)
+        await vm.saveProfile()
+        XCTAssertEqual(
+            vm.errorMessage,
+            "Couldn't reach Des Moines Insider, so your changes aren't saved. They're still here. Check your connection and try again."
+        )
+    }
+
+    func testAFailedSignOutRequestSaysWhatIsAndIsNotDone() async {
+        let (auth, vm) = loaded()
+        auth.signOutError = URLError(.timedOut)
+        await vm.signOut()
+        XCTAssertFalse(vm.isAuthenticated)
+        XCTAssertEqual(vm.errorTitle, "Signed Out")
+        XCTAssertEqual(vm.errorMessage, ProfileViewModel.signOutIncomplete)
+    }
+
+    func testDeletionMessages() {
+        typealias Failure = AccountDeletionService.DeletionError
+        let generic = "Your account was not deleted. Please try again or contact privacy@desmoinesinsider.com."
+        XCTAssertEqual(AccountDeletionService.message(for: DatabaseError()), generic)
+        XCTAssertEqual(AccountDeletionService.message(for: Failure.notConfigured), generic)
+        XCTAssertEqual(
+            AccountDeletionService.message(for: Failure.server(status: 409, code: nil, message: "Cancel your plan first.")),
+            "Cancel your plan first."
+        )
+        XCTAssertTrue(AccountDeletionService.message(for: URLError(.timedOut)).contains("can't tell whether"))
     }
 
     /// Interests order the For You fallback, so Home has to hear of it.

@@ -599,7 +599,7 @@ struct SettingsView: View {
                 dismiss()
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = AccountDeletionService.message(for: error)
             lastDeletionError = error as? AccountDeletionService.DeletionError
         }
 

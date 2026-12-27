@@ -33,6 +33,34 @@ struct ProfileView: View {
             } message: {
                 Text(viewModel.postDeletionNotice ?? "")
             }
+            // Out here for the same reason: a sign-out whose request failed has
+            // already swapped the List for the guest screen.
+            // IOS-AUDIT-BUG-018 AC3: a failed deletion gets a retry. Gated on
+            // deletionFailed because this alert is shared with profile-save errors,
+            // so an unconditional Retry would offer to delete the account after a
+            // failed save.
+            .alert(
+                viewModel.errorTitle,
+                isPresented: .init(
+                    get: { viewModel.errorMessage != nil },
+                    set: { if !$0 { viewModel.clearError() } }
+                )
+            ) {
+                if viewModel.lastDeletionError?.offersManageSubscription == true {
+                    // The server refused because a subscription is still live;
+                    // retrying cannot help until it is dealt with.
+                    Button("Manage Subscription") {
+                        openURL(Config.siteURL.appendingPathComponent("subscription"))
+                    }
+                } else if viewModel.deletionFailed {
+                    Button("Try Again") {
+                        Task { await viewModel.deleteAccount() }
+                    }
+                }
+                Button(viewModel.deletionFailed ? "Cancel" : "OK", role: .cancel) {}
+            } message: {
+                Text(viewModel.errorMessage ?? "")
+            }
         }
         // The view model outlives a sign-out, so the form is synced (and
         // emptied) whenever the account changes, as FavoritesViewModel.clear()
@@ -129,7 +157,7 @@ struct ProfileView: View {
                     }
                 }
                 .padding(.vertical, 4)
-                .disabled(!viewModel.canEdit || viewModel.isSaving)
+                .disabled(!viewModel.canEdit)
             } header: {
                 Text("Interests")
             } footer: {
@@ -144,7 +172,7 @@ struct ProfileView: View {
                     .keyboardType(.phonePad)
                 TextField("Location", text: $viewModel.location)
             }
-            .disabled(!viewModel.canEdit || viewModel.isSaving)
+            .disabled(!viewModel.canEdit)
 
             // Save
             Section {
@@ -231,32 +259,6 @@ struct ProfileView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(AccountDeletionService.confirmationMessage(hasAppStoreSubscription: storeKit.hasAppStoreSubscription))
-        }
-        // IOS-AUDIT-BUG-018 AC3: a failed deletion gets a retry. Gated on
-        // deletionFailed because this alert is shared with profile-save errors,
-        // so an unconditional Retry would offer to delete the account after a
-        // failed save.
-        .alert(
-            viewModel.deletionFailed ? "Couldn't Delete Account" : "Error",
-            isPresented: .init(
-                get: { viewModel.errorMessage != nil },
-                set: { if !$0 { viewModel.clearError() } }
-            )
-        ) {
-            if viewModel.lastDeletionError?.offersManageSubscription == true {
-                // The server refused because a subscription is still live;
-                // retrying cannot help until it is dealt with.
-                Button("Manage Subscription") {
-                    openURL(Config.siteURL.appendingPathComponent("subscription"))
-                }
-            } else if viewModel.deletionFailed {
-                Button("Try Again") {
-                    Task { await viewModel.deleteAccount() }
-                }
-            }
-            Button(viewModel.deletionFailed ? "Cancel" : "OK", role: .cancel) {}
-        } message: {
-            Text(viewModel.errorMessage ?? "")
         }
         .task {
             viewModel.sync()

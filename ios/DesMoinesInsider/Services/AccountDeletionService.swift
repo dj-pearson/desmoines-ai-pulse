@@ -105,6 +105,25 @@ final class AccountDeletionService {
         return .server(status: status, code: body.code, message: message)
     }
 
+    /// What to tell the user. The server's own reasons are written for them;
+    /// anything else (a dropped connection, an SDK error) gets fixed copy.
+    static func message(for error: Error) -> String {
+        switch error as? DeletionError {
+        case .server(_, _, let message)?:
+            return message
+        case .noConfirmationToken?, .notConfirmed?, .notConfigured?:
+            return notDeleted
+        case nil:
+            // A dropped connection can hide a deletion that went through.
+            return AuthErrorMapper.classify(error) == .network
+                ? "We couldn't reach the server, so we can't tell whether your account was deleted. Check your connection and try again."
+                : notDeleted
+        }
+    }
+
+    private static let notDeleted =
+        "Your account was not deleted. Please try again or contact privacy@desmoinesinsider.com."
+
     /// Runs one invoke, turning a FunctionsError.httpError into a
     /// DeletionError that carries the server's own reason. Both call sites
     /// used to show "Edge Function returned a non-2xx status code: 409".
