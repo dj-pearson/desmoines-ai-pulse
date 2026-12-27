@@ -208,7 +208,7 @@ Deno.test("every policy the migration names ends up behind the second step", asy
   }
   await db.exec(await sql(GATE));
   const { rows } = await db.query<{ t: string; p: string; body: string }>(
-    "SELECT tablename AS t, policyname AS p, concat(qual, with_check) AS body FROM pg_policies WHERE schemaname = 'public'",
+    "SELECT tablename AS t, policyname AS p, concat(qual, with_check) AS body FROM pg_policies WHERE schemaname = current_schema()",
   );
   const after = new Map(rows.map((r) => [`${r.t}:${r.p}`, r.body]));
   for (const { table, policy } of named) {
