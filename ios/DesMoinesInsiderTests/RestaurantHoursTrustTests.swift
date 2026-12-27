@@ -97,6 +97,38 @@ final class RestaurantHoursTrustTests: XCTestCase {
         XCTAssertNil(HoursTrust.openNowNotice(at: central(2027, 1, 2)))
     }
 
+    /// A place that opens at 4 PM is not promised at breakfast on Christmas
+    /// either, on a card, a pill, VoiceOver or the detail line.
+    func testAPlaceThatOpensLaterOnAHolidayIsNotPromised() {
+        var r = Restaurant(id: "r1", name: "Name")
+        r.hoursJson = StoredHours(periods: (0...6).map {
+            .init(open: .init(day: $0, hour: 16), close: .init(day: $0, hour: 22))
+        })
+        let christmasMorning = central(2026, 12, 25, 9)
+        XCTAssertEqual(r.openStatus(at: christmasMorning), .closed(nextOpensAt: "4 PM"), "the evaluation itself is unchanged")
+        XCTAssertEqual(r.hoursLine(at: christmasMorning), "Holiday hours, call ahead")
+        XCTAssertEqual(r.statusPill(at: christmasMorning)?.text, "Holiday hours, call ahead")
+        XCTAssertTrue(r.cardAccessibilityLabel(at: christmasMorning).contains("Holiday hours, call ahead"))
+        XCTAssertEqual(
+            r.detailHoursLine(at: christmasMorning),
+            "Usual hours: closed, opens 4 PM. Christmas Day hours not confirmed, call ahead."
+        )
+
+        // Over for the day, and an ordinary morning: the usual line.
+        XCTAssertEqual(r.hoursLine(at: central(2026, 12, 25, 23)), "Closed, opens tomorrow 4 PM")
+        XCTAssertEqual(r.hoursLine(at: central(2026, 12, 23, 9)), "Closed, opens 4 PM")
+
+        // Not open on this weekday, so the holiday changes nothing.
+        r.hoursJson = StoredHours(periods: [.init(open: .init(day: 6, hour: 16), close: .init(day: 6, hour: 22))])
+        XCTAssertEqual(r.hoursLine(at: christmasMorning), "Closed, opens tomorrow 4 PM")
+
+        // Shut, whatever the hours say.
+        r.hoursJson = daily()
+        r.businessStatus = "CLOSED_TEMPORARILY"
+        XCTAssertNil(r.unconfirmedHoliday(at: christmasMorning))
+        XCTAssertEqual(r.hoursLine(at: christmasMorning), "Closed")
+    }
+
     // MARK: - Decoding and rating
 
     func testProvenanceDecodesAndIsOptional() throws {

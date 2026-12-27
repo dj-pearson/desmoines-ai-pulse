@@ -90,14 +90,19 @@ extension Restaurant {
     static let holidayHoursText = "Holiday hours, call ahead"
 
     /// The holiday whose hours nobody has confirmed, when the usual hours
-    /// would say this place is open. Nil on other days and for a closed place.
+    /// would say this place is open now or opens later today. Nil on other
+    /// days, for a closed place, and once the day's usual hours are over.
     func unconfirmedHoliday(at date: Date) -> String? {
-        guard openStatus(at: date).isOpen else { return nil }
+        guard openStatus(at: date).isOpen || opensLaterToday(at: date) else { return nil }
         return HoursTrust.holidayName(on: date)
     }
 
+    private func opensLaterToday(at date: Date) -> Bool {
+        RestaurantHours.opensLaterToday(hours: hoursJson, businessStatus: businessStatus, lifecycle: status, at: date)
+    }
+
     /// One short hours line for a card, a badge or shared text: the usual
-    /// status, or the holiday caution in place of an "Open".
+    /// status, or the holiday caution in place of an "Open" or an "opens 5 PM".
     func hoursLine(at date: Date = .now) -> String? {
         if unconfirmedHoliday(at: date) != nil { return Self.holidayHoursText }
         return openStatus(at: date).line

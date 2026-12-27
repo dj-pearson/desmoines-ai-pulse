@@ -255,6 +255,21 @@ enum RestaurantHours {
             }
         }
 
+        guard let next = nextOpening(merged, after: t) else { return .closed(nextOpensAt: nil) }
+        let opensAt = next.start
+        let clock = formatClockLabel(opensAt)
+        let label: String
+        switch next.daysAhead {
+        case 0: label = clock
+        case 1: label = "tomorrow \(clock)"
+        default: label = "\(dayShort[opensAt / minutesPerDay]) \(clock)"
+        }
+        return .closed(nextOpensAt: label)
+    }
+
+    /// The next opening after week minute `t` and how many days ahead it is
+    /// (0 is later today). Nil when nothing opens.
+    private static func nextOpening(_ merged: [Interval], after t: Int) -> (start: Int, daysAhead: Int)? {
         var wait = Int.max
         var opensAt = 0
         for i in merged {
@@ -265,17 +280,17 @@ enum RestaurantHours {
                 opensAt = start
             }
         }
-        guard wait != Int.max else { return .closed(nextOpensAt: nil) }
+        guard wait != Int.max else { return nil }
+        return (opensAt, (t + wait) / minutesPerDay - t / minutesPerDay)
+    }
 
-        let dayDelta = (t + wait) / minutesPerDay - t / minutesPerDay
-        let clock = formatClockLabel(opensAt)
-        let label: String
-        switch dayDelta {
-        case 0: label = clock
-        case 1: label = "tomorrow \(clock)"
-        default: label = "\(dayShort[opensAt / minutesPerDay]) \(clock)"
+    /// Closed now by the usual hours, with an opening still to come on the
+    /// same Des Moines day. False for a place that is shut or not open yet.
+    static func opensLaterToday(hours: StoredHours?, businessStatus: String?, lifecycle: String?, at date: Date) -> Bool {
+        guard case .closed(.some) = status(hours: hours, businessStatus: businessStatus, lifecycle: lifecycle, at: date) else {
+            return false
         }
-        return .closed(nextOpensAt: label)
+        return nextOpening(mergeIntervals(intervalsFromJson(hours)), after: weekMinute(date))?.daysAhead == 0
     }
 
     /// "10 PM", "10:30 PM", "midnight", "noon".
