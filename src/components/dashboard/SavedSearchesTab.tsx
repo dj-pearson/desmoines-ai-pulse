@@ -114,12 +114,12 @@ export function SavedSearchesTab() {
         <div className="flex items-center justify-between rounded-lg border p-3">
           <div>
             <Label htmlFor="global-alerts" className="text-sm font-medium">
-              Email me about new matches
+              Event alert emails
             </Label>
             <p className="text-xs text-muted-foreground">
               {alertsPrefUnavailable
                 ? "We couldn't load your setting. Reload the page before changing it."
-                : "Master switch for all saved-search alert emails."}
+                : "Master switch for saved-search alerts and for emails when an event you saved moves or is called off."}
             </p>
           </div>
           <Switch

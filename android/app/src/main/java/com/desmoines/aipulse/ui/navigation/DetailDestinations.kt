@@ -35,13 +35,13 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
     ) { backStackEntry ->
         val eventId = backStackEntry.arguments?.getString("eventId") ?: return@composable
         val viewModel: EventDetailViewModel = hiltViewModel()
-        val eventSubViewModel: SubscriptionViewModel = hiltViewModel()
-        val event by viewModel.event.collectAsStateWithLifecycle()
+        val state by viewModel.state.collectAsStateWithLifecycle()
+        val isConnected by viewModel.isConnected.collectAsStateWithLifecycle()
         val relatedEvents by viewModel.relatedEvents.collectAsStateWithLifecycle()
-        val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+        val otherDates by viewModel.otherDates.collectAsStateWithLifecycle()
+        val dinner by viewModel.dinner.collectAsStateWithLifecycle()
         val isFavorited by viewModel.isFavorited.collectAsStateWithLifecycle()
         val calendarAdded by viewModel.calendarAdded.collectAsStateWithLifecycle()
-        val eventSubState by eventSubViewModel.uiState.collectAsStateWithLifecycle()
         val context = androidx.compose.ui.platform.LocalContext.current
 
         androidx.compose.runtime.LaunchedEffect(eventId) {
@@ -71,12 +71,15 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
         }
 
         EventDetailScreen(
-            event = event,
+            state = state,
             relatedEvents = relatedEvents,
-            isLoading = isLoading,
+            otherDates = otherDates,
+            dinner = dinner,
+            onNavigateToRestaurantDetail = { id ->
+                navController.navigate(Route.RestaurantDetail.createRoute(id))
+            },
             isFavorited = isFavorited,
             calendarAdded = calendarAdded,
-            currentTier = eventSubState.currentTier,
             distanceText = viewModel.formattedDistance(),
             onNavigateBack = { navController.popBackStack() },
             onShare = {
@@ -97,15 +100,16 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
                 }
             },
             onOpenDirections = {
-                // Both hops go through the safe launcher: the old catch block
-                // called startActivity again unguarded, so a device with neither
-                // Google Maps nor a geo: handler crashed from inside the handler.
-                if (!com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsIntent())) {
-                    com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsFallbackIntent())
+                val loaded = (state as? com.desmoines.aipulse.ui.screens.eventdetail.EventDetailState.Loaded)?.event
+                val pin = loaded?.coordinate
+                if (pin != null) {
+                    if (!com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsIntent())) {
+                        com.desmoines.aipulse.util.SafeLinkLauncher.openMap(context, pin.latitude, pin.longitude, loaded.venue)
+                    }
+                } else {
+                    loaded?.let { com.desmoines.aipulse.util.EventDirections.searchText(it) }
+                        ?.let { com.desmoines.aipulse.util.SafeLinkLauncher.openMapSearch(context, it) }
                 }
-            },
-            onOpenDirectionsFallback = {
-                com.desmoines.aipulse.util.SafeLinkLauncher.start(context, viewModel.createDirectionsFallbackIntent())
             },
             onShowSubscription = {
                 navController.navigate(Route.Subscription.route)
@@ -119,6 +123,20 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
             onNavigateToAuth = { navController.navigate(Route.Auth.route) },
             // AND-AUDIT-043: an annual event points at its series screen.
             onOpenSeries = { slug -> navController.navigate(Route.EventSeries.createRoute(slug)) },
+            isConnected = isConnected,
+            onRetry = { viewModel.retry() },
+            onBrowseEvents = {
+                if (!navController.popBackStack(Route.Home.route, inclusive = false)) {
+                    navController.navigate(Route.Home.route) { launchSingleTop = true }
+                }
+            },
+            // The in-app WebView: a view intent on our own domain is an App
+            // Link and would come straight back to this screen.
+            onOpenOnWeb = {
+                viewModel.webUrl()?.let { url ->
+                    navController.navigate(Route.WebView.createRoute(url)) { launchSingleTop = true }
+                }
+            },
             isReminderSet = isReminderSet,
             showReminderButton = showReminderButton,
             reminderMessage = reminderMessage,

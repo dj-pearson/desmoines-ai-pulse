@@ -1,29 +1,35 @@
 package com.desmoines.aipulse.ui.screens.eventdetail
 
-import android.content.ContentValues
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.desmoines.aipulse.data.model.Event
-import com.desmoines.aipulse.data.model.EventCategory
-import com.desmoines.aipulse.data.model.SubscriptionTier
 import com.desmoines.aipulse.data.remote.BillingService
+import com.desmoines.aipulse.data.remote.EntityNotFoundException
 import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.data.repository.EventsRepository
 import com.desmoines.aipulse.data.repository.FavoritesRepository
+import com.desmoines.aipulse.data.repository.RestaurantsRepository
+import com.desmoines.aipulse.util.DinnerBeforeShow
+import com.desmoines.aipulse.util.DinnerPlan
 import com.desmoines.aipulse.util.EventCalendarIntent
 import com.desmoines.aipulse.util.EventReminderTiming
 import com.desmoines.aipulse.util.EventShareText
+import com.desmoines.aipulse.util.FetchGeneration
 import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.LocationService
+import com.desmoines.aipulse.util.NetworkMonitor
+import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
+import com.desmoines.aipulse.util.ReminderSync
+import com.desmoines.aipulse.util.onReconnect
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.time.ZoneOffset
+import java.time.Instant
 import javax.inject.Inject
 
 /**
@@ -38,22 +44,31 @@ class EventDetailViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val billingService: BillingService,
     private val localNotificationService: LocalNotificationService,
+    private val networkMonitor: NetworkMonitor,
+    private val reminderSync: ReminderSync,
+    private val restaurantsRepository: RestaurantsRepository,
 ) : ViewModel() {
 
     /** Wall clock, swappable so tests can pin "now" relative to an event. */
     internal var nowMillis: () -> Long = { System.currentTimeMillis() }
 
-    private val _event = MutableStateFlow<Event?>(null)
-    val event: StateFlow<Event?> = _event.asStateFlow()
+    private val _state = MutableStateFlow<EventDetailState>(EventDetailState.Loading)
+    val state: StateFlow<EventDetailState> = _state.asStateFlow()
+
+    private val loadedEvent: Event? get() = (_state.value as? EventDetailState.Loaded)?.event
+
+    val isConnected: StateFlow<Boolean> get() = networkMonitor.isConnected
 
     private val _relatedEvents = MutableStateFlow<List<Event>>(emptyList())
     val relatedEvents: StateFlow<List<Event>> = _relatedEvents.asStateFlow()
 
-    private val _isLoading = MutableStateFlow(false)
-    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+    private val _otherDates = MutableStateFlow<List<Event>>(emptyList())
+    /** The same event on other days, which the feed shows as one card. */
+    val otherDates: StateFlow<List<Event>> = _otherDates.asStateFlow()
 
-    private val _errorMessage = MutableStateFlow<String?>(null)
-    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+    private val _dinner = MutableStateFlow<DinnerPlan?>(null)
+    /** Restaurants open before an evening show; null when there is nothing to suggest. */
+    val dinner: StateFlow<DinnerPlan?> = _dinner.asStateFlow()
 
     private val _calendarAdded = MutableStateFlow(false)
     val calendarAdded: StateFlow<Boolean> = _calendarAdded.asStateFlow()
@@ -63,24 +78,73 @@ class EventDetailViewModel @Inject constructor(
 
     // MARK: - Load Event
 
-    fun loadEvent(id: String) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            _errorMessage.value = null
+    private var requestedId: String? = null
 
-            eventsRepository.fetchEvent(id)
+    // A slow first request must not replace a newer one's answer.
+    private val eventFetch = FetchGeneration()
+
+    init {
+        viewModelScope.launch {
+            networkMonitor.isConnected.onReconnect().collect {
+                delay(RECONNECT_DEBOUNCE_MS)
+                if (_state.value == EventDetailState.Failed && networkMonitor.isConnected.value) retry()
+            }
+        }
+    }
+
+    fun loadEvent(id: String) {
+        requestedId = id
+        val token = eventFetch.bump()
+        // An event already on screen stays there while it is read again.
+        if (loadedEvent == null) _state.value = EventDetailState.Loading
+
+        viewModelScope.launch {
+            val result = eventsRepository.fetchEvent(id)
+            if (!eventFetch.isCurrent(token)) return@launch
+            result
                 .onSuccess { event ->
-                    _event.value = event
+                    _state.value = EventDetailState.Loaded(event)
                     refreshFavoriteState(event.id)
                     refreshReminderState(event)
+                    launch { checkReminder(event.id, token) }
+                    launch { loadOtherDates(event, token) }
+                    launch { loadDinner(event, token) }
                     loadRelatedEvents(event.id, event.category)
                 }
                 .onFailure { error ->
-                    _errorMessage.value = error.message
+                    if (error is EntityNotFoundException) {
+                        _state.value = EventDetailState.NotFound
+                        // Confirmed gone. A failed request never gets here.
+                        localNotificationService.cancelReminder(id)
+                    } else if (loadedEvent == null) {
+                        _state.value = EventDetailState.Failed
+                    }
                 }
-
-            _isLoading.value = false
         }
+    }
+
+    fun retry() {
+        requestedId?.let { loadEvent(it) }
+    }
+
+    /** The event's page on the site, which can open a link the app can't. */
+    fun webUrl(): String? = requestedId?.let { EventShareText.url(it) }
+
+    /** A failure leaves the section out; the rest of the screen doesn't need it. */
+    private suspend fun loadOtherDates(event: Event, token: Int) {
+        val dates = eventsRepository.fetchOtherDates(event).getOrDefault(emptyList())
+        if (eventFetch.isCurrent(token)) _otherDates.value = dates
+    }
+
+    /** Asks for restaurants only when the event has a dinner time still to come. */
+    private suspend fun loadDinner(event: Event, token: Int) {
+        val now = Instant.ofEpochMilli(nowMillis())
+        val plan = DinnerBeforeShow.slot(event, now)?.let { slot ->
+            restaurantsRepository.fetchDinnerCandidates(slot.venue.latitude, slot.venue.longitude)
+                .getOrNull()
+                ?.let { DinnerPlan(slot, DinnerBeforeShow.pick(slot, it, now)) }
+        }
+        if (eventFetch.isCurrent(token)) _dinner.value = plan
     }
 
     private suspend fun loadRelatedEvents(eventId: String, category: String?) {
@@ -119,7 +183,7 @@ class EventDetailViewModel @Inject constructor(
     }
 
     fun toggleFavorite() {
-        val eventId = _event.value?.id ?: return
+        val eventId = loadedEvent?.id ?: return
         val userId = authRepository.currentUserId
         if (userId == null) {
             _favoriteError.value = "Sign in to save events."
@@ -167,6 +231,20 @@ class EventDetailViewModel @Inject constructor(
     }
 
     /**
+     * Asks the server about the event behind a set reminder: the row on screen
+     * may be a cached one from before it moved.
+     */
+    private suspend fun checkReminder(eventId: String, token: Int) {
+        val change = reminderSync.check(only = eventId).firstOrNull()
+        if (!eventFetch.isCurrent(token)) return
+        loadedEvent?.let { refreshReminderState(it) }
+        if (change == null) return
+        _reminderMessage.value = change.message
+        // The check stored the row it read, so this shows what the message says.
+        loadEvent(eventId)
+    }
+
+    /**
      * Sets or cancels the reminder for the loaded event.
      *
      * The caller is responsible for POST_NOTIFICATIONS on API 33+: it asks before
@@ -174,7 +252,7 @@ class EventDetailViewModel @Inject constructor(
      * user says no, so nothing is scheduled that could never be shown.
      */
     fun toggleReminder() {
-        val event = _event.value ?: return
+        val event = loadedEvent ?: return
         val startMillis = event.parsedDate?.toInstant()?.toEpochMilli() ?: return
         // A time-TBA row fires at 9am on its day, not an hour before a
         // placeholder time (AND-AUDIT-029).
@@ -234,7 +312,7 @@ class EventDetailViewModel @Inject constructor(
      * Returns null if location unavailable or event has no coordinates.
      */
     fun formattedDistance(): String? {
-        val coord = _event.value?.coordinate ?: return null
+        val coord = loadedEvent?.coordinate ?: return null
         return locationService.formattedDistance(coord.latitude, coord.longitude)
     }
 
@@ -246,7 +324,7 @@ class EventDetailViewModel @Inject constructor(
      * uses (AND-AUDIT-027); the intent is shared with the Saved tab through
      * [EventCalendarIntent] (AND-AUDIT-028).
      */
-    fun createCalendarIntent(): Intent? = _event.value?.let { EventCalendarIntent.build(it) }
+    fun createCalendarIntent(): Intent? = loadedEvent?.let { EventCalendarIntent.build(it) }
 
     fun setCalendarAdded() {
         _calendarAdded.value = true
@@ -261,50 +339,16 @@ class EventDetailViewModel @Inject constructor(
 
     /** Built by [EventShareText], which the Saved tab shares too (AND-AUDIT-033). */
     val shareText: String
-        get() = _event.value?.let { EventShareText.text(it) } ?: ""
+        get() = loadedEvent?.let { EventShareText.text(it) } ?: ""
 
     // MARK: - Directions
 
+    /** Null when the row has no pin; the screen then searches by name instead. */
     fun createDirectionsIntent(): Intent? {
-        val coord = _event.value?.coordinate ?: return null
+        val coord = loadedEvent?.coordinate ?: return null
         val uri = Uri.parse("google.navigation:q=${coord.latitude},${coord.longitude}")
         return Intent(Intent.ACTION_VIEW, uri).apply {
             setPackage("com.google.android.apps.maps")
         }
-    }
-
-    fun createDirectionsFallbackIntent(): Intent? {
-        val coord = _event.value?.coordinate ?: return null
-        val uri = Uri.parse("geo:${coord.latitude},${coord.longitude}?q=${coord.latitude},${coord.longitude}")
-        return Intent(Intent.ACTION_VIEW, uri)
-    }
-
-    // MARK: - Insider Tips
-
-    fun getInsiderTipText(): String {
-        val event = _event.value ?: return ""
-        val tips = mutableListOf<String>()
-
-        if (event.isFree) {
-            tips.add("This is a free event — arrive early for the best spots!")
-        }
-
-        val venue = event.venue
-        if (venue != null && venue.lowercase().contains("downtown")) {
-            tips.add("Parking can fill up fast downtown. Consider using the Des Moines Skywalk system or DART bus.")
-        } else if (event.coordinate != null) {
-            tips.add("Check the map for nearby parking options. Rideshare drops off nearby too.")
-        }
-
-        when (event.eventCategory) {
-            EventCategory.MUSIC -> tips.add("Bring ear protection for indoor venues. Outdoor shows are great with a blanket or lawn chair.")
-            EventCategory.FOOD -> tips.add("Come hungry! Many food events offer sample-size portions so you can try everything.")
-            EventCategory.OUTDOOR -> tips.add("Check the weather forecast and dress in layers. Iowa weather can change quickly!")
-            EventCategory.FAMILY -> tips.add("Most family events have activities for all ages. Strollers are usually welcome.")
-            EventCategory.ART -> tips.add("Many art events feature local Des Moines artists. Ask about pieces — they love to talk about their work!")
-            else -> tips.add("Get there a bit early to find your spot and enjoy the full experience.")
-        }
-
-        return tips.joinToString(" ")
     }
 }

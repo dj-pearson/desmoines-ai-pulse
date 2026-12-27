@@ -333,6 +333,15 @@ tasks.withType<Test> {
     inputs.file(layout.projectDirectory.file("../../tests/fixtures/restaurant-hours-cases.json"))
         .withPropertyName("restaurantHoursFixture")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // EventCategoryTest and EventStatusTest hold the app to the vocabularies the
+    // edge functions write, read from the files those functions import.
+    inputs.files(
+        layout.projectDirectory.file("../../supabase/functions/_shared/eventCategories.json"),
+        layout.projectDirectory.file("../../supabase/functions/_shared/eventStatusCases.json"),
+    )
+        .withPropertyName("sharedEventVocabularies")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // AND-AUDIT-014: make a suite that ran nothing fail.

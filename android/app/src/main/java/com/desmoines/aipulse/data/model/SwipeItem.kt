@@ -22,7 +22,7 @@ data class SwipeItem(
     val locationText: String,
     val typeLabel: String,
     val imageUrl: String?,
-    /** Event category display name — drives "more like this" boost narrowing. */
+    /** Event category as the database stores it — drives "more like this" boost narrowing. */
     val eventCategory: String? = null,
     /** Restaurant cuisine — drives "more like this" boost narrowing. */
     val cuisine: String? = null,
@@ -33,11 +33,11 @@ data class SwipeItem(
             rawId = event.id,
             itemType = SwipeItemType.EVENT,
             title = event.title,
-            subtitle = event.urgencyLabel ?: prettyCategory(event.category) ?: "Event",
+            subtitle = event.status.label ?: event.urgencyLabel ?: prettyCategory(event.category) ?: "Event",
             locationText = event.displayLocation,
             typeLabel = prettyCategory(event.category) ?: "Event",
             imageUrl = event.imageUrl,
-            eventCategory = EventCategory.from(event.category).displayName,
+            eventCategory = EventCategory.from(event.category).dbValue,
         )
 
         fun from(restaurant: Restaurant): SwipeItem = SwipeItem(

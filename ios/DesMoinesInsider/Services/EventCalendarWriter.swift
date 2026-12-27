@@ -25,7 +25,7 @@ struct EventCalendarEntry: Equatable {
         guard let date = event.parsedDate else { return nil }
         title = event.title
         location = event.displayLocation
-        notes = event.displayDescription
+        notes = event.plainDescription
         timeZone = DesMoinesTime.timeZone
         if event.hasSpecificTime {
             isAllDay = false

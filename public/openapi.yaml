@@ -305,6 +305,13 @@ components:
         is_featured:
           type: boolean
           description: Whether this is a featured event
+        event_status:
+          type: string
+          enum: [scheduled, cancelled, postponed]
+          description: >-
+            Whether the event is still on. Cancelled and postponed events stay
+            in the list, so check this before telling someone to go. For a
+            postponed event `date` is the original one.
     EventDetails:
       allOf:
         - $ref: "#/components/schemas/Event"

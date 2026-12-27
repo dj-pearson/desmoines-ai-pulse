@@ -28,10 +28,10 @@ object EventPastState {
         !event.archivedAt.isNullOrBlank() || EventSeriesSchedule.isOver(event, now)
 
     /**
-     * Add to Calendar needs a date to write and an event still to come; a
+     * Add to Calendar needs a date to write and an event still to come and still on; a
      * calendar entry for something already over is noise in the user's
      * calendar.
      */
     fun offersAddToCalendar(event: Event, isPast: Boolean): Boolean =
-        event.parsedDate != null && !isPast
+        event.parsedDate != null && !isPast && !event.status.isCalledOff
 }

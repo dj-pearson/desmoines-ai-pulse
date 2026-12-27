@@ -88,8 +88,14 @@ struct ContentCardData {
     /// Event date for the standalone day/month badge on the standard variant.
     var dateBadge: Date?
 
+    /// A last line under the meta lines on the standard variant, such as a
+    /// repeating event's other dates. Read out after the card's own label.
+    var note: String?
+
     var pills: [CardPill] = []
     var urgency: String?
+    /// Cancelled or postponed takes the place of urgency on every variant.
+    var status: EventStatus = .scheduled
 
     var isFeatured = false
     var isPremium = false
@@ -103,6 +109,43 @@ struct ContentCardData {
 
     /// Full VoiceOver description covering everything visible on the card.
     var accessibilityLabel: String = ""
+}
+
+// MARK: - State badge
+
+/// The one filled capsule that says where an event stands: "Cancelled" or
+/// "Postponed" when it is off, else its urgency ("Today"). White on a fill
+/// that clears AA in both themes, with an icon so colour is never the only
+/// signal (IOS-DD-EVENTS-25).
+struct EventStateBadge: View {
+    let text: String
+    let icon: String
+    let fill: Color
+
+    /// Nil when there is nothing to say.
+    init?(status: EventStatus, urgency: String?) {
+        if let label = status.label {
+            text = label
+            icon = status.icon
+            fill = PremiumTokens.calledOffFill
+        } else if let urgency {
+            text = urgency
+            icon = "clock.badge.exclamationmark"
+            fill = PremiumTokens.urgencyFill
+        } else {
+            return nil
+        }
+    }
+
+    var body: some View {
+        Label(text, systemImage: icon)
+            .font(.caption.bold())
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(fill, in: Capsule())
+    }
 }
 
 // MARK: - ContentCard
@@ -164,7 +207,7 @@ struct ContentCard: View {
         var prefix = ""
         if data.isSponsored { prefix += "Sponsored. " }
         if let award = data.awardBadge { prefix += "\(award) winner. " }
-        return prefix + data.accessibilityLabel
+        return prefix + data.accessibilityLabel + (data.note.map { ". \($0)" } ?? "")
     }
 
     /// Outer corner radius per variant, so the sponsored ring hugs the card edge.
@@ -223,22 +266,12 @@ struct ContentCard: View {
     @ViewBuilder
     private func pillsRow(limit: Int) -> some View {
         let shown = Array(data.pills.prefix(limit))
-        if !shown.isEmpty || data.urgency != nil || data.isFeatured {
+        let badge = EventStateBadge(status: data.status, urgency: data.urgency)
+        if !shown.isEmpty || badge != nil || data.isFeatured {
             HStack(spacing: 6) {
                 ForEach(shown) { PillView(pill: $0) }
                 Spacer(minLength: 0)
-                // White bold text on a filled capsule, as EventDetailHeader
-                // does: orange caption text on white was about 2.2:1
-                // (IOS-DD-EVENTS-25).
-                if let urgency = data.urgency {
-                    Label(urgency, systemImage: "clock.badge.exclamationmark")
-                        .font(.caption.bold())
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(PremiumTokens.urgencyFill, in: Capsule())
-                }
+                if let badge { badge }
                 if data.isFeatured {
                     Label("Featured", systemImage: "star.fill")
                         .font(.caption2.bold())
@@ -276,14 +309,8 @@ struct ContentCard: View {
             // leading: the top-leading corner already holds the category,
             // sponsored and award badges.
             .overlay(alignment: .bottomLeading) {
-                if let urgency = data.urgency {
-                    Text(urgency)
-                        .font(.caption2.bold())
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(PremiumTokens.urgencyFill, in: Capsule())
+                if let badge = EventStateBadge(status: data.status, urgency: data.urgency) {
+                    badge
                         .padding(10)
                         .accessibilityHidden(true)
                 }
@@ -314,14 +341,8 @@ struct ContentCard: View {
             // Only events carry urgency; the Dashboard "Coming up" strip
             // uses this variant for them (IOS-DD-SAVED-26).
             .overlay(alignment: .bottomLeading) {
-                if let urgency = data.urgency {
-                    Text(urgency)
-                        .font(.caption2.bold())
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(PremiumTokens.urgencyFill, in: Capsule())
+                if let badge = EventStateBadge(status: data.status, urgency: data.urgency) {
+                    badge
                         .padding(8)
                         .accessibilityHidden(true)
                 }
@@ -364,6 +385,12 @@ struct ContentCard: View {
                     .multilineTextAlignment(.leading)
                 meta(data.metaPrimary)
                 meta(data.metaSecondary)
+                if let note = data.note {
+                    Label(note, systemImage: "calendar")
+                        .appText(.caption)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 pillsRow(limit: 3)
             }
             .padding(14)
@@ -725,7 +752,9 @@ struct ContentCardSkeleton: View {
 // MARK: - Model adapters
 
 extension Event {
-    var cardData: ContentCardData {
+    var cardData: ContentCardData { cardData(at: Date()) }
+
+    func cardData(at now: Date) -> ContentCardData {
         var pills: [CardPill] = []
         if isFree {
             pills.append(CardPill(icon: "ticket", text: "FREE", tint: .green))
@@ -740,16 +769,19 @@ extension Event {
             placeholderIcon: eventCategory.icon,
             placeholderTint: eventCategory.color,
             categoryOverlay: eventCategory,
-            dateBadge: parsedDate,
+            // A run already under way names its last day in the date line; the
+            // start day on a badge would read as a date gone by.
+            dateBadge: isRunningFromEarlierDay(at: now) ? nil : parsedDate,
             pills: pills,
-            urgency: urgencyLabel,
+            urgency: urgency(at: now),
+            status: status,
             isFeatured: isFeatured == true,
             favorite: .managed(kind: .event, id: id, title: title),
-            accessibilityLabel: eventCardAccessibilityLabel
+            accessibilityLabel: eventCardAccessibilityLabel(at: now)
         )
         data.isSponsored = isActivelySponsored
         if let date = parsedDate {
-            data.metaPrimary = CardMetaLine(icon: "clock", text: cardDateText(date))
+            data.metaPrimary = CardMetaLine(icon: "clock", text: cardDateText(date, at: now))
         }
         data.metaSecondary = CardMetaLine(icon: "mappin", text: displayLocation)
         return data
@@ -757,8 +789,10 @@ extension Event {
 
     /// The card's date line in Des Moines time, with " - Time TBA" instead of
     /// a placeholder time (IOS-DD-EVENTS-05). Internal so the Saved rows and
-    /// the shared plan text use it too (IOS-DD-SAVED-11).
-    func cardDateText(_ date: Date) -> String {
+    /// the shared plan text use it too (IOS-DD-SAVED-11). A run already under
+    /// way says "Through Sun, Aug 23" instead of the day it opened.
+    func cardDateText(_ date: Date, at now: Date = Date()) -> String {
+        if let run = cardRunLabel(at: now) { return run }
         let day = DesMoinesTime.style(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         guard hasSpecificTime else { return date.formatted(day) + " - Time TBA" }
         return date.formatted(DesMoinesTime.style(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))
@@ -766,9 +800,11 @@ extension Event {
     }
 
     /// Full label for the standalone (standard) card.
-    private var eventCardAccessibilityLabel: String {
+    private func eventCardAccessibilityLabel(at now: Date) -> String {
         var parts: [String] = [title]
-        if let date = parsedDate {
+        if let run = cardRunLabel(at: now) {
+            parts.append(run)
+        } else if let date = parsedDate {
             if hasSpecificTime {
                 parts.append(date.formatted(DesMoinesTime.style(.dateTime.weekday(.wide).month(.wide).day().hour().minute()))
                     + (DesMoinesTime.deviceDiffersFromCentral(at: date) ? " Central time" : ""))
@@ -780,7 +816,7 @@ extension Event {
         if isFree { parts.append("Free event") }
         else if let price, !price.isEmpty { parts.append(price) }
         if isFeatured == true { parts.append("Featured event") }
-        if let urgency = urgencyLabel { parts.append(urgency) }
+        if let badge = badgeLabel(at: now) { parts.append(badge) }
         return parts.joined(separator: ". ")
     }
 }

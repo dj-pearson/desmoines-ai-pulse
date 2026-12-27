@@ -16,6 +16,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.AlertDialog
@@ -60,6 +61,7 @@ import com.desmoines.aipulse.util.AuthCallbackNotices
 import com.desmoines.aipulse.util.DeepLinkHandler
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.PasswordRecoveryGate
+import com.desmoines.aipulse.util.ReminderSync
 import com.desmoines.aipulse.util.ShortcutDispatcher
 import kotlinx.coroutines.launch
 
@@ -76,6 +78,7 @@ fun MainScreen(
     shortcutDispatcher: ShortcutDispatcher,
     authCallbackNotices: AuthCallbackNotices,
     passwordRecoveryGate: PasswordRecoveryGate,
+    reminderSync: ReminderSync,
     widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
 ) {
     val useNavRail = widthSizeClass != WindowWidthSizeClass.Compact
@@ -236,6 +239,16 @@ fun MainScreen(
     // The failure text is saveable so the dialog survives a rotation.
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
+
+    // A reminded event moved or was called off, and notifications are off.
+    val reminderMessages by reminderSync.messages.collectAsStateWithLifecycle()
+    val reminderMessage = reminderMessages.firstOrNull()
+    LaunchedEffect(reminderMessage) {
+        reminderMessage?.let {
+            snackbarHostState.showSnackbar(it, duration = SnackbarDuration.Long)
+            reminderSync.consumeMessage(it)
+        }
+    }
     var authCallbackFailure by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingAuthNotice by authCallbackNotices.pending.collectAsStateWithLifecycle()
     LaunchedEffect(pendingAuthNotice) {

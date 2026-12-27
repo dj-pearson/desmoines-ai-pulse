@@ -1,5 +1,8 @@
 package com.desmoines.aipulse.ui.screens.home
 
+import com.desmoines.aipulse.ui.components.EventStatusLabel
+import com.desmoines.aipulse.util.EventPrice
+import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -129,7 +132,7 @@ fun FeaturedEventCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            EventTimeText.dayText(event, "MMM d")?.let { dayText ->
+            (EventRunText.cardLabel(event) ?: EventTimeText.dayText(event, "MMM d"))?.let { dayText ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -148,7 +151,9 @@ fun FeaturedEventCard(
                 }
             } ?: Spacer(modifier = Modifier.width(1.dp))
 
-            if (event.isFree) {
+            if (event.status.isCalledOff) {
+                EventStatusLabel(event.status)
+            } else if (event.isFree) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -170,6 +175,12 @@ fun FeaturedEventCard(
                         color = StatusSuccess
                     )
                 }
+            } else if (EventPrice.isFree(event.price) == null) {
+                Text(
+                    text = event.priceLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

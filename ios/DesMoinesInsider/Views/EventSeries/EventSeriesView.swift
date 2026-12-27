@@ -117,6 +117,9 @@ struct EventSeriesView: View {
             if !detail.isEmpty {
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
+            if let status = event.status.label {
+                Label(status, systemImage: event.status.icon).font(.subheadline.weight(.semibold))
+            }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)

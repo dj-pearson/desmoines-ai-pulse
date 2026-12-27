@@ -3,6 +3,7 @@ import { Helmet } from "react-helmet-async";
 import SEOHead from "@/components/SEOHead";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { BRAND } from "@/lib/brandConfig";
+import { SUBMISSION_REVIEW_COPY } from "@/lib/businessCopy";
 import { ABOUT_PATH, organizationNode } from "@/lib/articleSchema";
 import { toJsonLd } from "@/lib/jsonLd";
 
@@ -16,7 +17,7 @@ import { toJsonLd } from "@/lib/jsonLd";
  *
  *   coverage area           Index.tsx FAQ "Which areas does Des Moines Insider cover?"
  *   daily event crawl       .github/workflows/event-crawler.yml (Catch Des Moines, 6 AM Central)
- *   submissions in 48 hours src/pages/SubmitEvent.tsx
+ *   submission review       src/lib/businessCopy.ts
  *   weekly / monthly review Index.tsx FAQ "How often are the listings updated?", public/llms.txt
  *   archived past events    src/pages/NotFound.tsx
  *   AI-assisted articles    ArticleDetails.tsx AIDisclosureNotice copy
@@ -119,8 +120,7 @@ export default function About() {
                 <li>
                   <strong>Submitted events</strong> come in through the{" "}
                   <Link to="/submit-event" className="text-primary underline hover:no-underline">submission form</Link>{" "}
-                  and a person reviews each one, usually within 48 hours, before
-                  it appears.
+                  and are checked before they appear. {SUBMISSION_REVIEW_COPY}
                 </li>
                 <li>
                   <strong>Restaurants</strong>, including the hours behind

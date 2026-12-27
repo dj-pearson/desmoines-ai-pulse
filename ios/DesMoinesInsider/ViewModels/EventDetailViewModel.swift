@@ -28,15 +28,32 @@ final class EventDetailViewModel {
     /// which is what put "no longer available" over a real past event.
     private(set) var isArchived = false
 
+    /// The server answered for the row on screen. Until it does the row may be
+    /// an old cached copy, which must not move a reminder.
+    private(set) var isConfirmed = false
+
+    /// The other upcoming dates of this event.
+    private(set) var otherDates: [Event] = []
+    /// Restaurants near the venue. `DinnerBeforeShow` picks from them.
+    private(set) var nearbyRestaurants: [Restaurant] = []
+    /// One of the two could not be read. The sections stay away rather than
+    /// say there is nothing, and the screen asks again once back online.
+    private(set) var planningFailed = false
+
     private let service: EventDetailProviding
+    private let restaurants: NearbyRestaurantProviding
     private let favorites = FavoritesService.shared
 
     /// Defaults to the shared service, so no call site changes and no view is
     /// touched. The parameter exists so a test can arrange what the fetch
     /// returns, which is the only way the background-refresh behaviour in
     /// IOS-AUDIT-UX-058 can be asserted at all (IOS-AUDIT-TEST-006).
-    init(service: EventDetailProviding = EventsService.shared) {
+    init(
+        service: EventDetailProviding = EventsService.shared,
+        restaurants: NearbyRestaurantProviding = RestaurantsService.shared
+    ) {
         self.service = service
+        self.restaurants = restaurants
     }
 
     // MARK: - Load Event
@@ -47,6 +64,7 @@ final class EventDetailViewModel {
 
         do {
             event = try await service.fetchEvent(id: id)
+            isConfirmed = true
             if let category = event?.category {
                 relatedEvents = try await service.fetchRelatedEvents(eventId: id, category: category)
             }
@@ -81,8 +99,11 @@ final class EventDetailViewModel {
     ///
     /// isLoading is deliberately NOT raised here. There is already something on
     /// screen; a loading flag would describe work the user is not waiting for.
-    func loadEvent(_ prefetched: Event) async {
+    ///
+    /// - Parameter isArchived: the caller read it as a retired row.
+    func loadEvent(_ prefetched: Event, isArchived: Bool = false) async {
         event = prefetched
+        self.isArchived = isArchived
 
         async let related: Void = loadRelated(id: prefetched.id, category: prefetched.category)
         async let refreshed: Void = refreshFromServer(id: prefetched.id)
@@ -95,6 +116,47 @@ final class EventDetailViewModel {
             relatedEvents = try await service.fetchRelatedEvents(eventId: id, category: category)
         } catch {
             relatedEvents = []
+        }
+    }
+
+    // MARK: - Other dates and dinner
+
+    /// What the lower half of the screen adds. Called after `loadEvent`, so
+    /// both work from the refreshed row: an event that has since moved or been
+    /// called off gets no dinner for its old time.
+    func loadPlanning(now: Date = Date()) async {
+        guard let event else { return }
+        planningFailed = false
+        async let dates: Void = loadOtherDates(of: event, now: now)
+        async let dinner: Void = loadNearbyRestaurants(for: event, now: now)
+        _ = await (dates, dinner)
+    }
+
+    private func loadOtherDates(of event: Event, now: Date) async {
+        do {
+            otherDates = try await service.fetchOtherDates(of: event, now: now)
+        } catch {
+            if !EventsViewModel.isCancellation(error) { planningFailed = true }
+        }
+    }
+
+    /// No request at all when the event can't have a dinner before it.
+    private func loadNearbyRestaurants(for event: Event, now: Date) async {
+        guard !isArchived, !isUnavailable,
+              DinnerBeforeShow.slot(for: event, now: now) != nil,
+              let venue = DinnerBeforeShow.venue(of: event) else {
+            nearbyRestaurants = []
+            return
+        }
+        do {
+            nearbyRestaurants = try await restaurants.fetchNearbyRestaurants(
+                latitude: venue.coordinate.latitude,
+                longitude: venue.coordinate.longitude,
+                radiusMiles: DinnerBeforeShow.maxMiles,
+                limit: DinnerBeforeShow.scanLimit
+            )
+        } catch {
+            if !EventsViewModel.isCancellation(error) { planningFailed = true }
         }
     }
 
@@ -125,7 +187,16 @@ final class EventDetailViewModel {
             // stays silent, for the reason above. "No such row" is then either
             // a past event the archive sweep retired or genuinely gone.
             guard Self.isNotFound(error) else { return }
-            if let archived = await archivedRow(id: id) {
+            let archived: Event?
+            do {
+                archived = try await service.fetchArchivedEvent(id: id)
+            } catch {
+                // Known to be a past event already: a failed second look
+                // does not make it "no longer available".
+                if isArchived { return }
+                archived = nil
+            }
+            if let archived {
                 isArchived = true
                 isUnavailable = false
                 if Self.contentDiffers(archived, from: event) { event = archived }
@@ -137,6 +208,7 @@ final class EventDetailViewModel {
         }
         isUnavailable = false
         isArchived = false
+        isConfirmed = true
         guard Self.contentDiffers(fresh, from: event) else { return }
         event = fresh
     }

@@ -15,6 +15,7 @@ import com.desmoines.aipulse.util.FetchGeneration
 import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
+import com.desmoines.aipulse.util.ReminderSync
 import com.desmoines.aipulse.util.onReconnect
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
@@ -40,6 +41,7 @@ class FavoritesViewModel @Inject constructor(
     private val networkMonitor: NetworkMonitor,
     private val billingService: BillingService,
     private val localNotificationService: LocalNotificationService,
+    private val reminderSync: ReminderSync,
 ) : ViewModel() {
 
     /** Clock for the reminder rule; a test pins it. */
@@ -137,6 +139,13 @@ class FavoritesViewModel @Inject constructor(
         // Read on every load and refresh: a reminder set or cancelled on event
         // detail, or fired since, shows correctly when Saved is pulled again.
         refreshReminderIds()
+        viewModelScope.launch {
+            val changes = reminderSync.check()
+            refreshReminderIds()
+            if (changes.isNotEmpty()) {
+                _reminderMessage.value = changes.joinToString("\n") { "${it.title}: ${it.message}" }
+            }
+        }
         val userId = getCurrentUserId()
         _isAuthenticated.value = userId != null
 

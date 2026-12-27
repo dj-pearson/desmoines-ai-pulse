@@ -30,7 +30,10 @@ object EventShareText {
      * skips the day rather than guessing one.
      */
     fun text(event: Event): String {
-        val parts = mutableListOf(event.title)
+        // "Cancelled: Jazz Night", once, however the title says it.
+        val parts = mutableListOf(
+            event.status.label?.let { "$it: ${EventStatus.splitTitle(event.title).title}" } ?: event.title,
+        )
         EventTimeText.dayText(event, "MMM d, yyyy")?.let { day ->
             val time = EventTimeText.timeText(event)
             parts.add(if (event.hasSpecificTime) "$day $time" else "$day (${EventTimeText.TIME_TBA})")

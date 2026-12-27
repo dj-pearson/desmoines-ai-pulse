@@ -284,7 +284,8 @@ export default function Unsubscribe() {
               <Alert>
                 <CheckCircle2 className="h-4 w-4 text-green-600" />
                 <AlertDescription>
-                  Saved-search alerts are off. Your saved searches, any
+                  Saved-search alerts are off, and so are emails about changes
+                  to events you saved. Your saved searches and events, any
                   newsletter you get and your other emails are unchanged.{" "}
                   <Link to="/dashboard?tab=saved-searches" className="underline">
                     Manage saved searches

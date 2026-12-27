@@ -91,6 +91,9 @@ struct DashboardView: View {
             case .trip(let t): ItineraryDetailView(trip: t)
             }
         }
+        // Event detail links to other events and restaurants by value.
+        .navigationDestination(for: Event.self) { EventDetailView(event: $0) }
+        .navigationDestination(for: Restaurant.self) { RestaurantDetailView(restaurant: $0) }
         .navigationDestination(for: SavedSearch.self) { SavedSearchResultsView(savedSearch: $0) }
         .sheet(isPresented: $showTripPlanner, onDismiss: { Task { await loadTrips() } }) {
             TripPlannerView(showsCloseButton: true)
@@ -113,7 +116,7 @@ struct DashboardView: View {
                                 ContentCard(event.cardData, variant: .compact, decorative: true)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel([event.title, event.urgency(at: Date())].compactMap { $0 }.joined(separator: ". "))
+                            .accessibilityLabel([event.title, event.badgeLabel()].compactMap { $0 }.joined(separator: ". "))
                         }
                     }
                     .padding(.horizontal)

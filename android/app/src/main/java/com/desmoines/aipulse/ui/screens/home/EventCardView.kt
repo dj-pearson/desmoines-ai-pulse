@@ -1,5 +1,9 @@
 package com.desmoines.aipulse.ui.screens.home
 
+import com.desmoines.aipulse.ui.components.EventStatusLabel
+import com.desmoines.aipulse.util.EventPrice
+import com.desmoines.aipulse.util.EventRepeats
+import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.UiFormatLocale
 import androidx.compose.foundation.background
@@ -17,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocationOn
@@ -74,22 +79,26 @@ fun EventCardView(
     event: Event,
     isFavorited: Boolean = false,
     onFavoriteClick: ((String) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The other days this event is on, when the list shows it once (EventRepeats). */
+    laterDays: List<LocalDate> = emptyList(),
 ) {
+    val moreDates = if (laterDays.isEmpty()) null else EventRepeats.moreDatesLabel(laterDays)
     val category = event.eventCategory
 
     // Accessibility label
     val accessibilityLabel = buildString {
         append(event.title)
-        EventTimeText.spokenDateTime(event, "EEEE, MMMM d")?.let {
+        event.status.label?.let { append(". $it") }
+        (EventRunText.cardLabel(event) ?: EventTimeText.spokenDateTime(event, "EEEE, MMMM d"))?.let {
             append(". ")
             append(it)
         }
+        moreDates?.let { append(". ${it.removePrefix("+")}") }
         append(". ${event.displayLocation}")
-        if (event.isFree) append(". Free event")
-        else if (!event.price.isNullOrEmpty()) append(". ${event.price}")
+        append(if (event.isFree) ". Free event" else ". ${event.priceLabel}")
         if (event.isFeatured == true) append(". Featured event")
-        event.urgencyLabel?.let { append(". $it") }
+        if (!event.status.isCalledOff) event.urgencyLabel?.let { append(". $it") }
     }
 
     Card(
@@ -216,7 +225,9 @@ fun EventCardView(
                 Spacer(modifier = Modifier.height(Dimens.SpacingSm))
 
                 // Date/time row
-                EventTimeText.dateTimeText(event, "EEE, MMM d", "h:mm a", " · ")?.let { dateTime ->
+                val dateLine = EventRunText.cardLabel(event)
+                    ?: EventTimeText.dateTimeText(event, "EEE, MMM d", "h:mm a", " · ")
+                dateLine?.let { dateTime ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clearAndSetSemantics { }
@@ -234,6 +245,27 @@ fun EventCardView(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                moreDates?.let { label ->
+                    Row(modifier = Modifier.clearAndSetSemantics { }) {
+                        Icon(
+                            imageVector = Icons.Filled.CalendarMonth,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -291,9 +323,10 @@ fun EventCardView(
                                 color = StatusSuccess
                             )
                         }
-                    } else if (!event.price.isNullOrEmpty()) {
+                    } else if (EventPrice.isFree(event.price) == false) {
                         Row(
                             modifier = Modifier
+                                .weight(1f, fill = false)
                                 .clip(RoundedCornerShape(50))
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -307,22 +340,29 @@ fun EventCardView(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = event.price,
+                                text = event.priceLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     } else {
-                        Spacer(modifier = Modifier.width(1.dp))
+                        Text(
+                            text = event.priceLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Urgency label
-                        event.urgencyLabel?.let { urgency ->
+                        // Called off says more than how soon it was
+                        EventStatusLabel(event.status)
+                        event.urgencyLabel?.takeUnless { event.status.isCalledOff }?.let { urgency ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)

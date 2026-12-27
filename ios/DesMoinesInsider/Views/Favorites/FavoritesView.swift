@@ -113,6 +113,11 @@ struct FavoritesView: View {
             .navigationDestination(for: Article.self) { article in
                 ArticleDetailView(article: article)
             }
+            .onChange(of: viewModel.reminderNotice) { _, notice in
+                guard let notice else { return }
+                toast = .info(notice, icon: "bell")
+                viewModel.reminderNotice = nil
+            }
     }
 
     private func lifecycle<Content: View>(_ content: Content) -> some View {
@@ -304,6 +309,7 @@ struct FavoritesView: View {
                 }
 
                 if SavedSegment.showsEvents(segment) {
+                    changedSection
                     ForEach(groups.filter { $0.bucket != .past }) { group in
                         eventSection(group, now: now)
                     }
@@ -415,6 +421,29 @@ struct FavoritesView: View {
         .padding(.horizontal)
     }
 
+    // MARK: - Changed
+
+    @ViewBuilder
+    private var changedSection: some View {
+        let updates = viewModel.changedEvents
+        if !updates.isEmpty {
+            SavedChangedSection(
+                updates: updates,
+                onOpen: { openEvent($0) },
+                onDismiss: { viewModel.acknowledgeChanges(updates.map(\.event)) },
+                onRemind: { event in
+                    Task { toast = reminderToast(await LocalNotificationService.shared.toggleReminder(for: event)) }
+                }
+            )
+        }
+    }
+
+    /// Opening an event is seeing its change.
+    private func openEvent(_ event: Event) {
+        viewModel.acknowledgeChanges([event])
+        navigationPath.append(event)
+    }
+
     // MARK: - Event sections
 
     private func eventSection(_ group: SavedEventGroup, now: Date) -> some View {
@@ -434,7 +463,7 @@ struct FavoritesView: View {
             event: event,
             isPast: isPast,
             now: now,
-            onOpen: { navigationPath.append(event) },
+            onOpen: { openEvent(event) },
             onRemove: { startRemoval(.event(event)) },
             onToast: { toast = $0 },
             onCalendarResult: { showCalendarResult($0) }
@@ -479,7 +508,7 @@ struct FavoritesView: View {
         let notifications = LocalNotificationService.shared
         var scheduled = 0
         var firstOther: LocalNotificationService.ReminderResult?
-        for event in events where !notifications.isReminderSet(for: event.id) {
+        for event in events where !event.isCalledOff && !notifications.isReminderSet(for: event.id) {
             guard let result = await notifications.toggleReminder(for: event) else { continue }
             if case .scheduled = result {
                 scheduled += 1
@@ -762,9 +791,13 @@ private struct FavoriteEventRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var reminderSet: Bool { notifications.isReminderSet(for: event.id) }
-    private var showsReminder: Bool { !isPast && !event.isOver(at: now) }
-    /// An event that is over, or has no date, has nothing to put on a calendar.
-    private var showsAddToCalendar: Bool { showsReminder && event.parsedDate != nil }
+    /// The detail screen's rule: nothing new for an event that is over or
+    /// called off, but a set reminder stays so it can be cancelled.
+    private var available: EventActionAvailability {
+        event.actionAvailability(at: now, reminderSet: reminderSet)
+    }
+    private var showsReminder: Bool { available.reminder }
+    private var showsAddToCalendar: Bool { available.calendar }
 
     private func addToCalendar() {
         Task { onCalendarResult(await EventCalendarWriter.add(event)) }
@@ -796,7 +829,7 @@ private struct FavoriteEventRow: View {
                 // Des Moines time, "Time TBA" for untimed rows, weekday
                 // included (IOS-DD-SAVED-11).
                 if let date = event.parsedDate {
-                    Label(event.cardDateText(date), systemImage: "calendar")
+                    Label(event.cardDateText(date, at: now), systemImage: "calendar")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -806,14 +839,9 @@ private struct FavoriteEventRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 
-                if !isPast, let urgency = event.urgency(at: now) {
-                    Text(urgency)
-                        .font(.caption2.bold())
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(PremiumTokens.urgencyFill, in: Capsule())
+                // Inside the row's button, so VoiceOver reads it with the title.
+                if let badge = EventStateBadge(status: event.status, urgency: event.urgency(at: now)) {
+                    badge
                 }
             }
         } accessory: {

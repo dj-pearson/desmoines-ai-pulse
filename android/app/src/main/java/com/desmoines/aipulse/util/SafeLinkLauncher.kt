@@ -66,6 +66,17 @@ object SafeLinkLauncher {
     }
 
     /**
+     * [openMap] for a place with no coordinates: a search for [query] in the
+     * Google Maps app, then any `geo:` handler, then the browser.
+     */
+    fun openMapSearch(context: Context, query: String): Boolean {
+        val geo = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(query)}"))
+        return launch(context, Intent(geo).setPackage("com.google.android.apps.maps")) ||
+            launch(context, geo) ||
+            openUrl(context, "https://www.google.com/maps/search/?api=1&query=${Uri.encode(query)}")
+    }
+
+    /**
      * Starts [intent], returning false instead of throwing when nothing on the
      * device handles it.
      *

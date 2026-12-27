@@ -18,7 +18,8 @@
 //      midnight, which is 6-7 PM Central the evening BEFORE, so the last day
 //      of the requested range was missing entirely.
 //
-// The response shape is unchanged apart from one added field (end_date).
+// The response shape is unchanged apart from two added fields (end_date, and
+// event_status, which reads the title's own notice as well as the column).
 
 import {
   applyEventVisibility,
@@ -107,4 +108,18 @@ export function applyEventListFilters<Q extends EventFilterBuilder<Q>>(
   }
 
   return out.or(groups.length === 1 ? upcomingOrRunningFilter(lower) : `and(${groups.join(",")})`);
+}
+
+/**
+ * Runs the list read with event_status, and once more without it where
+ * migration 20261223150010 has not been applied. Everything else about the
+ * second read is the caller's own query, so count, order and paging match.
+ */
+export async function readWithEventStatus<R extends { error: { code?: string; message?: string } | null }>(
+  columns: string,
+  read: (columns: string) => PromiseLike<R>,
+): Promise<R> {
+  const first = await read(`${columns}, event_status`);
+  const missing = first.error?.code === "42703" && (first.error.message ?? "").includes("event_status");
+  return missing ? await read(columns) : first;
 }

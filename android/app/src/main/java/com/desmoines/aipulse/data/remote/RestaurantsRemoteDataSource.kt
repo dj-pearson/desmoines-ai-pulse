@@ -4,11 +4,14 @@ import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.RestaurantSortOption
 import com.desmoines.aipulse.util.Config
+import com.desmoines.aipulse.util.DinnerBeforeShow
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Count
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.postgrest.query.filter.TextSearchType
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.serialization.Serializable
@@ -309,6 +312,32 @@ class RestaurantsRemoteDataSource @Inject constructor(
         }
     }
 
+    /**
+     * Restaurants with stored hours in the box around a venue that
+     * [DinnerBeforeShow] picks from. A table read, because
+     * restaurants_within_radius returns no hours; the write-ups are left out.
+     */
+    suspend fun fetchDinnerCandidates(latitude: Double, longitude: Double): List<Restaurant> {
+        // Degrees that cover PAIR_MAX_MILES at Des Moines' latitude, as on the web.
+        val latPad = DinnerBeforeShow.PAIR_MAX_MILES / 69
+        val lngPad = DinnerBeforeShow.PAIR_MAX_MILES / 51.6
+        return db().from("restaurants").select(DINNER_COLUMNS) {
+            filter {
+                neq("is_merged", true)
+                filterNot("hours_json", FilterOperator.IS, null)
+                // Nested, because of two filters on one column only the first is sent.
+                and {
+                    gte("latitude", latitude - latPad)
+                    lte("latitude", latitude + latPad)
+                    gte("longitude", longitude - lngPad)
+                    lte("longitude", longitude + lngPad)
+                }
+            }
+            order("id", Order.ASCENDING)
+            limit(DINNER_SCAN)
+        }.decodeList<Restaurant>()
+    }
+
     // endregion
 
     // region Fuzzy Search
@@ -356,4 +385,14 @@ class RestaurantsRemoteDataSource @Inject constructor(
     }
 
     // endregion
+
+    private companion object {
+        val DINNER_COLUMNS = Columns.list(
+            "id", "name", "cuisine", "price_range", "latitude", "longitude",
+            "status", "business_status", "hours_json", "opening_date",
+        )
+
+        /** More than the restaurants within a mile and a half of downtown. */
+        const val DINNER_SCAN = 500L
+    }
 }

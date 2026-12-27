@@ -96,6 +96,10 @@ class RestaurantsRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun fetchDinnerCandidates(latitude: Double, longitude: Double): Result<List<Restaurant>> =
+        suspendRunCatching { remoteDataSource.fetchDinnerCandidates(latitude, longitude) }
+            .onFailure { AppLogger.network.error("fetchDinnerCandidates failed: ${it.message}", it) }
+
     override suspend fun fetchAvailableCuisines(): Result<List<String>> {
         // Cuisines are a simple list, cache with a fixed key
         return suspendRunCatching {

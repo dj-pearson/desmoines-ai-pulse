@@ -78,6 +78,11 @@ vi.mock("@/integrations/supabase/client", () => {
         return c;
       };
     }
+    c.ilike = (col: string, pattern: string) => {
+      const re = new RegExp(`^${pattern.replace(/%/g, ".*")}$`, "i");
+      preds.push((r) => re.test(String(r[col])));
+      return c;
+    };
     c.is = (col: string, v: unknown) => {
       preds.push((r) => (r[col] ?? null) === v);
       return c;
@@ -98,7 +103,7 @@ vi.mock("@/integrations/supabase/client", () => {
   return { supabase: { from: () => chain() } };
 });
 
-const { useRelatedEvents, useSameNightNearby } = await import("../useRelatedEvents");
+const { useRelatedEvents, useSameNightNearby, useEventSeries, SERIES_LIMIT } = await import("../useRelatedEvents");
 
 function wrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -225,5 +230,47 @@ describe("event detail rails keep running multi-day events", () => {
     );
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.events).toEqual([]);
+  });
+});
+
+describe("other dates of the same show", () => {
+  const night = (id: string, title: string, day: number): Row => ({
+    id,
+    title,
+    category: "Community",
+    date: new Date(Date.UTC(2026, 7, 16 + day)).toISOString(),
+    end_date: null,
+    ...VENUE,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("matches titles the way the hub folds them", async () => {
+    rows = [
+      night("a", "Trivia Night", 0),
+      night("b", "TRIVIA night!", 7),
+      night("c", "Trivia Night (POSTPONED)", 14),
+      night("d", "Trivia Night for Teens", 15),
+    ];
+    const { result } = renderHook(() => useEventSeries({ id: "a", title: "Trivia Night", date: String(rows[0].date) }), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.events.length).toBeGreaterThan(0));
+    expect(result.current.events.map((e) => e.id)).toEqual(["b", "c"]);
+  });
+
+  it("lists a season of weekly dates, not only the first few", async () => {
+    rows = Array.from({ length: 20 }, (_, i) => night(`n${i}`, "Trivia Night", i * 7));
+    const { result } = renderHook(() => useEventSeries({ id: "n0", title: "Trivia Night", date: String(rows[0].date) }), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.events.length).toBeGreaterThan(0));
+    expect(result.current.events).toHaveLength(SERIES_LIMIT);
   });
 });

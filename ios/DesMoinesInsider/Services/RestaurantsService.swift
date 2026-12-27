@@ -563,3 +563,11 @@ protocol RestaurantDetailProviding: Sendable {
 }
 
 extension RestaurantsService: RestaurantDetailProviding {}
+
+/// Restaurants around a point, nearest first. What event detail's dinner
+/// suggestions need.
+protocol NearbyRestaurantProviding: Sendable {
+    func fetchNearbyRestaurants(latitude: Double, longitude: Double, radiusMiles: Double, limit: Int) async throws -> [Restaurant]
+}
+
+extension RestaurantsService: NearbyRestaurantProviding {}

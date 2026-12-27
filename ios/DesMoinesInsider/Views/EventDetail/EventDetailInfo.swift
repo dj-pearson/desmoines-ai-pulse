@@ -4,6 +4,12 @@ import SwiftUI
 struct EventDetailInfo: View {
     let event: Event
 
+    @Environment(\.openURL) private var openURL
+
+    /// The web's sentence (EventDetails.tsx).
+    private static let aiExplanation =
+        "This description was rewritten or expanded with AI from the source listing. Check times and prices with the source."
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             locationRow
@@ -50,14 +56,17 @@ struct EventDetailInfo: View {
 
             Spacer()
 
-            if event.coordinate != nil {
+            // By the pin, or by name and address when the row has none.
+            if let url = event.directionsURL {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    openInMaps()
+                    openURL(url)
                 } label: {
                     Image(systemName: "arrow.triangle.turn.up.right.circle.fill")
                         .font(.title2)
                         .foregroundStyle(.blue)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Get directions to \(event.venue ?? event.displayLocation)")
             }
@@ -119,25 +128,15 @@ struct EventDetailInfo: View {
     private var descriptionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !event.displayDescription.isEmpty {
-                Text("About")
-                    .font(.title3.bold())
-
-                Text(event.displayDescription)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .lineSpacing(4)
+                AIAssistedHeading(
+                    title: "About",
+                    explanation: event.descriptionIsAIWritten ? Self.aiExplanation : nil
+                )
+                PlainTextBlocks(event.displayDescription)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
-    }
-
-    // MARK: - Helpers
-
-    private func openInMaps() {
-        guard let coord = event.coordinate else { return }
-        let url = URL(string: "maps://?daddr=\(coord.latitude),\(coord.longitude)")!
-        UIApplication.shared.open(url)
     }
 }
 

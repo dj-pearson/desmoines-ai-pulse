@@ -42,14 +42,14 @@ enum WeekendGuide {
 
     /// "Our picks": featured rows first, then rows with an editorial write-up,
     /// then the rest, soonest first within each; nothing that is already
-    /// over; each id once.
+    /// over or called off; each id once.
     static func picks(_ events: [Event], now: Date, max: Int = 6) -> [Event] {
         func rank(_ e: Event) -> Int {
             if e.isFeatured == true { return 0 }
             if let writeup = e.aiWriteup, !writeup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return 1 }
             return 2
         }
-        let live = unique(events).filter { !$0.isOver(at: now) }
+        let live = unique(events).filter { !$0.isOver(at: now) && !$0.isCalledOff }
         let ordered = live.enumerated().sorted { a, b in
             let ra = rank(a.element), rb = rank(b.element)
             if ra != rb { return ra < rb }

@@ -7,12 +7,15 @@ import SwiftUI
 struct EventDetailGoodToKnow: View {
     let event: Event
 
+    /// Everything here is model-written. The first heading says so, once.
+    private static let aiExplanation = "Written with AI from the event listing. Check times, prices and details with the organizer."
+
     /// The writeup, when it adds something. displayDescription prefers the
     /// enhanced description, so an existing writeup was hidden behind it.
     static func insiderTake(for event: Event) -> String? {
         guard let writeup = event.aiWriteup?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !writeup.isEmpty,
-              writeup != event.displayDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+              !AIText.plain(writeup).isEmpty,
+              AIText.plain(writeup) != event.plainDescription
         else { return nil }
         return writeup
     }
@@ -39,21 +42,16 @@ struct EventDetailGoodToKnow: View {
             VStack(alignment: .leading, spacing: 18) {
                 if let take {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Insider take")
-                            .font(.title3.bold())
-                            .accessibilityAddTraits(.isHeader)
-                        Text(take)
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .lineSpacing(4)
+                        AIAssistedHeading(title: "Insider take", explanation: Self.aiExplanation)
+                        PlainTextBlocks(take)
                     }
                 }
 
                 if !facts.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Good to know")
-                            .font(.title3.bold())
-                            .accessibilityAddTraits(.isHeader)
+                        AIAssistedHeading(
+                            title: "Good to know", explanation: take == nil ? Self.aiExplanation : nil
+                        )
                         ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Image(systemName: "checkmark.circle.fill")
@@ -70,9 +68,9 @@ struct EventDetailGoodToKnow: View {
 
                 if !questions.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Questions")
-                            .font(.title3.bold())
-                            .accessibilityAddTraits(.isHeader)
+                        AIAssistedHeading(
+                            title: "Questions", explanation: take == nil && facts.isEmpty ? Self.aiExplanation : nil
+                        )
                         ForEach(Array(questions.enumerated()), id: \.offset) { _, item in
                             DisclosureGroup {
                                 Text(item.answer)

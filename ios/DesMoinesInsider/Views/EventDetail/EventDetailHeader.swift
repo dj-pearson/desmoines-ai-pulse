@@ -5,9 +5,15 @@ struct EventDetailHeader: View {
     let event: Event
     let onImageTap: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         VStack(spacing: 0) {
             heroImage
+            // Above the date: the postponed sentence says "the date below".
+            if let notice = event.status.notice {
+                statusNotice(notice)
+            }
             dateTimeSection
         }
     }
@@ -66,6 +72,25 @@ struct EventDetailHeader: View {
         }
     }
 
+    // MARK: - Called off
+
+    private func statusNotice(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: event.status.icon)
+                .accessibilityHidden(true)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.white)
+        .padding(12)
+        .background(PremiumTokens.calledOffFill, in: RoundedRectangle(cornerRadius: PremiumTokens.cornerMd))
+        .padding(.horizontal)
+        .padding(.top, 12)
+        .accessibilityElement(children: .combine)
+    }
+
     // MARK: - Date & Time
 
     /// The day, in Des Moines time (IOS-DD-EVENTS-05).
@@ -82,44 +107,86 @@ struct EventDetailHeader: View {
             + DesMoinesTime.zoneSuffix(at: date)
     }
 
+    /// Everything the date block says, read once so the text and the VoiceOver
+    /// label cannot disagree.
+    private struct DateLines {
+        let day: String
+        let time: String
+        let run: String?
+        let movedFrom: String?
+        let urgency: String?
+
+        var spoken: String {
+            var label = day + ", " + time
+            if let run { label += ". \(run)" }
+            if let movedFrom { label += ". \(movedFrom)" }
+            if let urgency { label += ". \(urgency)" }
+            return label
+        }
+    }
+
+    private func dateLines(_ date: Date, now: Date) -> DateLines {
+        DateLines(
+            day: dayText(date),
+            time: timeText(date),
+            run: event.runLabel(at: now),
+            movedFrom: event.movedFromDay(at: now).map { "Moved from \($0)" },
+            urgency: event.urgency(at: now)
+        )
+    }
+
+    /// Side by side, or stacked at accessibility text sizes where the urgency
+    /// label would squeeze the date into a column of single words.
+    private var dateLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+    }
+
     @ViewBuilder
     private var dateTimeSection: some View {
         // Date & Time — grouped so VoiceOver reads it as one element
         if let date = event.parsedDate {
-            HStack(spacing: 10) {
+            let lines = dateLines(date, now: Date())
+            let layout = dateLayout
+            layout {
                 Image(systemName: "calendar")
                     .font(.title3)
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 28)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(dayText(date))
-                        .font(.subheadline.weight(.semibold))
-                    Text(timeText(date))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
+                dateText(lines)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 // Icon + text so urgency is not conveyed by colour alone
-                if let urgency = event.urgencyLabel {
-                    Label(urgency, systemImage: "clock.badge.exclamationmark")
-                        .font(.caption.bold())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(PremiumTokens.urgencyFill, in: Capsule())
+                if let badge = EventStateBadge(status: .scheduled, urgency: lines.urgency) {
+                    badge
                 }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel({
-                var label = dayText(date) + ", " + timeText(date)
-                if let urgency = event.urgencyLabel { label += ". \(urgency)" }
-                return label
-            }())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(lines.spoken)
             .padding([.horizontal, .top])
+        }
+    }
+
+    private func dateText(_ lines: DateLines) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(lines.day)
+                .font(.subheadline.weight(.semibold))
+            Text(lines.time)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if let run = lines.run {
+                Text(run)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if let movedFrom = lines.movedFrom {
+                Label(movedFrom, systemImage: "calendar.badge.exclamationmark")
+                    .font(.subheadline.weight(.medium))
+                    .padding(.top, 2)
+            }
         }
     }
 }

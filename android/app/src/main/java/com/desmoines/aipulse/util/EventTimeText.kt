@@ -76,6 +76,16 @@ object EventTimeText {
         return ChronoUnit.DAYS.between(today, day)
     }
 
+    /**
+     * "Moved from Fri, Jan 9", from the last day the event was listed on. Null
+     * when it never moved, or moved back to the day it is on now.
+     */
+    fun movedFromText(event: Event): String? {
+        val from = event.previousDays.lastOrNull() ?: return null
+        if (from == desMoinesDay(event)) return null
+        return "Moved from ${from.format(formatter("EEE, MMM d"))}"
+    }
+
     /** "Today", "Tomorrow" or "In N days" up to a week out, else null. Backs Event.urgencyLabel. */
     fun urgencyLabel(event: Event, today: LocalDate = desMoinesToday()): String? =
         when (val days = daysFromToday(event, today)) {

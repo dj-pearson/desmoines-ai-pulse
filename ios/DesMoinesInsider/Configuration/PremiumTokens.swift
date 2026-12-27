@@ -24,6 +24,10 @@ enum PremiumTokens {
     /// small bold text.
     static let urgencyFill = Color(red: 184 / 255, green: 84 / 255, blue: 0)
 
+    /// Fill for white "Cancelled" and "Postponed" labels. A neutral, so it
+    /// doesn't read as urgency; white on #4A4A4F is about 8.7:1 in both themes.
+    static let calledOffFill = Color(red: 74 / 255, green: 74 / 255, blue: 79 / 255)
+
     /// Fill for white "Save N%" badges (IOS-DD-MONETIZATION-18). System green
     /// behind white text is about 2.2:1; #1E7B34 is about 5.3:1.
     static let savingsFill = Color(red: 30 / 255, green: 123 / 255, blue: 52 / 255)

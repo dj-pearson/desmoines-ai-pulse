@@ -12,17 +12,33 @@ import com.desmoines.aipulse.util.SeriesEventRow
  */
 interface EventsRepository {
 
-    /** Fetch events with filtering, search, and pagination. */
-    suspend fun fetchEvents(query: EventsQuery = EventsQuery()): Result<EventsResponse>
+    /**
+     * Fetch events with filtering, search, and pagination. [forceRefresh] skips
+     * the fresh-cache read (pull-to-refresh, reconnect); the answer is still
+     * cached, and stale rows still answer when the network fails.
+     */
+    suspend fun fetchEvents(
+        query: EventsQuery = EventsQuery(),
+        forceRefresh: Boolean = false,
+    ): Result<EventsResponse>
 
     /** Fetch a single event by ID. */
     suspend fun fetchEvent(id: String): Result<Event>
 
-    /** Fetch featured events. */
-    suspend fun fetchFeaturedEvents(limit: Int = 10): Result<List<Event>>
+    /**
+     * What the server says now about these ids, never from the cache: the event,
+     * or null when it has none to show. An id missing from the map got no answer.
+     */
+    suspend fun fetchEventsById(ids: Collection<String>): Map<String, Event?>
+
+    /** Fetch featured events. [forceRefresh] as in [fetchEvents]. */
+    suspend fun fetchFeaturedEvents(limit: Int = 10, forceRefresh: Boolean = false): Result<List<Event>>
 
     /** Fetch events related to a given event (same category, excluding self). */
     suspend fun fetchRelatedEvents(eventId: String, category: String, limit: Int = 6): Result<List<Event>>
+
+    /** The other upcoming dates of the same event at the same place, soonest first. */
+    suspend fun fetchOtherDates(event: Event): Result<List<Event>>
 
     /**
      * Every row of one annual series, hidden and archived ones included, for

@@ -4,6 +4,7 @@ import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.data.local.CacheManager
 import com.desmoines.aipulse.data.local.CachedEventsPage
 import com.desmoines.aipulse.data.model.Event
+import com.desmoines.aipulse.data.remote.EntityNotFoundException
 import com.desmoines.aipulse.data.remote.EventsQuery
 import com.desmoines.aipulse.data.remote.EventsRemoteDataSource
 import com.desmoines.aipulse.data.remote.EventsResponse
@@ -23,15 +24,14 @@ class EventsRepositoryImpl @Inject constructor(
     private val cacheManager: CacheManager,
 ) : EventsRepository {
 
-    override suspend fun fetchEvents(query: EventsQuery): Result<EventsResponse> {
-        val cacheKey = CacheManager.eventsKey(
-            "list", query.searchText, query.category, query.dateStart, query.dateEnd,
-            query.isFeatured, query.limit, query.offset,
-        )
+    override suspend fun fetchEvents(query: EventsQuery, forceRefresh: Boolean): Result<EventsResponse> {
+        val cacheKey = query.cacheKey()
 
         // Return fresh cache if available
-        cacheManager.getCachedEventsPage(cacheKey)?.let { page ->
-            return Result.success(cachedEventsResponse(page, query))
+        if (!forceRefresh) {
+            cacheManager.getCachedEventsPage(cacheKey)?.let { page ->
+                return Result.success(cachedEventsResponse(page, query))
+            }
         }
 
         // Fetch from remote
@@ -58,15 +58,25 @@ class EventsRepositoryImpl @Inject constructor(
                 cacheManager.cacheEvents(CacheManager.eventsKey("single", id), listOf(event))
             }
         }.recoverCatching { error ->
+            // An answer, not an outage: a row an admin hid must not come back from the cache.
+            if (error is EntityNotFoundException) throw error
             AppLogger.network.error("fetchEvent($id) failed, trying stale cache: ${error.message}", error)
             cacheManager.getCachedEvent(id, allowStale = true) ?: throw error
         }
     }
 
-    override suspend fun fetchFeaturedEvents(limit: Int): Result<List<Event>> {
+    override suspend fun fetchEventsById(ids: Collection<String>): Map<String, Event?> =
+        remoteDataSource.fetchEventsById(ids).also { answers ->
+            // So the detail a change leads to shows the row the change came from.
+            answers.forEach { (id, event) ->
+                if (event != null) cacheManager.cacheEvents(CacheManager.eventsKey("single", id), listOf(event))
+            }
+        }
+
+    override suspend fun fetchFeaturedEvents(limit: Int, forceRefresh: Boolean): Result<List<Event>> {
         val cacheKey = CacheManager.eventsKey("featured", limit)
 
-        if (cacheManager.isCacheFresh(cacheKey)) {
+        if (!forceRefresh && cacheManager.isCacheFresh(cacheKey)) {
             cacheManager.getCachedEvents(cacheKey)?.let { return Result.success(it) }
         }
 
@@ -100,6 +110,10 @@ class EventsRepositoryImpl @Inject constructor(
             cacheManager.getCachedEvents(cacheKey, allowStale = true) ?: throw error
         }
     }
+
+    override suspend fun fetchOtherDates(event: Event): Result<List<Event>> =
+        suspendRunCatching { remoteDataSource.fetchOtherDates(event) }
+            .onFailure { error -> AppLogger.network.error("fetchOtherDates failed: ${error.message}", error) }
 
     override suspend fun fetchSeriesRows(def: EventSeriesDef): Result<List<SeriesEventRow>> =
         suspendRunCatching { remoteDataSource.fetchSeriesRows(def) }

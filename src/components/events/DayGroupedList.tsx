@@ -1,7 +1,8 @@
 import { Fragment, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
-import { centralDateOf } from "@/lib/timezone";
-import { groupByCentralDay, type HubEvent } from "./eventsHubQuery";
+import { centralDateOf, createEventSlugWithCentralTime } from "@/lib/timezone";
+import { groupByCentralDay, moreDatesLabel, type HubEvent } from "./eventsHubQuery";
 
 /**
  * The hub list, read like a local calendar (docs/page-plans/events.md WP1
@@ -49,11 +50,28 @@ export interface DayGroupedListProps {
   stickyTopClass?: string;
   /** Ids shown in the strip above; left out of the list. */
   hiddenIds?: ReadonlySet<string>;
+  /** Card id -> the later days folded into it (foldRepeats). */
+  laterDays?: ReadonlyMap<string, string[]>;
   className?: string;
 }
 
 const GRID = "grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3";
 const NO_IDS: ReadonlySet<string> = new Set();
+const NO_DAYS: ReadonlyMap<string, string[]> = new Map();
+
+/** Under a repeating event's one card: its other loaded dates, to its page. */
+function MoreDates({ event, days }: { event: HubEvent; days: readonly string[] }) {
+  return (
+    <Link
+      to={`/events/${createEventSlugWithCentralTime(event.title, event)}`}
+      className="mt-1 inline-flex min-h-11 items-center self-start rounded-sm px-4 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+    >
+      <span>
+        {moreDatesLabel(days)} <span className="sr-only">for {event.title}</span>
+      </span>
+    </Link>
+  );
+}
 
 function StripNote({ count }: { count: number }) {
   if (count <= 0) return null;
@@ -74,6 +92,7 @@ export function DayGroupedList({
   insertAfter,
   stickyTopClass = "top-[calc(4rem_+_var(--events-bar-h,0px))]",
   hiddenIds = NO_IDS,
+  laterDays = NO_DAYS,
   className,
 }: DayGroupedListProps) {
   const shownPinned = pinned.filter((e) => !hiddenIds.has(e.id));
@@ -84,9 +103,18 @@ export function DayGroupedList({
   const renderRun = (rows: readonly HubEvent[], headingLevel: 3 | 4) =>
     rows.map((event) => {
       const index = running++;
+      const days = laterDays.get(event.id);
+      const card = renderEvent(event, index, { headingLevel });
       return (
         <Fragment key={event.id}>
-          {renderEvent(event, index, { headingLevel })}
+          {days ? (
+            <div className="flex min-w-0 flex-col">
+              {card}
+              <MoreDates event={event} days={days} />
+            </div>
+          ) : (
+            card
+          )}
           {insertAfter && insertAfter.index === index && (
             <div className="col-span-full">{insertAfter.node}</div>
           )}

@@ -27,6 +27,9 @@ interface RestaurantsRepository {
         limit: Int = 100,
     ): Result<List<Restaurant>>
 
+    /** Restaurants with stored hours around a venue, for DinnerBeforeShow to pick from. */
+    suspend fun fetchDinnerCandidates(latitude: Double, longitude: Double): Result<List<Restaurant>>
+
     /** Fetch available cuisine types for filter UI. */
     suspend fun fetchAvailableCuisines(): Result<List<String>>
 }

@@ -16,6 +16,7 @@ import com.desmoines.aipulse.data.model.PaywallContext
 import com.desmoines.aipulse.data.repository.EventsRepository
 import com.desmoines.aipulse.data.repository.RestaurantsRepository
 import com.desmoines.aipulse.util.Config
+import com.desmoines.aipulse.util.EventRepeats
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.FetchGeneration
 import com.desmoines.aipulse.util.LocationService
@@ -25,7 +26,9 @@ import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
 import com.desmoines.aipulse.util.SoftPaywallService
 import com.desmoines.aipulse.util.onReconnect
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
 /**
  * ViewModel for the Home screen / events feed.
  * Mirrors iOS EventsViewModel.swift — handles fetching, filtering, pagination, caching.
@@ -52,6 +56,7 @@ class EventsViewModel @Inject constructor(
 
     // region State
 
+    /** Every row loaded; [uiState] folds the repeats among them. */
     private val _events = MutableStateFlow<List<Event>>(emptyList())
     val events: StateFlow<List<Event>> = _events.asStateFlow()
 
@@ -79,6 +84,21 @@ class EventsViewModel @Inject constructor(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    /** The next page failed; the list ends with a row that asks for it again. */
+    private val _loadMoreFailed = MutableStateFlow(false)
+
+    /** Five pages running added no card to the list; the user decides whether to go on. */
+    private val _loadMorePaused = MutableStateFlow(false)
+
+    /** A first page is on its way, from the filter change until its answer lands. */
+    private val _isResetting = MutableStateFlow(false)
+
+    /** The filters the rows on screen were loaded with; null before the first page. */
+    private val _shownFilters = MutableStateFlow<FeedFilters?>(null)
+
+    /** Goes up each time a filter change has replaced the rows. */
+    private val _resultsVersion = MutableStateFlow(0)
+
     // endregion
 
     // region Filters
@@ -95,15 +115,12 @@ class EventsViewModel @Inject constructor(
     private val _showFeaturedOnly = MutableStateFlow(false)
     val showFeaturedOnly: StateFlow<Boolean> = _showFeaturedOnly.asStateFlow()
 
-    // Premium filters (Insider+ only)
     private val _showFreeOnly = MutableStateFlow(false)
     val showFreeOnly: StateFlow<Boolean> = _showFreeOnly.asStateFlow()
 
+    // Insider+ only, and applied on the phone.
     private val _maxDistance = MutableStateFlow<Double?>(null)
     val maxDistance: StateFlow<Double?> = _maxDistance.asStateFlow()
-
-    private val _minRating = MutableStateFlow<Double?>(null)
-    val minRating: StateFlow<Double?> = _minRating.asStateFlow()
 
     // Current subscription tier (set externally when subscription state changes)
     private val _currentTier = MutableStateFlow(SubscriptionTier.FREE)
@@ -122,9 +139,15 @@ class EventsViewModel @Inject constructor(
         _events, _featuredEvents, _restaurants,
         _isLoading, _isLoadingMore, _isRefreshing,
         _hasMore, _totalCount, _errorMessage,
+        _loadMoreFailed, _loadMorePaused, _isResetting, _shownFilters, _resultsVersion,
     ) { values: Array<Any?> ->
-        HomeScreenState(
-            events = values[0] as List<Event>,
+        val shown = values[12] as FeedFilters?
+        val rows = values[0] as List<Event>
+        val folded = if (shown?.foldsRepeats == true) EventRepeats.fold(rows) else null
+        val state = HomeScreenState(
+            events = folded?.events ?: rows,
+            laterDays = folded?.laterDays.orEmpty(),
+            foldedCount = folded?.foldedCount ?: 0,
             featuredEvents = values[1] as List<Event>,
             restaurants = values[2] as List<Restaurant>,
             isLoading = values[3] as Boolean,
@@ -133,33 +156,43 @@ class EventsViewModel @Inject constructor(
             hasMore = values[6] as Boolean,
             totalCount = values[7] as Int,
             errorMessage = values[8] as String?,
+            loadMoreFailed = values[9] as Boolean,
+            loadMorePaused = values[10] as Boolean,
+            isResetting = values[11] as Boolean,
+            shownMaxDistance = shown?.maxDistance,
+            resultsVersion = values[13] as Int,
         )
+        state to shown
     }.combine(
         combine(
             _selectedCategory, _selectedDatePreset, _showFeaturedOnly,
-            _searchText, _showFreeOnly, _maxDistance, _minRating, _currentTier,
+            _searchText, _showFreeOnly, _maxDistance, _currentTier,
             networkMonitor.isConnected,
         ) { filterValues: Array<Any?> ->
-            FilterState(
-                selectedCategory = filterValues[0] as EventCategory?,
-                selectedDatePreset = filterValues[1] as DateFilterPreset?,
-                showFeaturedOnly = filterValues[2] as Boolean,
-                searchText = filterValues[3] as String,
-                showFreeOnly = filterValues[4] as Boolean,
-                maxDistance = filterValues[5] as Double?,
-                minRating = filterValues[6] as Double?,
-                currentTier = filterValues[7] as SubscriptionTier,
-                isConnected = filterValues[8] as Boolean,
+            Triple(
+                FeedFilters(
+                    category = filterValues[0] as EventCategory?,
+                    datePreset = filterValues[1] as DateFilterPreset?,
+                    featuredOnly = filterValues[2] as Boolean,
+                    searchText = filterValues[3] as String,
+                    freeOnly = filterValues[4] as Boolean,
+                    maxDistance = filterValues[5] as Double?,
+                ),
+                filterValues[6] as SubscriptionTier,
+                filterValues[7] as Boolean,
             )
         }
-    ) { state, filters ->
+    ) { (state, shown), (filters, tier, isConnected) ->
         state.copy(
-            selectedCategory = filters.selectedCategory,
-            selectedDatePreset = filters.selectedDatePreset,
-            showFeaturedOnly = filters.showFeaturedOnly,
-            activeFilterCount = computeActiveFilterCount(filters),
-            currentTier = filters.currentTier,
-            isConnected = filters.isConnected,
+            selectedCategory = filters.category,
+            selectedDatePreset = filters.datePreset,
+            showFeaturedOnly = filters.featuredOnly,
+            activeFilterCount = filters.activeCount,
+            currentTier = tier,
+            isConnected = isConnected,
+            // A failed change has stopped updating; the banner speaks for it.
+            isRefiltering = state.events.isNotEmpty() && shown != null && shown != filters &&
+                state.errorMessage == null,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -174,6 +207,7 @@ class EventsViewModel @Inject constructor(
     private var currentOffset = 0
     private val pageSize = Config.DEFAULT_PAGE_SIZE
     private var debounceJob: Job? = null
+    private var refreshJob: Job? = null
     private var hasLoadedInitialData = false
 
     // Stale-result guard: a reset supersedes any in-flight events fetch (ANDP-061).
@@ -201,7 +235,7 @@ class EventsViewModel @Inject constructor(
 
         // Mirror the live entitlement. This flow was a MutableStateFlow pinned
         // to FREE with no writer, so paying subscribers were shown the
-        // free-tier UI (locked advanced filters, ad banners, the save cap).
+        // free-tier UI (a locked distance filter, ad banners, the save cap).
         viewModelScope.launch {
             billingService.currentTier.collect { _currentTier.value = it }
         }
@@ -215,28 +249,34 @@ class EventsViewModel @Inject constructor(
             _isLoading.value = _events.value.isEmpty()
 
             // Fetch events and featured events in parallel
-            launch { fetchEvents(reset = true) }
+            launch { fetchFirstPage() }
             launch { fetchFeaturedEvents() }
             launch { fetchPopularRestaurants() }
         }
     }
 
     /**
-     * Pull-to-refresh — always bypasses cache. Mirrors iOS refresh().
+     * Pull-to-refresh and reconnect: skips the fresh cache, so the rows are the
+     * server's. The spinner stays until the three fetches have answered.
      */
     fun refresh() {
-        viewModelScope.launch {
-            _isRefreshing.value = true
-            _errorMessage.value = null
-
-            launch { fetchEvents(reset = true) }
-            launch { fetchFeaturedEvents() }
-            launch { fetchPopularRestaurants() }
-
-            // Wait a beat then clear refreshing (individual fetches handle their own state)
-            delay(300)
-            _isRefreshing.value = false
+        refreshJob?.cancel()
+        debounceJob?.cancel() // this fetch already carries the filters it was waiting to send
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                coroutineScope {
+                    launch { fetchFirstPage(forceRefresh = true) }
+                    launch { fetchFeaturedEvents(forceRefresh = true) }
+                    launch { fetchPopularRestaurants() }
+                }
+            } finally {
+                // A newer refresh owns the spinner once it has replaced this one.
+                if (refreshJob === coroutineContext[Job]) _isRefreshing.value = false
+            }
         }
+        refreshJob = job
+        _isRefreshing.value = true
+        job.start()
     }
 
     fun setSearchText(text: String) {
@@ -269,11 +309,6 @@ class EventsViewModel @Inject constructor(
         resetAndFetch()
     }
 
-    fun setMinRating(rating: Double?) {
-        _minRating.value = rating
-        resetAndFetch()
-    }
-
     /**
      * Overrides the entitlement mirrored from [BillingService]. Only for tests
      * and previews; production state comes from the collector in `init`.
@@ -297,21 +332,40 @@ class EventsViewModel @Inject constructor(
         _searchText.value = ""
         _showFreeOnly.value = false
         _maxDistance.value = null
-        _minRating.value = null
         resetAndFetch()
     }
 
     /**
-     * Trigger load more when user scrolls near end of list.
-     * Mirrors iOS loadMoreIfNeeded(currentItem:).
+     * The next page: from the list nearing its end, or a tap on the last row
+     * after a failure or a pause. Ignored while a page or a first page is due.
      */
-    fun loadMoreIfNeeded(currentIndex: Int) {
-        val events = _events.value
-        if (!_hasMore.value || _isLoadingMore.value) return
-        if (currentIndex < events.size - 5) return
+    fun loadMore() {
+        if (!_hasMore.value || _isLoadingMore.value || _isResetting.value) return
+        _isLoadingMore.value = true
+        _loadMoreFailed.value = false
+        _loadMorePaused.value = false
+        val token = eventsFetch.current()
+        val filters = _shownFilters.value ?: currentFilters()
 
         viewModelScope.launch {
-            fetchEvents(reset = false)
+            val pages = fetchPages(filters, currentOffset, seenEventIds, _events.value, forceRefresh = false)
+            if (!eventsFetch.isCurrent(token)) return@launch
+            seenEventIds.addAll(pages.ids)
+            _events.update { it + pages.visible }
+            currentOffset = pages.nextOffset
+            pages.total?.let { _totalCount.value = it }
+            when (pages.stop) {
+                Stop.FAILED -> _loadMoreFailed.value = true
+                Stop.DESYNCED -> {
+                    _hasMore.value = false
+                    _errorMessage.value = "The list changed while you were scrolling. Refresh to see it."
+                }
+                Stop.DONE -> {
+                    _hasMore.value = pages.hasMore
+                    _loadMorePaused.value = pages.hasMore && !pages.addsCards
+                }
+            }
+            _isLoadingMore.value = false
         }
     }
 
@@ -319,88 +373,136 @@ class EventsViewModel @Inject constructor(
 
     // region Private Implementation
 
-    /**
-     * Fetch events from repository. Mirrors iOS fetchEvents(reset:).
-     */
-    private suspend fun fetchEvents(reset: Boolean) {
-        // A reset supersedes any in-flight fetch; a load-more rides the current token
-        // and is dropped if a reset lands while it's in flight.
-        val token = if (reset) eventsFetch.bump() else eventsFetch.current()
+    private fun currentFilters() = FeedFilters(
+        category = _selectedCategory.value,
+        datePreset = _selectedDatePreset.value,
+        featuredOnly = _showFeaturedOnly.value,
+        searchText = _searchText.value,
+        freeOnly = _showFreeOnly.value,
+        maxDistance = _maxDistance.value,
+    )
 
-        if (reset) {
-            currentOffset = 0
-            if (_events.value.isEmpty()) {
-                _isLoading.value = true
-            }
-        } else {
-            _isLoadingMore.value = true
-        }
+    /** Supersedes whatever is in flight. The rows on screen stay until an answer lands. */
+    private fun beginReset(): Int {
+        _isResetting.value = true
+        _isLoadingMore.value = false
+        _loadMoreFailed.value = false
+        _loadMorePaused.value = false
         _errorMessage.value = null
+        if (_events.value.isEmpty()) _isLoading.value = true
+        return eventsFetch.bump()
+    }
 
-        // Central midnights with an offset: a bare local timestamp is read as UTC (AND-AUDIT-031).
-        val bounds = _selectedDatePreset.value?.let { EventTimeText.presetBounds(it) }
+    private suspend fun fetchFirstPage(forceRefresh: Boolean = false) {
+        val token = beginReset()
+        val filters = currentFilters()
+        val pages = fetchPages(filters, startOffset = 0, seen = emptySet(), loaded = emptyList(), forceRefresh)
+        if (!eventsFetch.isCurrent(token)) return // superseded: the newer fetch owns the state
 
-        val query = EventsQuery(
-            searchText = _searchText.value.ifEmpty { null },
-            category = _selectedCategory.value?.displayName,
-            dateStart = bounds?.first,
-            dateEnd = bounds?.second,
-            isFeatured = if (_showFeaturedOnly.value) true else null,
-            limit = pageSize,
-            offset = currentOffset,
-        )
-
-        eventsRepository.fetchEvents(query)
-            .onSuccess { response ->
-                if (!eventsFetch.isCurrent(token)) return@onSuccess // superseded — drop stale result
-                // Reject a desynced page (oversized, or overlapping the loaded list) rather
-                // than corrupting the feed — surface a retry instead. Overlap is checked on
-                // raw ids since premium filters thin the displayed list. (ANDP-062)
-                val existingIds: Set<String> = if (reset) emptySet() else seenEventIds
-                val check = PaginationGuard.validatePage(response.events, pageSize, existingIds) { it.id }
-                if (check is PaginationGuard.Result.Invalid) {
-                    AppLogger.ui.warning("events pagination guard tripped: ${check.reason}")
-                    _hasMore.value = false
-                    _errorMessage.value = "Something went wrong loading events. Pull to refresh."
-                    return@onSuccess
-                }
-                if (reset) seenEventIds.clear()
-                seenEventIds.addAll(response.events.map { it.id })
-
-                val filtered = applyPremiumFilters(response.events)
-                if (reset) {
-                    _events.value = filtered
-                } else {
-                    _events.update { current -> current + filtered }
-                }
-                _totalCount.value = response.totalCount
-                _hasMore.value = response.hasMore
-                // Offset tracks raw rows fetched (not the premium-filtered display size).
-                currentOffset += response.events.size
-                // Surface this page to on-device system search (ANDP-070).
+        val shown = _shownFilters.value
+        if (pages.stop == Stop.DONE) {
+            seenEventIds.clear()
+            seenEventIds.addAll(pages.ids)
+            _events.value = pages.visible
+            pages.total?.let { _totalCount.value = it }
+            _hasMore.value = pages.hasMore
+            _loadMorePaused.value = pages.hasMore && !pages.addsCards
+            currentOffset = pages.nextOffset
+            _shownFilters.value = filters
+            if (shown != null && shown != filters) _resultsVersion.update { it + 1 }
+        } else {
+            _errorMessage.value = when {
+                _events.value.isEmpty() -> "Something went wrong. Check your connection and try again."
+                shown != filters -> "Couldn't update. These are the results from before you changed the filter."
+                else -> "Couldn't refresh. These are the events from the last update."
             }
-            .onFailure { error ->
-                if (!eventsFetch.isCurrent(token)) return@onFailure
-                AppLogger.ui.error("fetchEvents failed: ${error.message}", error)
-                // If offline and we have cached data, don't overwrite with an error
-                if (_events.value.isEmpty()) {
-                    _errorMessage.value = error.message ?: "Failed to load events"
-                }
-            }
-
-        // Only the latest request owns the loading flags; a superseded one leaves
-        // them for the newer fetch to clear.
-        if (eventsFetch.isCurrent(token)) {
-            _isLoading.value = false
-            _isLoadingMore.value = false
         }
+        _isLoading.value = false
+        _isResetting.value = false
+    }
+
+    private enum class Stop { DONE, FAILED, DESYNCED }
+
+    /** What a run of pages added; [nextOffset] is past the pages that arrived. */
+    private class Pages(
+        val visible: List<Event>,
+        /** False when the rows were all filtered out or folded into cards already listed. */
+        val addsCards: Boolean,
+        val ids: Set<String>,
+        val total: Int?,
+        val hasMore: Boolean,
+        val nextOffset: Int,
+        val stop: Stop,
+    )
+
+    /**
+     * Fetches a page, and up to [MAX_PAGES_PER_TRIGGER] while they add no card
+     * to [loaded]: the distance filter dropped their rows, or every row is a
+     * later date of an event already listed.
+     */
+    private suspend fun fetchPages(
+        filters: FeedFilters,
+        startOffset: Int,
+        seen: Set<String>,
+        loaded: List<Event>,
+        forceRefresh: Boolean,
+    ): Pages {
+        // Central midnights with an offset: a bare local timestamp is read as UTC (AND-AUDIT-031).
+        val bounds = filters.datePreset?.let { EventTimeText.presetBounds(it) }
+        val ids = LinkedHashSet<String>()
+        var visible = emptyList<Event>()
+        fun cards(rows: List<Event>) = if (filters.foldsRepeats) EventRepeats.fold(rows).events.size else rows.size
+        val cardsBefore = cards(loaded)
+        var addsCards = false
+        var total: Int? = null
+        var hasMore = true
+        var offset = startOffset
+        var stop = Stop.DONE
+        var fetched = 0
+
+        while (hasMore && !addsCards && fetched < MAX_PAGES_PER_TRIGGER) {
+            val query = EventsQuery(
+                searchText = filters.searchText.ifEmpty { null },
+                category = filters.category?.dbValue,
+                dateStart = bounds?.first,
+                dateEnd = bounds?.second,
+                isFeatured = if (filters.featuredOnly) true else null,
+                freeOnly = filters.freeOnly,
+                limit = pageSize,
+                offset = offset,
+            )
+            val response = eventsRepository.fetchEvents(query, forceRefresh).getOrElse { error ->
+                AppLogger.ui.error("fetchEvents failed: ${error.message}", error)
+                stop = Stop.FAILED
+                null
+            } ?: break
+            // Reject a desynced page (oversized, or overlapping the loaded list) rather
+            // than corrupting the feed. Overlap is checked on raw ids since the distance
+            // filter thins the displayed list. (ANDP-062)
+            val check = PaginationGuard.validatePage(response.events, pageSize, seen + ids) { it.id }
+            if (check is PaginationGuard.Result.Invalid) {
+                AppLogger.ui.warning("events pagination guard tripped: ${check.reason}")
+                stop = Stop.DESYNCED
+                break
+            }
+            ids += response.events.map { it.id }
+            visible = visible + withinDistance(response.events, filters.maxDistance)
+            addsCards = cards(loaded + visible) > cardsBefore
+            total = response.totalCount
+            hasMore = response.hasMore
+            // By the page asked for, not the rows returned: a short page used
+            // to leave the next request starting inside this one.
+            offset += pageSize
+            fetched++
+        }
+        return Pages(visible, addsCards, ids, total, hasMore, offset, stop)
     }
 
     /**
      * Fetch featured events. Mirrors iOS fetchFeaturedEvents().
      */
-    private suspend fun fetchFeaturedEvents() {
-        eventsRepository.fetchFeaturedEvents()
+    private suspend fun fetchFeaturedEvents(forceRefresh: Boolean = false) {
+        eventsRepository.fetchFeaturedEvents(forceRefresh = forceRefresh)
             .onSuccess { featured ->
                 _featuredEvents.value = featured
             }
@@ -429,31 +531,18 @@ class EventsViewModel @Inject constructor(
     }
 
     /**
-     * Apply premium filters client-side. Mirrors iOS applyPremiumFilters(_:).
+     * The distance filter, on the phone. An event with no coordinates is left
+     * out: it can't be shown to be within the limit.
      */
-    private fun applyPremiumFilters(events: List<Event>): List<Event> {
-        var result = events
-
-        if (_showFreeOnly.value) {
-            result = result.filter { it.isFree }
+    private fun withinDistance(events: List<Event>, maxDistance: Double?): List<Event> {
+        if (maxDistance == null) return events
+        val userLoc = locationService.userLocation.value
+        val userLat = userLoc?.latitude ?: Config.DEFAULT_LATITUDE
+        val userLng = userLoc?.longitude ?: Config.DEFAULT_LONGITUDE
+        return events.filter { event ->
+            val coord = event.coordinate ?: return@filter false
+            locationService.haversineDistanceMiles(userLat, userLng, coord.latitude, coord.longitude) <= maxDistance
         }
-
-        val maxDist = _maxDistance.value
-        if (maxDist != null) {
-            val userLoc = locationService.userLocation.value
-            val userLat = userLoc?.latitude ?: Config.DEFAULT_LATITUDE
-            val userLng = userLoc?.longitude ?: Config.DEFAULT_LONGITUDE
-            result = result.filter { event ->
-                val coord = event.coordinate ?: return@filter true
-                val distanceMiles = locationService.haversineDistanceMiles(
-                    userLat, userLng, coord.latitude, coord.longitude
-                )
-                distanceMiles <= maxDist
-            }
-        }
-
-        // minRating available for future use when events have ratings
-        return result
     }
 
     /**
@@ -462,38 +551,39 @@ class EventsViewModel @Inject constructor(
      */
     private fun resetAndFetch() {
         debounceJob?.cancel()
+        // Now, not after the debounce: nothing still in flight may land on the new filters.
+        beginReset()
         debounceJob = viewModelScope.launch {
             delay(Config.SEARCH_DEBOUNCE_MS)
-            fetchEvents(reset = true)
+            fetchFirstPage()
         }
     }
 
-    private fun computeActiveFilterCount(filters: FilterState): Int {
-        var count = 0
-        if (filters.selectedCategory != null) count++
-        if (filters.selectedDatePreset != null) count++
-        if (filters.showFeaturedOnly) count++
-        if (filters.searchText.isNotEmpty()) count++
-        if (filters.showFreeOnly) count++
-        if (filters.maxDistance != null) count++
-        if (filters.minRating != null) count++
-        return count
+    private companion object {
+        const val MAX_PAGES_PER_TRIGGER = 5
     }
 
     // endregion
 }
 
-/**
- * Internal filter state holder for combine operations.
- */
-private data class FilterState(
-    val selectedCategory: EventCategory? = null,
-    val selectedDatePreset: DateFilterPreset? = null,
-    val showFeaturedOnly: Boolean = false,
+/** Every filter the feed is loaded with. */
+private data class FeedFilters(
+    val category: EventCategory? = null,
+    val datePreset: DateFilterPreset? = null,
+    val featuredOnly: Boolean = false,
     val searchText: String = "",
-    val showFreeOnly: Boolean = false,
+    val freeOnly: Boolean = false,
     val maxDistance: Double? = null,
-    val minRating: Double? = null,
-    val currentTier: SubscriptionTier = SubscriptionTier.FREE,
-    val isConnected: Boolean = true,
-)
+) {
+    /**
+     * The web's rule: a date window, a search and a distance ask about
+     * particular dates, so those list every one.
+     */
+    val foldsRepeats: Boolean
+        get() = datePreset == null && searchText.isBlank() && maxDistance == null
+
+    val activeCount: Int
+        get() = listOf(
+            category != null, datePreset != null, featuredOnly, searchText.isNotEmpty(), freeOnly, maxDistance != null,
+        ).count { it }
+}

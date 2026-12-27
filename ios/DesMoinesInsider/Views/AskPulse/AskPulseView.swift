@@ -53,6 +53,9 @@ struct AskPulseView: View {
             .navigationDestination(for: AskPulseService.Pick.self) { pick in
                 AskPulsePickDetailView(pick: pick)
             }
+            // Event detail links to other events and restaurants by value.
+            .navigationDestination(for: Event.self) { EventDetailView(event: $0) }
+            .navigationDestination(for: Restaurant.self) { RestaurantDetailView(restaurant: $0) }
             .toolbar { toolbarContent }
             .onAppear {
                 // Guests see a sign-in card, not a keyboard for a composer

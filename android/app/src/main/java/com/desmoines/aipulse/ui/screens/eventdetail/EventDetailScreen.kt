@@ -1,12 +1,8 @@
 package com.desmoines.aipulse.ui.screens.eventdetail
 
-import com.desmoines.aipulse.util.EventPastState
-import com.desmoines.aipulse.util.EventSeries
-import com.desmoines.aipulse.util.EventTimeText
-import android.content.Intent
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.desmoines.aipulse.ui.components.icon
+import com.desmoines.aipulse.ui.components.EventStatusLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,16 +36,9 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,52 +64,59 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.desmoines.aipulse.data.model.Event
-import com.desmoines.aipulse.data.model.EventCategory
-import com.desmoines.aipulse.data.model.SubscriptionTier
+import com.desmoines.aipulse.ui.components.AiAssistedHeading
 import com.desmoines.aipulse.ui.components.CachedAsyncImage
 import com.desmoines.aipulse.ui.components.CategoryBadge
-import com.desmoines.aipulse.ui.components.reviews.ReviewsSection
+import com.desmoines.aipulse.ui.components.EmptyStateView
 import com.desmoines.aipulse.ui.components.FullScreenImageViewer
 import com.desmoines.aipulse.ui.components.HeartBurst
 import com.desmoines.aipulse.ui.components.LoadingView
-import com.desmoines.aipulse.ui.components.PremiumBadge
-import com.desmoines.aipulse.ui.theme.GlassIntensity
-import com.desmoines.aipulse.ui.theme.PremiumTokens
-import com.desmoines.aipulse.ui.theme.glassSurface
+import com.desmoines.aipulse.ui.components.PlainTextBlocks
+import com.desmoines.aipulse.ui.components.reviews.ReviewsSection
 import com.desmoines.aipulse.ui.theme.BrandOrange
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
+import com.desmoines.aipulse.ui.theme.GlassIntensity
+import com.desmoines.aipulse.ui.theme.PremiumTokens
 import com.desmoines.aipulse.ui.theme.StatusSuccess
+import com.desmoines.aipulse.ui.theme.glassSurface
+import com.desmoines.aipulse.util.DinnerPlan
+import com.desmoines.aipulse.util.EventDirections
+import com.desmoines.aipulse.util.EventPastState
+import com.desmoines.aipulse.util.EventPrice
+import com.desmoines.aipulse.util.EventReviews
+import com.desmoines.aipulse.util.EventSeries
+import com.desmoines.aipulse.util.EventRunText
+import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.rememberHapticPerformer
 
 /**
  * Event Detail screen matching iOS EventDetailView.swift.
- * Contains: hero header, date/time, info, actions, insider tips, and related events.
+ * Contains: hero header, date/time, info, actions, good to know, and related events.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EventDetailScreen(
-    event: Event?,
+    state: EventDetailState,
     relatedEvents: List<Event>,
-    isLoading: Boolean,
     isFavorited: Boolean,
     calendarAdded: Boolean,
-    currentTier: SubscriptionTier,
     distanceText: String? = null,
     onNavigateBack: () -> Unit,
     onShare: () -> Unit,
     onToggleFavorite: () -> Unit,
     onAddToCalendar: () -> Unit,
     onOpenDirections: () -> Unit,
-    onOpenDirectionsFallback: () -> Unit,
     onShowSubscription: () -> Unit,
     onNavigateToEventDetail: (String) -> Unit,
     onOpenSourceUrl: (String) -> Unit,
@@ -132,7 +128,15 @@ fun EventDetailScreen(
     onReminderMessageShown: () -> Unit = {},
     /** Opens the native series screen by slug (AND-AUDIT-043). */
     onOpenSeries: (String) -> Unit = {},
+    isConnected: Boolean = true,
+    onRetry: () -> Unit = {},
+    onBrowseEvents: () -> Unit = {},
+    onOpenOnWeb: () -> Unit = {},
+    otherDates: List<Event> = emptyList(),
+    dinner: DinnerPlan? = null,
+    onNavigateToRestaurantDetail: (String) -> Unit = {},
 ) {
+    val event = (state as? EventDetailState.Loaded)?.event
     var showImageViewer by remember { mutableStateOf(false) }
     val haptic = rememberHapticPerformer()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -143,18 +147,6 @@ fun EventDetailScreen(
             onReminderMessageShown()
         }
     }
-
-    if (isLoading && event == null) {
-        LoadingView(message = "Loading event...")
-        return
-    }
-
-    if (event == null) {
-        LoadingView(message = "Event not found")
-        return
-    }
-
-    val hasPremiumAccess = currentTier == SubscriptionTier.INSIDER || currentTier == SubscriptionTier.VIP
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -170,32 +162,34 @@ fun EventDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = {
-                        haptic.medium()
-                        onShare()
-                    }) {
-                        Icon(
-                            imageVector = Icons.Filled.Share,
-                            contentDescription = "Share event"
-                        )
-                    }
-                    var favoriteBurst by remember { mutableIntStateOf(0) }
-                    LaunchedEffect(isFavorited) {
-                        if (isFavorited) favoriteBurst++
-                    }
-                    HeartBurst(
-                        triggerKey = favoriteBurst,
-                        modifier = Modifier.size(48.dp),
-                    ) {
+                    if (event != null) {
                         IconButton(onClick = {
                             haptic.medium()
-                            onToggleFavorite()
+                            onShare()
                         }) {
                             Icon(
-                                imageVector = if (isFavorited) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                contentDescription = if (isFavorited) "Remove from saved" else "Save event",
-                                tint = if (isFavorited) Color.Red else MaterialTheme.colorScheme.onSurface
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = "Share event"
                             )
+                        }
+                        var favoriteBurst by remember { mutableIntStateOf(0) }
+                        LaunchedEffect(isFavorited) {
+                            if (isFavorited) favoriteBurst++
+                        }
+                        HeartBurst(
+                            triggerKey = favoriteBurst,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            IconButton(onClick = {
+                                haptic.medium()
+                                onToggleFavorite()
+                            }) {
+                                Icon(
+                                    imageVector = if (isFavorited) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = if (isFavorited) "Remove from saved" else "Save event",
+                                    tint = if (isFavorited) Color.Red else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 },
@@ -205,9 +199,29 @@ fun EventDetailScreen(
             )
         }
     ) { paddingValues ->
+        if (event == null) {
+            // One node for all three, so TalkBack hears each change of state.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+            ) {
+                EventDetailUnavailable(
+                    state = state,
+                    isConnected = isConnected,
+                    onRetry = onRetry,
+                    onBrowseEvents = onBrowseEvents,
+                    onOpenOnWeb = onOpenOnWeb,
+                )
+            }
+            return@Scaffold
+        }
+
         // Past rows reach detail from series past years, Saved's Past section
         // and old links; they are not upcoming (AND-AUDIT-044).
         val isPast = remember(event) { EventPastState.isPast(event) }
+        var titleIsCut by remember(event.title) { mutableStateOf(false) }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -217,51 +231,74 @@ fun EventDetailScreen(
             // Hero Image Header
             EventDetailHeader(
                 event = event,
-                onImageTap = { showImageViewer = true }
+                onImageTap = { showImageViewer = true },
+                onTitleLayout = { cut -> titleIsCut = cut }
             )
+            if (titleIsCut) {
+                Text(
+                    text = event.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    // TalkBack already reads the whole title from the hero.
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 16.dp)
+                        .clearAndSetSemantics { }
+                )
+            }
 
             // Date & Time
+            // The notice speaks of "the date below", so it goes above it.
+            val notice = event.status.notice
+            if (notice != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                EventDetailBanner(icon = event.status.icon, text = notice, isWarning = true)
+            }
             EventDetailDateTime(event = event, isPast = isPast)
-            if (isPast) EventDetailPastBanner()
+            // A show that was called off didn't happen.
+            if (isPast && notice == null) {
+                EventDetailBanner(icon = Icons.Filled.History, text = EventPastState.BANNER_TEXT)
+            }
 
             // Info Section (location, price, distance, description)
             EventDetailInfo(
                 event = event,
                 distanceText = distanceText,
-                onOpenDirections = onOpenDirections,
-                onOpenDirectionsFallback = onOpenDirectionsFallback
+                onOpenDirections = onOpenDirections
             )
 
             // Action Buttons
             EventDetailActions(
                 event = event,
                 offersAddToCalendar = EventPastState.offersAddToCalendar(event, isPast),
-                hasPremiumAccess = hasPremiumAccess,
                 calendarAdded = calendarAdded,
                 isReminderSet = isReminderSet,
                 showReminderButton = showReminderButton,
                 onAddToCalendar = onAddToCalendar,
                 onToggleReminder = onToggleReminder,
-                onShowSubscription = onShowSubscription,
                 onOpenSourceUrl = onOpenSourceUrl,
+            )
+
+            EventDetailOtherDates(
+                dates = otherDates,
+                isPast = isPast,
+                onNavigateToEventDetail = onNavigateToEventDetail
             )
 
             // Annual series: the page with every year's dates
             EventDetailSeriesLink(event = event, onOpenSeries = onOpenSeries)
 
-            // Insider Tips
-            EventDetailInsiderTips(
-                event = event,
-                hasPremiumAccess = hasPremiumAccess,
-                currentTier = currentTier,
-                onShowSubscription = onShowSubscription,
-            )
+            // Write-up, key facts and questions the row carries
+            EventDetailGoodToKnow(event = event)
+
+            EventDetailDinner(plan = dinner, onOpenRestaurant = onNavigateToRestaurantDetail)
 
             // Reviews (ANDP-035 / ANDP-036)
             Spacer(modifier = Modifier.height(8.dp))
             ReviewsSection(
                 contentType = "event",
                 contentId = event.id,
+                writingClosedCopy = remember(event) { EventReviews.closedCopy(event) },
                 onNavigateToSubscription = onShowSubscription,
                 onNavigateToAuth = onNavigateToAuth,
             )
@@ -277,11 +314,45 @@ fun EventDetailScreen(
     }
 
     // Full-screen image viewer
-    if (showImageViewer) {
+    if (showImageViewer && event != null) {
         FullScreenImageViewer(
             imageUrl = event.imageUrl,
             onDismiss = { showImageViewer = false }
         )
+    }
+}
+
+/** Loading, not found or failed, each under the bar with its back button. */
+@Composable
+private fun EventDetailUnavailable(
+    state: EventDetailState,
+    isConnected: Boolean,
+    onRetry: () -> Unit,
+    onBrowseEvents: () -> Unit,
+    onOpenOnWeb: () -> Unit,
+) {
+    when (state) {
+        EventDetailState.NotFound -> EmptyStateView(
+            icon = Icons.Filled.CalendarMonth,
+            title = "This event is no longer available",
+            message = "It may have been removed, or the link may be wrong.",
+            actionTitle = "Browse events",
+            onAction = onBrowseEvents,
+            secondaryActionTitle = "Open on the website",
+            onSecondaryAction = onOpenOnWeb,
+        )
+        EventDetailState.Failed -> EmptyStateView(
+            icon = if (isConnected) Icons.Filled.CalendarMonth else Icons.Filled.WifiOff,
+            title = "Couldn't load this event",
+            message = if (isConnected) {
+                "Something went wrong. Please try again."
+            } else {
+                "You're offline. The event will load when your connection is back."
+            },
+            actionTitle = "Try again",
+            onAction = onRetry,
+        )
+        else -> LoadingView(message = "Loading event...")
     }
 }
 
@@ -290,7 +361,8 @@ fun EventDetailScreen(
 @Composable
 private fun EventDetailHeader(
     event: Event,
-    onImageTap: () -> Unit
+    onImageTap: () -> Unit,
+    onTitleLayout: (isCut: Boolean) -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -369,7 +441,9 @@ private fun EventDetailHeader(
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
                 maxLines = 3,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { onTitleLayout(it.hasVisualOverflow) },
+                modifier = Modifier.semantics { heading() }
             )
         }
     }
@@ -385,6 +459,8 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
     // (AND-AUDIT-029); it used to print the 7:31 PM / 3:30 AM placeholder.
     val dayText = EventTimeText.dayText(event, "EEEE, MMMM d, yyyy") ?: return
     val timeText = EventTimeText.timeText(event) ?: return
+    val movedFrom = if (isPast) null else EventTimeText.movedFromText(event)
+    val runs = if (isPast) null else EventRunText.detailLabel(event)
 
     Row(
         modifier = Modifier
@@ -392,8 +468,8 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .semantics(mergeDescendants = true) {
                 val label = EventTimeText.spokenDateTime(event, "EEEE, MMMM d, yyyy") ?: dayText
-                val urgency = if (isPast) null else event.urgencyLabel
-                contentDescription = if (urgency != null) "$label. $urgency" else label
+                val urgency = event.status.label ?: if (isPast) null else event.urgencyLabel
+                contentDescription = listOfNotNull(label, runs, movedFrom, urgency).joinToString(". ")
             },
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -415,11 +491,27 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (runs != null) {
+                Text(
+                    text = runs,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (movedFrom != null) {
+                Text(
+                    text = movedFrom,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
 
         // Urgency label — icon + text so urgency is not conveyed by color alone.
         // None once the row is past: a show that ended an hour ago read "Today".
-        event.urgencyLabel?.takeUnless { isPast }?.let { urgency ->
+        EventStatusLabel(event.status)
+        event.urgencyLabel?.takeUnless { isPast || event.status.isCalledOff }?.let { urgency ->
             Surface(
                 shape = RoundedCornerShape(50),
                 color = BrandOrange
@@ -455,8 +547,7 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
 private fun EventDetailInfo(
     event: Event,
     distanceText: String? = null,
-    onOpenDirections: () -> Unit,
-    onOpenDirectionsFallback: () -> Unit
+    onOpenDirections: () -> Unit
 ) {
     Column(
         modifier = Modifier.padding(16.dp),
@@ -498,34 +589,9 @@ private fun EventDetailInfo(
                 }
             }
 
-            if (event.coordinate != null) {
-                val context = LocalContext.current
+            if (EventDirections.isOffered(event)) {
                 IconButton(
-                    onClick = {
-                        try {
-                            context.startActivity(onOpenDirections.let {
-                                // Try Google Maps first, fallback to generic geo intent
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(
-                                        "google.navigation:q=${event.coordinate!!.latitude},${event.coordinate!!.longitude}"
-                                    )
-                                ).apply { setPackage("com.google.android.apps.maps") }
-                                if (intent.resolveActivity(context.packageManager) != null) {
-                                    intent
-                                } else {
-                                    Intent(
-                                        Intent.ACTION_VIEW,
-                                        android.net.Uri.parse(
-                                            "geo:${event.coordinate!!.latitude},${event.coordinate!!.longitude}?q=${event.coordinate!!.latitude},${event.coordinate!!.longitude}"
-                                        )
-                                    )
-                                }
-                            })
-                        } catch (_: Exception) {
-                            // Fallback handled
-                        }
-                    },
+                    onClick = onOpenDirections,
                     modifier = Modifier.semantics {
                         contentDescription = "Get directions to ${event.venue ?: event.displayLocation}"
                     }
@@ -571,15 +637,15 @@ private fun EventDetailInfo(
                         color = StatusSuccess
                     )
                 }
-            } else if (!event.price.isNullOrEmpty()) {
+            } else if (EventPrice.isFree(event.price) == false) {
                 Text(
-                    text = event.price,
+                    text = event.priceLabel,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold
                 )
             } else {
                 Text(
-                    text = "Price not listed",
+                    text = event.priceLabel,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -608,45 +674,41 @@ private fun EventDetailInfo(
     }
 
     // Description
-    if (event.displayDescription.isNotEmpty()) {
+    if (event.plainDescription.isNotEmpty()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .animateContentSize(
-                    animationSpec = spring(stiffness = Spring.StiffnessLow)
-                )
         ) {
-            Text(
-                text = "About",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.semantics { heading() }
+            AiAssistedHeading(
+                title = "About",
+                explanation = DESCRIPTION_AI_EXPLANATION.takeIf { event.descriptionIsAiWritten },
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = event.displayDescription,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = MaterialTheme.typography.bodyMedium.lineHeight
-            )
+            PlainTextBlocks(event.displayDescription)
         }
     }
 }
 
+private const val DESCRIPTION_AI_EXPLANATION =
+    "This description was rewritten or expanded with AI from the source listing. " +
+        "Check times and prices with the source."
+
 /**
- * "This event has already happened" under the date for a past row, as iOS
- * shows for an archived row and the web marks with "Past event".
+ * A line about the event as a whole: "This event has already happened", as iOS
+ * shows for an archived row, or that it was cancelled or postponed ([isWarning]).
  */
 @Composable
-private fun EventDetailPastBanner() {
+private fun EventDetailBanner(icon: ImageVector, text: String, isWarning: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val content = if (isWarning) colors.onErrorContainer else colors.onSurfaceVariant
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .semantics(mergeDescendants = true) {},
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = if (isWarning) colors.errorContainer else colors.surfaceVariant,
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -654,169 +716,17 @@ private fun EventDetailPastBanner() {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                imageVector = Icons.Filled.History,
+                imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = content,
                 modifier = Modifier.size(20.dp),
             )
             Text(
-                text = EventPastState.BANNER_TEXT,
+                text = text,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = content,
             )
-        }
-    }
-}
-
-// endregion
-
-// region Actions
-
-@Composable
-private fun EventDetailActions(
-    event: Event,
-    offersAddToCalendar: Boolean,
-    hasPremiumAccess: Boolean,
-    calendarAdded: Boolean,
-    isReminderSet: Boolean,
-    showReminderButton: Boolean,
-    onAddToCalendar: () -> Unit,
-    onToggleReminder: () -> Unit,
-    onShowSubscription: () -> Unit,
-    onOpenSourceUrl: (String) -> Unit,
-) {
-    val haptic = rememberHapticPerformer()
-
-    Column(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Add to Calendar — Insider+ feature. Not for a past row.
-            if (offersAddToCalendar) {
-                if (hasPremiumAccess) {
-                    Button(
-                        onClick = {
-                            haptic.medium()
-                            onAddToCalendar()
-                        },
-                        modifier = Modifier.weight(1f),
-                        enabled = !calendarAdded,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (calendarAdded) StatusSuccess else MaterialTheme.colorScheme.primary,
-                            disabledContainerColor = StatusSuccess
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (calendarAdded) Icons.Filled.CheckCircle else Icons.Filled.CalendarMonth,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (calendarAdded) "Added" else "Add to Calendar",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                } else {
-                    // Locked calendar button for free users
-                    Button(
-                        onClick = {
-                            haptic.medium()
-                            onShowSubscription()
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Calendar",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        PremiumBadge()
-                    }
-                }
-            }
-
-            // More Info external link
-            if (!event.sourceUrl.isNullOrEmpty()) {
-                Button(
-                    onClick = { onOpenSourceUrl(event.sourceUrl) },
-                    modifier = if (offersAddToCalendar) Modifier.weight(1f) else Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Link,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "More Info",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
-
-        // Remind Me button. Hidden once the event has started, unless a reminder
-        // is still set and needs a way to be cancelled (matches iOS).
-        if (showReminderButton) {
-            val reminderLabel = if (isReminderSet) {
-                "Cancel reminder for ${event.title}"
-            } else {
-                "Remind me about ${event.title}"
-            }
-            Button(
-                onClick = {
-                    haptic.medium()
-                    onToggleReminder()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = reminderLabel },
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isReminderSet) BrandOrange else MaterialTheme.colorScheme.surfaceVariant
-                )
-            ) {
-                Icon(
-                    imageVector = if (isReminderSet) Icons.Filled.Notifications else Icons.Filled.NotificationsNone,
-                    contentDescription = null,
-                    tint = if (isReminderSet) Color.White else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (isReminderSet) "Reminder set" else "Remind Me",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isReminderSet) Color.White else MaterialTheme.colorScheme.onSurface
-                )
-            }
         }
     }
 }
@@ -861,146 +771,6 @@ private fun EventDetailSeriesLink(
             )
         }
     }
-}
-
-// endregion
-
-// region Insider Tips
-
-@Composable
-private fun EventDetailInsiderTips(
-    event: Event,
-    hasPremiumAccess: Boolean,
-    currentTier: SubscriptionTier,
-    onShowSubscription: () -> Unit,
-) {
-    if (hasPremiumAccess) {
-        InsiderTipsPremiumContent(event = event, currentTier = currentTier)
-    } else {
-        InsiderTipsFreeTeaser(onShowSubscription = onShowSubscription)
-    }
-}
-
-@Composable
-private fun InsiderTipsPremiumContent(
-    event: Event,
-    currentTier: SubscriptionTier
-) {
-    val tipText = remember(event.id) { generateInsiderTip(event) }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = BrandOrange.copy(alpha = 0.06f)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = null,
-                    tint = BrandOrange,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Insider Tip",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = BrandOrange
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                PremiumBadge(tier = if (currentTier == SubscriptionTier.VIP) SubscriptionTier.VIP else SubscriptionTier.INSIDER)
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = tipText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = MaterialTheme.typography.bodySmall.lineHeight
-            )
-        }
-    }
-}
-
-@Composable
-private fun InsiderTipsFreeTeaser(
-    onShowSubscription: () -> Unit
-) {
-    Surface(
-        onClick = onShowSubscription,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .semantics { contentDescription = "Unlock Insider Tips by upgrading to a premium plan" },
-        shape = RoundedCornerShape(14.dp),
-        color = BrandOrange.copy(alpha = 0.06f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, BrandOrange.copy(alpha = 0.15f))
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Lock,
-                contentDescription = null,
-                tint = BrandOrange,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Insider Tips Available",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "Upgrade to get exclusive tips, calendar sync, and ad-free browsing",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Icon(
-                imageVector = Icons.Filled.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
-
-private fun generateInsiderTip(event: Event): String {
-    val tips = mutableListOf<String>()
-
-    if (event.isFree) {
-        tips.add("This is a free event — arrive early for the best spots!")
-    }
-
-    val venue = event.venue
-    if (venue != null && venue.lowercase().contains("downtown")) {
-        tips.add("Parking can fill up fast downtown. Consider using the Des Moines Skywalk system or DART bus.")
-    } else if (event.coordinate != null) {
-        tips.add("Check the map for nearby parking options. Rideshare drops off nearby too.")
-    }
-
-    when (event.eventCategory) {
-        EventCategory.MUSIC -> tips.add("Bring ear protection for indoor venues. Outdoor shows are great with a blanket or lawn chair.")
-        EventCategory.FOOD -> tips.add("Come hungry! Many food events offer sample-size portions so you can try everything.")
-        EventCategory.OUTDOOR -> tips.add("Check the weather forecast and dress in layers. Iowa weather can change quickly!")
-        EventCategory.FAMILY -> tips.add("Most family events have activities for all ages. Strollers are usually welcome.")
-        EventCategory.ART -> tips.add("Many art events feature local Des Moines artists. Ask about pieces — they love to talk about their work!")
-        else -> tips.add("Get there a bit early to find your spot and enjoy the full experience.")
-    }
-
-    return tips.joinToString(" ")
 }
 
 // endregion
@@ -1085,19 +855,16 @@ private fun RelatedEventCard(
 private fun EventDetailScreenPreview() {
     DesMoinesInsiderTheme {
         EventDetailScreen(
-            event = Event.preview,
+            state = EventDetailState.Loaded(Event.preview),
             relatedEvents = Event.previewList,
-            isLoading = false,
             isFavorited = false,
             calendarAdded = false,
-            currentTier = SubscriptionTier.INSIDER,
             showReminderButton = true,
             onNavigateBack = {},
             onShare = {},
             onToggleFavorite = {},
             onAddToCalendar = {},
             onOpenDirections = {},
-            onOpenDirectionsFallback = {},
             onShowSubscription = {},
             onNavigateToEventDetail = {},
             onOpenSourceUrl = {},
@@ -1110,18 +877,15 @@ private fun EventDetailScreenPreview() {
 private fun EventDetailScreenFreeUserPreview() {
     DesMoinesInsiderTheme {
         EventDetailScreen(
-            event = Event.preview,
+            state = EventDetailState.Loaded(Event.preview),
             relatedEvents = emptyList(),
-            isLoading = false,
             isFavorited = true,
             calendarAdded = false,
-            currentTier = SubscriptionTier.FREE,
             onNavigateBack = {},
             onShare = {},
             onToggleFavorite = {},
             onAddToCalendar = {},
             onOpenDirections = {},
-            onOpenDirectionsFallback = {},
             onShowSubscription = {},
             onNavigateToEventDetail = {},
             onOpenSourceUrl = {},

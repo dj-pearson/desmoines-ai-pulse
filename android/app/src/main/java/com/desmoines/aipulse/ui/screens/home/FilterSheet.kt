@@ -6,22 +6,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +42,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -55,15 +55,13 @@ import com.desmoines.aipulse.data.model.DateFilterPreset
 import com.desmoines.aipulse.data.model.EventCategory
 import com.desmoines.aipulse.data.model.SubscriptionTier
 import com.desmoines.aipulse.ui.components.icon
-import com.desmoines.aipulse.ui.theme.BrandOrange
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
 import com.desmoines.aipulse.ui.theme.Dimens
 import kotlin.math.roundToInt
-import java.util.Locale
 
 /**
  * Event filter bottom sheet matching iOS FilterSheet.swift.
- * Contains basic filters (all users) and advanced filters (Insider+ gated).
+ * Contains basic filters (all users) and the distance filter (Insider+ gated).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,14 +71,12 @@ fun FilterSheet(
     showFeaturedOnly: Boolean,
     showFreeOnly: Boolean,
     maxDistance: Double?,
-    minRating: Double?,
     currentTier: SubscriptionTier,
     onCategorySelected: (EventCategory?) -> Unit,
     onDatePresetSelected: (DateFilterPreset?) -> Unit,
     onFeaturedOnlyChanged: (Boolean) -> Unit,
     onFreeOnlyChanged: (Boolean) -> Unit,
     onMaxDistanceChanged: (Double?) -> Unit,
-    onMinRatingChanged: (Double?) -> Unit,
     onClearFilters: () -> Unit,
     onUpgradeClick: () -> Unit,
     onDismiss: () -> Unit,
@@ -101,12 +97,6 @@ fun FilterSheet(
     }
     var localMaxDistanceEnabled by remember(maxDistance) {
         mutableStateOf(maxDistance != null)
-    }
-    var localMinRating by remember(minRating) {
-        mutableDoubleStateOf(minRating ?: 3.0)
-    }
-    var localMinRatingEnabled by remember(minRating) {
-        mutableStateOf(minRating != null)
     }
 
     ModalBottomSheet(
@@ -179,19 +169,24 @@ fun FilterSheet(
                 checked = showFeaturedOnly,
                 onCheckedChange = onFeaturedOnlyChanged
             )
+            ToggleRow(
+                label = "Free Events Only",
+                checked = showFreeOnly,
+                onCheckedChange = onFreeOnlyChanged
+            )
 
             Spacer(modifier = Modifier.height(Dimens.SpacingXl))
             HorizontalDivider()
             Spacer(modifier = Modifier.height(Dimens.SpacingXl))
 
-            // --- Advanced Filters (Premium) ---
+            // --- Distance (Premium) ---
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
                 modifier = Modifier.semantics { heading() }
             ) {
                 Text(
-                    text = "Advanced Filters",
+                    text = "Distance",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -226,38 +221,11 @@ fun FilterSheet(
             val hasInsiderAccess =
                 currentTier == SubscriptionTier.INSIDER || currentTier == SubscriptionTier.VIP
             if (!hasInsiderAccess) {
-                // Free users see the premium filters laid out but locked, so they know
+                // Free users see the filter laid out but locked, so they know
                 // what's behind the gate; any tap opens the contextual paywall (ANDP-074).
-                LockedPremiumFilters(onUpgradeClick = onUpgradeClick)
+                LockedDistanceFilter(onUpgradeClick = onUpgradeClick)
             } else {
                 Column {
-                    // Free Events Only
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.ConfirmationNumber,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(Dimens.SpacingSm))
-                            Text(
-                                text = "Free Events Only",
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                        }
-                        Switch(
-                            checked = showFreeOnly,
-                            onCheckedChange = onFreeOnlyChanged
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(Dimens.SpacingLg))
-
                     // Max Distance slider
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -319,73 +287,6 @@ fun FilterSheet(
                             )
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(Dimens.SpacingLg))
-
-                    // Min Rating slider
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = null,
-                                tint = BrandOrange,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(Dimens.SpacingSm))
-                            Text(
-                                text = "Min Rating",
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                        }
-                        if (localMinRatingEnabled) {
-                            TextButton(onClick = {
-                                localMinRatingEnabled = false
-                                onMinRatingChanged(null)
-                            }) {
-                                Text("Clear", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
-
-                    if (!localMinRatingEnabled) {
-                        TextButton(onClick = {
-                            localMinRatingEnabled = true
-                            localMinRating = 3.0
-                            onMinRatingChanged(3.0)
-                        }) {
-                            Text("Set minimum rating")
-                        }
-                    } else {
-                        Text(
-                            text = "${String.format(Locale.US, "%.1f", localMinRating)} stars",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = BrandOrange,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics {
-                                    contentDescription = "${String.format(Locale.US, "%.1f", localMinRating)} stars minimum rating"
-                                }
-                        )
-                        Slider(
-                            value = localMinRating.toFloat(),
-                            onValueChange = { value ->
-                                // Snap to half-star increments
-                                localMinRating = (value * 2).roundToInt() / 2.0
-                            },
-                            onValueChangeFinished = { onMinRatingChanged(localMinRating) },
-                            valueRange = 1f..5f,
-                            steps = 7, // 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0 → 7 intermediate steps
-                            colors = SliderDefaults.colors(
-                                thumbColor = BrandOrange,
-                                activeTrackColor = BrandOrange
-                            )
-                        )
-                    }
                 }
             }
 
@@ -426,59 +327,16 @@ private fun CategoryGrid(
     selected: EventCategory?,
     onSelect: (EventCategory) -> Unit,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
-        verticalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
-        modifier = Modifier.height(288.dp), // ~6 rows × 48dp
-        userScrollEnabled = false
-    ) {
-        items(EventCategory.entries.toList()) { category ->
-            val isSelected = selected == category
-            Surface(
-                onClick = { onSelect(category) },
-                shape = RoundedCornerShape(10.dp),
-                color = if (isSelected) category.color.copy(alpha = 0.15f)
-                else MaterialTheme.colorScheme.surfaceVariant,
-                border = if (isSelected) androidx.compose.foundation.BorderStroke(
-                    2.dp, category.color
-                ) else null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics {
-                        contentDescription = "${category.displayName}${if (isSelected) ", selected" else ""}"
-                    }
-            ) {
-                Row(
-                    modifier = Modifier.padding(
-                        horizontal = Dimens.SpacingMd,
-                        vertical = Dimens.SpacingSm
-                    ),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = category.icon,
-                        contentDescription = null,
-                        tint = category.color,
-                        modifier = Modifier.size(Dimens.IconSizeSmall)
-                    )
-                    Spacer(modifier = Modifier.width(Dimens.SpacingSm))
-                    Text(
-                        text = category.displayName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = category.color,
-                            modifier = Modifier.size(Dimens.IconSizeSmall)
-                        )
-                    }
-                }
-            }
-        }
+    TwoColumns(EventCategory.entries) { category, modifier ->
+        OptionTile(
+            label = category.displayName,
+            isSelected = selected == category,
+            selectedColor = category.color,
+            onSelectedColor = Color.White,
+            icon = category.icon,
+            onClick = { onSelect(category) },
+            modifier = modifier,
+        )
     }
 }
 
@@ -487,65 +345,75 @@ private fun DatePresetGrid(
     selected: DateFilterPreset?,
     onSelect: (DateFilterPreset) -> Unit,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
-        verticalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
-        modifier = Modifier.height(144.dp), // 3 rows × 48dp
-        userScrollEnabled = false
+    TwoColumns(DateFilterPreset.entries) { preset, modifier ->
+        OptionTile(
+            label = preset.displayName,
+            isSelected = selected == preset,
+            selectedColor = MaterialTheme.colorScheme.primary,
+            onSelectedColor = MaterialTheme.colorScheme.onPrimary,
+            icon = null,
+            onClick = { onSelect(preset) },
+            modifier = modifier,
+        )
+    }
+}
+
+/**
+ * Rows of two, sized by their content. The lazy grids these replace had a fixed
+ * height, which cut off the last rows at a large font size.
+ */
+@Composable
+private fun <T> TwoColumns(options: List<T>, tile: @Composable (T, Modifier) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Dimens.SpacingSm)) {
+        options.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm)) {
+                pair.forEach { tile(it, Modifier.weight(1f)) }
+                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun OptionTile(
+    label: String,
+    isSelected: Boolean,
+    selectedColor: Color,
+    onSelectedColor: Color,
+    icon: ImageVector?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        selected = isSelected,
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (isSelected) selectedColor else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (isSelected) onSelectedColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.heightIn(min = 48.dp),
     ) {
-        items(DateFilterPreset.entries.toList()) { preset ->
-            val isSelected = selected == preset
-            Surface(
-                onClick = { onSelect(preset) },
-                shape = RoundedCornerShape(10.dp),
-                color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                else MaterialTheme.colorScheme.surfaceVariant,
-                border = if (isSelected) androidx.compose.foundation.BorderStroke(
-                    2.dp, MaterialTheme.colorScheme.primary
-                ) else null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics {
-                        contentDescription = "${preset.displayName}${if (isSelected) ", selected" else ""}"
-                    }
-            ) {
-                Row(
-                    modifier = Modifier.padding(
-                        horizontal = Dimens.SpacingMd,
-                        vertical = Dimens.SpacingSm
-                    ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = preset.displayName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (isSelected) {
-                        Spacer(modifier = Modifier.width(Dimens.SpacingXs))
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(Dimens.IconSizeSmall)
-                        )
-                    }
-                }
+        Row(
+            modifier = Modifier.padding(horizontal = Dimens.SpacingMd, vertical = Dimens.SpacingSm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(Dimens.IconSizeSmall))
+            }
+            Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            if (isSelected) {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(Dimens.IconSizeSmall))
             }
         }
     }
 }
 
 /**
- * Free-tier rendering of the premium (Insider) filters: the options are shown so
- * the user knows what's gated, each tagged with a lock, and the whole block opens
- * the contextual paywall on tap (ANDP-074).
+ * Free-tier rendering of the Insider distance filter: shown with a lock, and the
+ * whole block opens the contextual paywall on tap (ANDP-074).
  */
 @Composable
-private fun LockedPremiumFilters(onUpgradeClick: () -> Unit) {
+private fun LockedDistanceFilter(onUpgradeClick: () -> Unit) {
     Surface(
         onClick = onUpgradeClick,
         shape = RoundedCornerShape(14.dp),
@@ -554,15 +422,11 @@ private fun LockedPremiumFilters(onUpgradeClick: () -> Unit) {
             .fillMaxWidth()
             .semantics {
                 contentDescription =
-                    "Insider filters: Free Events Only, Max Distance, and Min Rating. Tap to upgrade."
+                    "Insider filter: Max Distance. Tap to upgrade."
             },
     ) {
         Column(modifier = Modifier.padding(Dimens.SpacingMd)) {
-            LockedFilterRow(Icons.Filled.ConfirmationNumber, "Free Events Only", MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(Dimens.SpacingMd))
             LockedFilterRow(Icons.Filled.Map, "Max Distance", MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(Dimens.SpacingMd))
-            LockedFilterRow(Icons.Filled.Star, "Min Rating", BrandOrange)
 
             Spacer(modifier = Modifier.height(Dimens.SpacingLg))
             Button(
@@ -621,7 +485,10 @@ private fun ToggleRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -629,9 +496,10 @@ private fun ToggleRow(
             text = label,
             style = MaterialTheme.typography.bodyLarge
         )
+        // The row is the control, so TalkBack reads one switch with its label.
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = null
         )
     }
 }

@@ -41,6 +41,31 @@ enum DesMoinesTime {
         timeFormatter.string(from: date)
     }
 
+    /// One formatter per pattern the app writes in fixed English, so a label
+    /// reads the same on every phone. Never reconfigured after creation.
+    private static let wordFormatters: [String: DateFormatter] = {
+        let patterns = ["yyyy-MM-dd", "EEE, MMM d", "EEE, MMM d 'at' h:mm a", "MMM d", "h:mm", "h:mm a", "a"]
+        return Dictionary(uniqueKeysWithValues: patterns.map { pattern in
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = timeZone
+            f.dateFormat = pattern
+            return (pattern, f)
+        })
+    }()
+
+    /// `date` in Central time by a fixed English pattern from the list above.
+    static func words(_ date: Date, _ pattern: String) -> String {
+        if let formatter = wordFormatters[pattern] { return formatter.string(from: date) }
+        assertionFailure("Add \(pattern) to wordFormatters")
+        return ""
+    }
+
+    /// The Central calendar day of `date` as yyyy-MM-dd, which sorts as a date.
+    static func dayKey(_ date: Date) -> String {
+        words(date, "yyyy-MM-dd")
+    }
+
     /// A copy of `base` that formats in Central time.
     static func style(_ base: Date.FormatStyle) -> Date.FormatStyle {
         var s = base

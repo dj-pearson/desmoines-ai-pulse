@@ -144,6 +144,15 @@ struct DesMoinesInsiderApp: App {
                     // A long-lived process never re-ran the minimum-version
                     // gate; at most every six hours (IOS-DD-PLATFORM-09).
                     Task { await versionCheck.checkIfStale() }
+                    // An event can move while the app is closed, and a pending
+                    // reminder only knows the time it was set for. At most
+                    // every fifteen minutes, and only with reminders pending.
+                    Task {
+                        let changes = await LocalNotificationService.shared.checkReminders()
+                        if let text = ReminderChange.summary(changes) {
+                            AppToastCenter.shared.show(.info(text, icon: "bell"))
+                        }
+                    }
                 default:
                     break
                 }

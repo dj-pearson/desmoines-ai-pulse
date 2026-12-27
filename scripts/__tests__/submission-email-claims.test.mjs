@@ -105,7 +105,7 @@ check(
 const form = fs.readFileSync('src/components/EventSubmissionForm.tsx', 'utf8');
 check(
   'the form still promises an email, which is why the admin path sends one',
-  /email you when your event is approved/i.test(form),
+  form.includes("We'll email you when it's approved or if we need more information."),
 );
 
 console.log(

@@ -36,6 +36,7 @@ object EventReminderTiming {
      *  - A past row ([isPast], as the Saved list splits it) never offers one;
      *    iOS's Saved context menu shows Remind me on upcoming rows only.
      *  - A set reminder is offered otherwise, so it can be cancelled.
+     *  - An event that was called off takes no new one.
      *  - A row with no real start time offers one until its 9am day-of fire
      *    time passes (AND-AUDIT-029); the placeholder start would keep it up
      *    into the evening for a reminder that can no longer be set.
@@ -45,6 +46,7 @@ object EventReminderTiming {
         if (isPast) return false
         val startMillis = event.parsedDate?.toInstant()?.toEpochMilli() ?: return false
         if (isSet) return true
+        if (event.status.isCalledOff) return false
         if (!event.hasSpecificTime) {
             val fire = fireAtMillis(event) ?: return false
             return fire > nowMillis

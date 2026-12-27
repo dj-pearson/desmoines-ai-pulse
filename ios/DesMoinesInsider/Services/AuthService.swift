@@ -346,6 +346,7 @@ final class AuthService {
     private func purgeLocalUserState() {
         FavoritesService.shared.reset()
         RecentlyViewedService.shared.clear()
+        SavedEventSnapshotStore.shared.clear()
         SearchHistoryService.shared.clearAll()
         // The next account on this device must not see the previous one's
         // saved search names and queries, or have its quota counted against

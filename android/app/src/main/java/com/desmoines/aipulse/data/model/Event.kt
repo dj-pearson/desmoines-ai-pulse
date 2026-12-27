@@ -1,10 +1,18 @@
 package com.desmoines.aipulse.data.model
 
+import com.desmoines.aipulse.util.AiText
+import com.desmoines.aipulse.util.EventStatus
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonArray
+import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventSlug
+import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -30,7 +38,13 @@ data class Event(
     @SerialName("original_description") val originalDescription: String? = null,
     @SerialName("image_url") val imageUrl: String? = null,
     @SerialName("source_url") val sourceUrl: String? = null,
+    /** The link checker got no page back from [sourceUrl]. Read through EventOutboundLink. */
+    @SerialName("source_url_broken") val sourceUrlBroken: Boolean? = null,
+    @SerialName("affiliate_url") val affiliateUrl: String? = null,
     @SerialName("is_featured") val isFeatured: Boolean? = null,
+    /** A paid listing, running until [sponsoredUntil] or with no end. */
+    @SerialName("is_sponsored") val isSponsored: Boolean? = null,
+    @SerialName("sponsored_until") val sponsoredUntil: String? = null,
     @SerialName("is_enhanced") val isEnhanced: Boolean? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,
@@ -56,6 +70,13 @@ data class Event(
      * archived rows out, so it is null everywhere else.
      */
     @SerialName("archived_at") val archivedAt: String? = null,
+    /** text[] and jsonb, kept raw and read leniently by EventGoodToKnow. */
+    @SerialName("geo_key_facts") val geoKeyFacts: JsonElement? = null,
+    @SerialName("geo_faq") val geoFaq: JsonElement? = null,
+    /** "cancelled", "postponed", "scheduled" or null for nobody said; read through [status]. */
+    @SerialName("event_status") val eventStatus: String? = null,
+    /** date[]: the Central days the row was listed on before it moved; read through [previousDays]. */
+    @SerialName("previous_days") val previousDaysRaw: JsonElement? = null,
 ) {
 
     // region Computed Properties
@@ -106,16 +127,29 @@ data class Event(
             return LatLng(lat, lng)
         }
 
-    /** Whether the event is free (price is "Free", "$0", "0", or empty). */
+    /** Whether the price text says free. False when no price is listed; see [EventPrice]. */
     val isFree: Boolean
-        get() {
-            val p = price?.lowercase()?.trim() ?: return false
-            return p == "free" || p == "\$0" || p == "0" || p.isEmpty()
-        }
+        get() = EventPrice.isFree(price) == true
 
-    /** Best available description: enhanced > aiWriteup > original > description. */
+    /** "Free", the price as written, or "Price not listed". */
+    val priceLabel: String
+        get() = EventPrice.label(price)
+
+    /**
+     * Best available description, as stored: enhanced > aiWriteup > original >
+     * description, skipping blank ones. Show [plainDescription] instead.
+     */
     val displayDescription: String
-        get() = enhancedDescription ?: aiWriteup ?: originalDescription ?: description ?: ""
+        get() = listOf(enhancedDescription, aiWriteup, originalDescription, description)
+            .firstOrNull { !it.isNullOrBlank() } ?: ""
+
+    /** [displayDescription] without markdown marks or model labels. */
+    val plainDescription: String
+        get() = AiText.plain(displayDescription)
+
+    /** Whether a model wrote or rewrote the description, which the screen says. */
+    val descriptionIsAiWritten: Boolean
+        get() = displayDescription.let { it.isNotEmpty() && (it == enhancedDescription || it == aiWriteup) }
 
     /** Display-friendly location combining venue and city. */
     val displayLocation: String
@@ -131,16 +165,23 @@ data class Event(
     val urgencyLabel: String?
         get() = EventTimeText.urgencyLabel(this)
 
+    /** Still on, cancelled or postponed. */
+    val status: EventStatus
+        get() = EventStatus.of(this)
+
+    /** The days this event was listed on before, oldest first. Unreadable entries are skipped. */
+    val previousDays: List<LocalDate>
+        get() = (previousDaysRaw as? JsonArray).orEmpty().mapNotNull { day ->
+            (day as? JsonPrimitive)?.contentOrNull?.let { EventSlug.centralDate(it) }
+        }
+
     /** Full accessibility label for a featured card (title, category, Des Moines date, price). */
     val featuredCardAccessibilityLabel: String
         get() {
             val parts = mutableListOf(title, eventCategory.displayName)
-            EventTimeText.dayText(this, "EEEE, MMMM d")?.let { parts.add(it) }
-            if (isFree) {
-                parts.add("Free event")
-            } else if (!price.isNullOrEmpty()) {
-                parts.add(price)
-            }
+            status.label?.let { parts.add(it) }
+            (EventRunText.cardLabel(this) ?: EventTimeText.dayText(this, "EEEE, MMMM d"))?.let { parts.add(it) }
+            parts.add(if (isFree) "Free event" else priceLabel)
             return parts.joinToString(". ")
         }
 
@@ -195,7 +236,7 @@ data class Event(
             location = "Court Avenue, Des Moines",
             venue = "Historic Court District",
             city = "Des Moines",
-            category = "Food & Drink",
+            category = "Food",
             price = "Free",
             description = "The Downtown Des Moines Farmers' Market is one of the largest in the country.",
             isFeatured = true,
@@ -224,7 +265,7 @@ data class Event(
                 date = OffsetDateTime.now().plusDays(2).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
                 location = "Western Gateway Park",
                 city = "Des Moines",
-                category = "Art & Culture",
+                category = "Arts",
                 price = "Free",
                 isFeatured = true,
                 latitude = 41.587,

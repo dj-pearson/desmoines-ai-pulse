@@ -92,6 +92,12 @@ const EXTENSIONS = ['.ts', '.tsx', '.mjs'];
  * whose own header says it must only ever shrink.
  */
 const PENDING_MIGRATIONS = [
+  // The bulk corrections notify-event-changes has already reported. Until the
+  // migration is applied it reports a burst on every run, as it did before.
+  { table: 'event_change_bursts', migration: '20261228002010' },
+  // The apps' push tokens. notify-event-changes reads them only when a push
+  // secret is set, and a missing table costs the pushes and not the emails.
+  { table: 'device_tokens', migration: '20261015000005' },
   // Per-status attendance counts without the attendee list, so the SELECT policy
   // on event_attendance can be restricted to a user's own rows (WEB-SEC-025).
   { rpc: 'event_attendance_tallies', migration: '20260827000002' },

@@ -8,7 +8,7 @@
   "modules": [
     { "id": "events", "name": "Events", "platforms": ["web", "ios", "android"],
       "web": ["/events", "/submit-event", "/real-time"], "ios": ["Home/Event", "EventDetail", "EventSeries"], "android": ["eventdetail", "series"],
-      "edge": ["notify-event-submission", "triage-event", "api-events"] },
+      "edge": ["notify-event-submission", "notify-event-changes", "triage-event", "api-events"] },
     { "id": "restaurants", "name": "Restaurants", "platforms": ["web", "ios", "android"],
       "web": ["/restaurants"], "ios": ["Restaurants"], "android": ["restaurants", "restaurantdetail"],
       "edge": ["api-restaurants", "parse-menu", "check-restaurant-status"] },

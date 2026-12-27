@@ -23,7 +23,7 @@
  * shape useEvents' upcomingOrRunningFilter defines. A row with no end_date
  * still matches only on its own date.
  *   - useEventSeries: the other upcoming dates of the same event, by
- *     recurrence_parent_id, else by exact title (events-pass2 WP4 item 13).
+ *     recurrence_parent_id, else by title (events-pass2 WP4 item 13).
  *
  * A new hook rather than an `enabled` flag on useEvents, which home WP3 owns.
  */
@@ -31,7 +31,9 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { EVENT_LIST_COLUMNS } from "@/lib/listColumns";
 import { applyEventVisibility } from "@/lib/eventQuery";
+import { splitTitleStatus } from "@/lib/eventStatus";
 import { STALE_TIME } from "@/lib/queryConfig";
+import { createSlug, slugToTitlePattern } from "@/lib/slug";
 import { centralWindow, upcomingFloorUtc } from "@/lib/timezone";
 import { eventCentralDate, eventStart, isEventOver, type EventTimingInput } from "@/lib/eventTiming";
 import { nearby, NEARBY_MILES } from "@/lib/venuePages";
@@ -54,7 +56,10 @@ const SAME_NIGHT_LEAD_MS = 3 * 60 * 60 * 1000;
 /** The lower bound moves in 15-minute steps so the query key doesn't churn. */
 const BOUND_STEP_MS = 15 * 60 * 1000;
 
-export const SERIES_LIMIT = 4;
+export const SERIES_LIMIT = 12;
+
+/** Rows read for a title match before the exact comparison. */
+const SERIES_SCAN = 60;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -165,40 +170,44 @@ export interface SeriesSource extends RelatedEventsSource {
  * With recurrence_parent_id set, the series is the parent and its instances:
  * `or(recurrence_parent_id.eq.P,id.eq.P)`. The column is in
  * scripts/db-snapshot.json and in EVENT_DETAIL_BASE_COLUMNS. When that finds
- * nothing, or the row has no parent, it falls back to the exact title, which
- * is how most scraped runs are linked today. A past event's page uses the
+ * nothing, or the row has no parent, it falls back to the title, which is how
+ * most scraped runs are linked today. Titles are compared as slugs without
+ * their status notice, the rule the hub folds repeats by (foldRepeats), so a
+ * date folded into this event's card is listed here. A past event's page uses the
  * first row as "Next date".
  */
 export function useEventSeries(event: SeriesSource | null | undefined) {
   const id = event?.id;
-  const title = event?.title?.trim() || null;
+  const titleSlug = createSlug(splitTitleStatus(event?.title ?? "").title) || null;
   // Interpolated into an or() filter, so only ever a UUID.
   const parentId =
     event?.recurrence_parent_id && UUID_RE.test(event.recurrence_parent_id) ? event.recurrence_parent_id : null;
 
   const query = useQuery({
-    queryKey: ["event-series", id, parentId, title],
-    enabled: Boolean(id && (parentId || title)),
+    queryKey: ["event-series", id, parentId, titleSlug],
+    enabled: Boolean(id && (parentId || titleSlug)),
     staleTime: STALE_TIME.CONTENT_LIST,
     queryFn: async () => {
       const upcoming = () =>
         applyEventVisibility(supabase.from("events").select(EVENT_LIST_COLUMNS))
           .neq("id", id as string)
           .gte("date", upcomingFloorUtc())
-          .order("date", { ascending: true })
-          .limit(SERIES_LIMIT);
+          .order("date", { ascending: true });
 
       if (parentId) {
         const { data, error } = await upcoming().or(
           `recurrence_parent_id.eq.${parentId},id.eq.${parentId}`
-        );
+        ).limit(SERIES_LIMIT);
         if (error) throw error;
         if (data && data.length > 0) return data as unknown as Event[];
       }
-      if (!title) return NO_EVENTS;
-      const { data, error } = await upcoming().eq("title", title);
+      const pattern = titleSlug && slugToTitlePattern(titleSlug);
+      if (!pattern) return NO_EVENTS;
+      const { data, error } = await upcoming().ilike("title", pattern).limit(SERIES_SCAN);
       if (error) throw error;
-      return (data ?? []) as unknown as Event[];
+      return ((data ?? []) as unknown as Event[])
+        .filter((row) => createSlug(splitTitleStatus(row.title).title) === titleSlug)
+        .slice(0, SERIES_LIMIT);
     },
   });
 

@@ -356,12 +356,13 @@ function SocialEventCardComponent({
                 </>
               )}
               {/* The venue is the half a reader acts on, so the district gives
-                  way first: it shrinks three times as fast and may clip to
-                  nothing, and its dot sits inside it so none is left dangling.
-                  It used to be flex-shrink-0, which cut a long venue to "Fi..."
-                  at 375px and to zero width at 320px (WEB-UX-079). */}
+                  way first: it shrinks fifty times as fast, so a venue is cut
+                  only once the district has clipped to nothing. Its dot sits
+                  inside it so none is left dangling. It used to be
+                  flex-shrink-0, which cut a long venue to "Fi..." at 375px and
+                  to zero width at 320px (WEB-UX-079). */}
               {place && (
-                <span className="min-w-0 shrink-[3] truncate">
+                <span className="min-w-0 shrink-[50] truncate">
                   <span aria-hidden="true" className="mx-1.5">&middot;</span>
                   {place}
                 </span>

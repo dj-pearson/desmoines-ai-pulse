@@ -75,6 +75,30 @@ enum EventSlug {
         return sameDay.count == 1 && overlapping.count == 1 ? overlapping[0] : nil
     }
 
+    /// The day to look up in events.previous_days, or nil for a slug with no
+    /// real date: "2026-02-31" is an error to Postgres, not an empty answer.
+    static func movedFromDay(_ slug: String) -> String? {
+        guard let date = parseDate(slug) else { return nil }
+        let parts = DateComponents(year: date.y, month: date.m, day: date.d)
+        guard let day = DesMoinesTime.calendar.date(from: parts) else { return nil }
+        // A calendar rolls the 31st of February over instead of refusing it.
+        let back = DesMoinesTime.calendar.dateComponents([.year, .month, .day], from: day)
+        guard back.year == date.y, back.month == date.m, back.day == date.d else { return nil }
+        return String(slug.suffix(10))
+    }
+
+    /// Of the events that used to be on a slug's day, the one the slug names
+    /// (a port of pickMovedEvent in src/lib/movedEvent.ts): its title slug
+    /// matches exactly. Nil when two of them now have different links, since
+    /// that is a guess, and "not found" is better than the wrong event.
+    static func pickMoved(_ slug: String, from candidates: [Candidate]) -> Candidate? {
+        guard parseDate(slug) != nil else { return nil }
+        let title = titlePart(slug)
+        let sameTitle = candidates.filter { titleSlug($0.title) == title }
+        let links = Set(sameTitle.map { Self.slug(title: $0.title, start: $0.start) })
+        return links.count == 1 && !links.contains(slug) ? sameTitle.first : nil
+    }
+
     /// Earliest start first; a candidate with no start sorts last, and ties
     /// keep input order (the web's soonest/startMs).
     private static func soonest(_ candidates: [Candidate]) -> Candidate? {

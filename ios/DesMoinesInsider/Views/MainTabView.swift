@@ -618,7 +618,7 @@ struct DeepLinkResolverView: View {
         case loading
         case unavailable
         case offline
-        case event(Event)
+        case event(EventLookup)
         case restaurant(Restaurant)
         case attraction(Attraction)
         case hotel(Hotel)
@@ -637,9 +637,6 @@ struct DeepLinkResolverView: View {
     static func phase(for error: Error) -> Kind {
         EventDetailViewModel.isNotFound(error) ? .unavailable : .offline
     }
-
-    /// Longest chain of merges followed for one link.
-    static let maxMergeHops = 3
 
     var body: some View {
         if case .plans = presentation {
@@ -701,8 +698,8 @@ struct DeepLinkResolverView: View {
             unavailableView
         case .offline:
             offlineView
-        case .event(let event):
-            EventDetailView(event: event)
+        case .event(let found):
+            EventDetailView(event: found.event, openedAsArchived: found.isArchived)
         case .restaurant(let restaurant):
             RestaurantDetailView(restaurant: restaurant)
         case .attraction(let attraction):
@@ -801,7 +798,8 @@ struct DeepLinkResolverView: View {
     private func fetch() async throws -> Phase {
         switch presentation {
         case .event(let id):
-            return .event(try await fetchEvent(id: id))
+            // A UUID or a web slug, merged, moved and past ones included.
+            return .event(try await EventsService.shared.resolveLink(id))
         case .restaurant(let id):
             return .restaurant(try await RestaurantsService.shared.fetchRestaurant(id: id))
         case .attraction(let id):
@@ -819,26 +817,6 @@ struct DeepLinkResolverView: View {
         case .discover, .neighborhood, .bestOfCategory, .eventSeries, .plans, .web:
             return .loading
         }
-    }
-
-    /// A UUID, else a web slug (IOS-DD-PLATFORM-01). A UUID that answers
-    /// not-found follows merged_into up to maxMergeHops times, so a link to a
-    /// merged duplicate opens the surviving listing.
-    private func fetchEvent(id: String) async throws -> Event {
-        guard UUID(uuidString: id) != nil else {
-            return try await EventsService.shared.fetchEvent(slug: id)
-        }
-        var current = id
-        for _ in 0..<Self.maxMergeHops {
-            do {
-                return try await EventsService.shared.fetchEvent(id: current)
-            } catch {
-                guard Self.phase(for: error) == .unavailable,
-                      let survivor = await EventsService.shared.fetchMergedSurvivorId(id: current) else { throw error }
-                current = survivor
-            }
-        }
-        return try await EventsService.shared.fetchEvent(id: current)
     }
 }
 

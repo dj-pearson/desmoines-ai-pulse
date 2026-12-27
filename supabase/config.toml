@@ -594,3 +594,7 @@ content_path = "./supabase/templates/magic_link.html"
 # Weekly pg_cron target; requireAdminOrApiKey checks the caller in code.
 [functions.restaurant-discovery]
 verify_jwt = false
+
+# Hourly pg_cron target; requireAdminOrApiKey checks the caller in code.
+[functions.notify-event-changes]
+verify_jwt = false

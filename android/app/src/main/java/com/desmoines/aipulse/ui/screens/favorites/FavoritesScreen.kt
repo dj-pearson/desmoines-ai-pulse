@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.ui.screens.favorites
 
+import com.desmoines.aipulse.ui.components.EventStatusLabel
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -90,6 +91,7 @@ import com.desmoines.aipulse.ui.components.BannerStyle
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
 import com.desmoines.aipulse.util.EventCalendarEntry
 import com.desmoines.aipulse.util.EventReminderTiming
+import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.minHitTarget
 import com.desmoines.aipulse.util.rememberHapticPerformer
@@ -453,7 +455,9 @@ private fun FavoriteEventRow(
             .clickable(onClick = onClick)
             .animateContentSize()
             .semantics {
-                contentDescription = "${event.title}${if (isPast) ", past event" else ""}"
+                contentDescription = event.title +
+                    event.status.label?.let { ", ${it.lowercase()}" }.orEmpty() +
+                    if (isPast) ", past event" else ""
                 // TalkBack reaches the row's actions from its actions menu
                 // instead of hunting for the small buttons beside the card.
                 customActions = buildList {
@@ -501,7 +505,9 @@ private fun FavoriteEventRow(
                     color = if (isPast) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 )
 
-                EventTimeText.dateTimeText(event, "MMM d", "h:mm a", ", ")?.let { dateTime ->
+                val dateLine = EventRunText.cardLabel(event)
+                    ?: EventTimeText.dateTimeText(event, "MMM d", "h:mm a", ", ")
+                dateLine?.let { dateTime ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -539,7 +545,9 @@ private fun FavoriteEventRow(
                     )
                 }
 
-                if (isPast) {
+                if (event.status.isCalledOff) {
+                    EventStatusLabel(event.status)
+                } else if (isPast) {
                     Text(
                         text = "Past event",
                         style = MaterialTheme.typography.labelSmall,

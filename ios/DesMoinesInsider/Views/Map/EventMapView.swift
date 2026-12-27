@@ -43,6 +43,8 @@ struct EventMapView: View {
                 .navigationDestination(for: Event.self) { event in
                     EventDetailView(event: event)
                 }
+                // Event detail links to restaurants by value.
+                .navigationDestination(for: Restaurant.self) { RestaurantDetailView(restaurant: $0) }
                 .navigationDestination(for: MapDestination.self) { destination in
                     destinationView(destination)
                 }

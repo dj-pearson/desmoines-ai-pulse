@@ -1,10 +1,15 @@
 package com.desmoines.aipulse.data.remote
 
+import com.desmoines.aipulse.util.suspendRunCatching
+import io.github.jan.supabase.postgrest.query.filter.PostgrestFilterBuilder
+import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.data.model.Event
 import com.desmoines.aipulse.util.Config
+import com.desmoines.aipulse.util.EventRepeats
 import com.desmoines.aipulse.util.EventSeries
 import com.desmoines.aipulse.util.EventSeriesDef
+import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventSlug
 import com.desmoines.aipulse.util.SeriesEventRow
 import com.desmoines.aipulse.util.SeriesEventRows
@@ -16,9 +21,15 @@ import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Count
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.postgrest.query.filter.TextSearchType
 import io.github.jan.supabase.postgrest.rpc
+import io.github.jan.supabase.postgrest.query.PostgrestRequestBuilder
+import com.desmoines.aipulse.data.remote.EventFilters.ongoingStart
+import com.desmoines.aipulse.data.remote.EventFilters.upcoming
+import com.desmoines.aipulse.data.remote.EventFilters.visible
 import kotlinx.serialization.Serializable
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
@@ -37,12 +48,32 @@ data class EventsQuery(
     val kidsOnly: Boolean = false,
     /**
      * The web's /events/date-night rule, [DateNightFilter] (AND-AUDIT-046).
-     * Never set with [kidsOnly]: two or() params are not one condition.
      */
     val dateNightOnly: Boolean = false,
+    /** The web's FREE_PRICE_FILTER ([EventPrice]); a row with no price is not free. */
+    val freeOnly: Boolean = false,
     val limit: Int = Config.DEFAULT_PAGE_SIZE,
     val offset: Int = 0,
-)
+) {
+    /**
+     * The cache key for this query: every field by name, nulls written out. Two
+     * queries that differ in any field must not share a key, or one filter's
+     * rows come back under another's (kidsOnly and dateNightOnly were once
+     * missing). EventsQueryCacheKeyTest fails if a field is left out.
+     */
+    fun cacheKey(): String = listOf(
+        "search" to searchText,
+        "category" to category,
+        "start" to dateStart,
+        "end" to dateEnd,
+        "featured" to isFeatured,
+        "kids" to kidsOnly,
+        "dateNight" to dateNightOnly,
+        "free" to freeOnly,
+        "limit" to limit,
+        "offset" to offset,
+    ).joinToString("|", prefix = "events2:list|") { (name, value) -> "$name=$value" }
+}
 
 /**
  * Response wrapper for paginated event queries.
@@ -63,15 +94,24 @@ class EventsRemoteDataSource @Inject constructor(
     private val supabaseClient: SupabaseClient?,
 ) {
 
+    /** The clock, so a test can pin the instant the filters are built from. */
+    internal var now: () -> Instant = Instant::now
+
     private fun db(): SupabaseClient =
         supabaseClient ?: throw IllegalStateException("Supabase client is not configured.")
 
     /**
-     * The "upcoming" floor: midnight starting today in Des Moines. It was the
+     * The floor for an undated slug: midnight starting today in Des Moines. It was the
      * device's day at UTC midnight, which is 7pm the evening before in Central,
      * so last night's late shows stayed in every list until 7pm (AND-AUDIT-031).
      */
-    private fun todayIso(): String = centralDayStartIso(LocalDate.now(EventSlug.CENTRAL))
+    private fun todayIso(): String = centralDayStartIso(now().atZone(EventSlug.CENTRAL).toLocalDate())
+
+    /** Date, then id, so equal dates page stably and no row repeats or vanishes. */
+    private fun PostgrestRequestBuilder.soonestFirst() {
+        order("date", Order.ASCENDING)
+        order("id", Order.ASCENDING)
+    }
 
     // region Fetch Events
 
@@ -81,14 +121,10 @@ class EventsRemoteDataSource @Inject constructor(
      */
     suspend fun fetchEvents(query: EventsQuery = EventsQuery()): EventsResponse {
         val client = db()
-        val today = todayIso()
 
         val result = client.from("events").select {
             count(Count.EXACT)
-            // Only future events
             filter {
-                gte("date", today)
-
                 // Full-text search
                 if (!query.searchText.isNullOrBlank()) {
                     textSearch("search_vector", query.searchText, textSearchType = TextSearchType.WEBSEARCH, config = "english")
@@ -99,8 +135,6 @@ class EventsRemoteDataSource @Inject constructor(
                     eq("category", query.category)
                 }
 
-                // Date range
-                query.dateStart?.let { gte("date", it) }
                 query.dateEnd?.let { lt("date", it) }
 
                 // Featured only
@@ -108,23 +142,42 @@ class EventsRemoteDataSource @Inject constructor(
                     eq("is_featured", true)
                 }
 
-                // Kids and family: the web's KIDS_EVENTS_FILTER or-group.
-                if (query.kidsOnly) {
-                    or {
-                        KidsEventsFilter.ARMS.forEach { imatch(it.column, it.pattern) }
-                    }
-                }
+                // Every or-group goes in here, so they are AND-ed in one tree.
+                upcoming(now()) {
+                    // A festival that started before the window and is still
+                    // running is in it.
+                    query.dateStart?.let { ongoingStart(it) }
 
-                // Date night: the web's DATE_NIGHT_FILTER or-group.
-                if (query.dateNightOnly) {
-                    or {
-                        isIn("category", DateNightFilter.CATEGORIES)
-                        imatch("title", DateNightFilter.TITLE_PATTERN)
+                    // Kids and family: the web's KIDS_EVENTS_FILTER or-group.
+                    if (query.kidsOnly) {
+                        or {
+                            KidsEventsFilter.ARMS.forEach { imatch(it.column, it.pattern) }
+                        }
+                    }
+
+                    // Date night: the web's DATE_NIGHT_FILTER or-group.
+                    if (query.dateNightOnly) {
+                        or {
+                            isIn("category", DateNightFilter.CATEGORIES)
+                            imatch("title", DateNightFilter.TITLE_PATTERN)
+                        }
+                    }
+
+                    // Free: the web's FREE_PRICE_FILTER or-group.
+                    if (query.freeOnly) {
+                        or {
+                            and {
+                                ilike("price", "%free%")
+                                filterNot("price", FilterOperator.MATCH, EventPrice.NONZERO_AMOUNT)
+                            }
+                            eq("price", "\$0")
+                            eq("price", "0")
+                        }
                     }
                 }
             }
 
-            order("date", Order.ASCENDING)
+            soonestFirst()
             range(query.offset.toLong(), (query.offset + query.limit - 1).toLong())
         }
 
@@ -177,16 +230,28 @@ class EventsRemoteDataSource @Inject constructor(
 
     /**
      * Fetch a single event by ID, or by the web's slug when the value isn't a
-     * UUID (AND-OVH-022). Matches iOS fetchEvent(id:) for the id case.
+     * UUID (AND-OVH-022).
+     *
+     * An id reaches here from Saved, a series, a notification or an old link,
+     * so the row may be off the lists. [EventListing.classify] decides: a
+     * hidden row is not found, a merged one opens its survivor, and an archived
+     * one opens as itself, with archivedAt set so detail shows it as past.
      */
     suspend fun fetchEvent(id: String): Event {
         if (!SlugLookup.isUuid(id)) return fetchEventBySlug(id)
-        val client = db()
-        return client.from("events").select {
-            filter { eq("id", id) }
-            limit(1)
-            single()
-        }.decodeAs<Event>()
+        var wanted = id
+        repeat(EventListing.MAX_MERGE_HOPS + 1) {
+            val result = db().from("events").select {
+                filter { eq("id", wanted) }
+                limit(1)
+            }
+            when (val listing = EventListing.classify(result.decodeList<EventListingRow>().firstOrNull())) {
+                EventListing.Listed, EventListing.Archived -> return result.decodeList<Event>().first()
+                is EventListing.Merged -> wanted = listing.survivorId
+                EventListing.Gone -> throw EntityNotFoundException("No event to show for id '$id'")
+            }
+        }
+        throw EntityNotFoundException("Merge chain too long for id '$id'")
     }
 
     @Serializable
@@ -195,53 +260,140 @@ class EventsRemoteDataSource @Inject constructor(
         val title: String? = null,
         val date: String? = null,
         val event_start_utc: String? = null,
-    )
+    ) {
+        fun toCandidate() = EventSlug.Candidate(id, title, date, event_start_utc)
+    }
 
     /**
      * Resolve a web event slug, `<title-slug>-<YYYY-MM-DD>` in Central Time.
-     * events has no slug column, so this mirrors src/hooks/useEventBySlug.ts:
-     * read the slug-deriving columns for the day the slug names, pick the row
-     * whose slug matches ([EventSlug.pick]), then fetch that row whole.
-     *
-     * The window is the Central day widened by a day each side, because the
-     * slug's day comes from event_start_utc while the filter is on `date`, and
-     * the two can sit either side of midnight. The pick then holds the match to
-     * the exact Central day. An undated slug (reminder and digest emails build
-     * them) is narrowed by an ilike on the title among upcoming events.
-     *
-     * The visibility predicates are the web detail page's (applyEventVisibility),
-     * so a merged, hidden or archived event the site 404s doesn't open here.
+     * events has no slug column, so this mirrors src/hooks/useEventBySlug.ts.
+     * In order:
+     *   1. the listed row whose slug this is;
+     *   2. a merged or archived row whose slug this is;
+     *   3. a row that was on that day under that title and has moved;
+     *   4. the looser match ([EventSlug.pick]): one same-title row a day either
+     *      side, or the soonest for an undated slug.
+     * The looser match comes last because it is a guess, and would hand a moved
+     * event's link to another event. [fetchEvent] then opens the row, following
+     * a merge and marking an archived one.
      */
     suspend fun fetchEventBySlug(slug: String): Event {
-        val parsed = EventSlug.parse(slug)
-        val candidates = db().from("events").select(
-            Columns.list("id", "title", "date", "event_start_utc"),
-        ) {
+        fun List<EventSlug.Candidate>.exact() =
+            firstOrNull { EventSlug.create(it.title, it.eventStartUtc, it.date) == slug }
+
+        val listed = slugCandidates(slug, unlisted = false)
+        var match = listed.exact()
+        if (match == null) {
+            val unlisted = slugCandidates(slug, unlisted = true)
+            match = unlisted.exact()
+                ?: movedCandidate(slug)
+                ?: EventSlug.pick(slug, listed)
+                ?: EventSlug.pick(slug, unlisted)
+        }
+        match ?: throw EntityNotFoundException("No event for slug '$slug'")
+        AppLogger.network.debug("fetchEventBySlug: '$slug' -> ${match.id}")
+        return fetchEvent(match.id)
+    }
+
+    /** What the lists show, or only what the merge and archive sweeps took off them; never a hidden row. */
+    private fun PostgrestFilterBuilder.slugVisibility(unlisted: Boolean) {
+        if (!unlisted) {
+            visible()
+        } else {
+            neq("is_hidden", true)
+            or {
+                eq("is_merged", true)
+                filterNot("archived_at", FilterOperator.IS, null)
+            }
+        }
+    }
+
+    /**
+     * The rows a slug could name. The window is its Central day widened by a day
+     * each side, because the slug's day comes from event_start_utc while the
+     * filter is on `date`, and the two can sit either side of midnight. An
+     * undated slug (reminder and digest emails build them) is narrowed by title
+     * among events that start today or later or are still running.
+     */
+    private suspend fun slugCandidates(slug: String, unlisted: Boolean): List<EventSlug.Candidate> {
+        val day = EventSlug.parse(slug)?.date
+        return db().from("events").select(SLUG_COLUMNS) {
             filter {
-                neq("is_merged", true)
-                neq("is_hidden", true)
-                exact("archived_at", null)
-                if (parsed != null) {
-                    gte("date", centralDayStartIso(parsed.date.minusDays(1)))
-                    lt("date", centralDayStartIso(parsed.date.plusDays(2)))
+                slugVisibility(unlisted)
+                if (day != null) {
+                    // In one and(): of two filters on one column supabase-kt sends
+                    // only the first, which left this window with no end.
+                    and {
+                        gte("date", "\"${centralDayStartIso(day.minusDays(1))}\"")
+                        lt("date", "\"${centralDayStartIso(day.plusDays(2))}\"")
+                    }
                 } else {
                     val words = slug.split('-').filter { it.isNotEmpty() }
                     if (words.isEmpty()) throw EntityNotFoundException("No event for slug '$slug'")
                     ilike("title", words.joinToString("%", prefix = "%", postfix = "%"))
-                    gte("date", todayIso())
+                    and {
+                        or {
+                            gte("date", "\"${todayIso()}\"")
+                            gte("end_date", "\"${todayIso()}\"")
+                        }
+                    }
                 }
             }
-            if (parsed == null) {
-                order("date", Order.ASCENDING)
+            if (day == null) {
+                soonestFirst()
                 limit(20)
             }
-        }.decodeList<SlugCandidateRow>()
-            .map { EventSlug.Candidate(it.id, it.title, it.date, it.event_start_utc) }
+        }.decodeList<SlugCandidateRow>().map { it.toCandidate() }
+    }
 
-        val match = EventSlug.pick(slug, candidates)
-            ?: throw EntityNotFoundException("No event for slug '$slug'")
-        AppLogger.network.debug("fetchEventBySlug: '$slug' -> ${match.id} (${candidates.size} candidates)")
-        return fetchEvent(match.id)
+    /** The event that was on this slug's day and has moved. Listed rows first: a merged copy must not answer for it. */
+    private suspend fun movedCandidate(slug: String): EventSlug.Candidate? {
+        // Null for a day not on the calendar, which Postgres would refuse.
+        val day = EventSlug.parse(slug)?.date ?: return null
+        return listOf(false, true).firstNotNullOfOrNull { unlisted ->
+            EventSlug.pickMoved(slug, movedFrom(day, unlisted))
+        }
+    }
+
+    private suspend fun movedFrom(day: LocalDate, unlisted: Boolean): List<EventSlug.Candidate> = try {
+        db().from("events").select(SLUG_COLUMNS) {
+            filter {
+                slugVisibility(unlisted)
+                filter("previous_days", FilterOperator.CS, "{$day}")
+            }
+            limit(100)
+        }.decodeList<SlugCandidateRow>().map { it.toCandidate() }
+    } catch (error: PostgrestRestException) {
+        // The column's migration isn't applied: nothing is known to have moved.
+        if (error.code == UNDEFINED_COLUMN) emptyList() else throw error
+    }
+
+    /**
+     * The rows behind a set of ids as [fetchEvent] would open them; null for one
+     * the server has and will not show, or doesn't have. An id left out of the
+     * map got no answer, which says nothing about the event.
+     */
+    suspend fun fetchEventsById(ids: Collection<String>): Map<String, Event?> {
+        val answers = mutableMapOf<String, Event?>()
+        ids.distinct().chunked(ID_CHUNK).forEach { chunk ->
+            suspendRunCatching {
+                val result = db().from("events").select {
+                    filter { isIn("id", chunk) }
+                }
+                val rows = result.decodeList<EventListingRow>().associateBy { it.id }
+                val events = result.decodeList<Event>().associateBy { it.id }
+                chunk.forEach { id ->
+                    when (EventListing.classify(rows[id])) {
+                        EventListing.Listed, EventListing.Archived -> answers[id] = events[id]
+                        EventListing.Gone -> answers[id] = null
+                        is EventListing.Merged -> suspendRunCatching { fetchEvent(id) }
+                            .onSuccess { answers[id] = it }
+                            .onFailure { if (it is EntityNotFoundException) answers[id] = null }
+                    }
+                }
+            }.onFailure { AppLogger.network.warning("fetchEventsById: ${chunk.size} ids got no answer: ${it.message}") }
+        }
+        return answers
     }
 
     private fun centralDayStartIso(day: LocalDate): String =
@@ -258,14 +410,13 @@ class EventsRemoteDataSource @Inject constructor(
      */
     suspend fun fetchFeaturedEvents(limit: Int = 10): List<Event> {
         val client = db()
-        val today = todayIso()
 
         return client.from("events").select {
             filter {
                 eq("is_featured", true)
-                gte("date", today)
+                upcoming(now())
             }
-            order("date", Order.ASCENDING)
+            soonestFirst()
             limit(limit.toLong())
         }.decodeList<Event>()
     }
@@ -280,17 +431,43 @@ class EventsRemoteDataSource @Inject constructor(
      */
     suspend fun fetchRelatedEvents(eventId: String, category: String, limit: Int = 6): List<Event> {
         val client = db()
-        val today = todayIso()
 
         return client.from("events").select {
             filter {
                 eq("category", category)
                 neq("id", eventId)
-                gte("date", today)
+                upcoming(now())
             }
-            order("date", Order.ASCENDING)
+            soonestFirst()
             limit(limit.toLong())
         }.decodeList<Event>()
+    }
+
+    // endregion
+
+    // region Other Dates
+
+    /**
+     * The other upcoming dates of [event], soonest first: the rows the feed
+     * folds into its card ([EventRepeats.key]). The title narrows the read, as
+     * the web's useEventSeries does, and the key settles it. A called-off date
+     * is left out; it is no date to go on.
+     */
+    suspend fun fetchOtherDates(event: Event, limit: Int = OTHER_DATES_LIMIT): List<Event> {
+        val key = EventRepeats.key(event) ?: return emptyList()
+        // A slug holds only a-z, 0-9 and hyphens, so nothing in it needs escaping.
+        val pattern = EventRepeats.titleSlug(event).split("-").joinToString("%", prefix = "%", postfix = "%")
+        return db().from("events").select {
+            filter {
+                ilike("title", pattern)
+                neq("id", event.id)
+                upcoming(now())
+            }
+            soonestFirst()
+            limit(OTHER_DATES_SCAN)
+        }.decodeList<Event>()
+            .filter { EventRepeats.key(it) == key && !it.status.isCalledOff }
+            .take(limit)
     }
 
     // endregion
@@ -305,14 +482,15 @@ class EventsRemoteDataSource @Inject constructor(
 
     /**
      * Fuzzy search events via RPC.
-     * Matches iOS fuzzySearchEvents(query:limit:).
+     * Matches iOS fuzzySearchEvents(query:limit:). The function filters
+     * visibility itself; events that are over are dropped here.
      */
     suspend fun fuzzySearchEvents(query: String, limit: Int = 20): List<Event> {
         val client = db()
         return client.postgrest.rpc(
             function = "fuzzy_search_events",
             parameters = FuzzyParams(search_query = query, search_limit = limit),
-        ).decodeList<Event>()
+        ).decodeList<Event>().filter { EventFilters.isNotOver(it, now()) }
     }
 
     // endregion
@@ -364,7 +542,7 @@ class EventsRemoteDataSource @Inject constructor(
                 radius_meters = (radiusMiles * 1609.34).toInt(),
                 search_limit = limit,
             ),
-        ).decodeList<Event>()
+        ).decodeList<Event>().filter { EventFilters.isNotOver(it, now()) }
     }
 
     private suspend fun fetchNearbyEventsViaTable(
@@ -374,15 +552,14 @@ class EventsRemoteDataSource @Inject constructor(
         limit: Int,
     ): List<Event> {
         val client = db()
-        val today = todayIso()
         val radiusMeters = radiusMiles * 1609.34
 
         // Fetch events with coordinates, filter nulls client-side for compatibility
         val events = client.from("events").select {
             filter {
-                gte("date", today)
+                upcoming(now())
             }
-            order("date", Order.ASCENDING)
+            soonestFirst()
             limit((limit * 3).toLong()) // Over-fetch since we filter client-side
         }.decodeList<Event>().filter { it.latitude != null && it.longitude != null }
 
@@ -400,6 +577,16 @@ class EventsRemoteDataSource @Inject constructor(
     // endregion
 
     companion object {
+        private val SLUG_COLUMNS = Columns.list("id", "title", "date", "event_start_utc")
+        private const val UNDEFINED_COLUMN = "42703"
+
+        /** Ids in one request; more would make too long a URL. */
+        private const val ID_CHUNK = 100
+
+        /** The web's SERIES_LIMIT and SERIES_SCAN: dates listed, and rows read to find them. */
+        private const val OTHER_DATES_LIMIT = 12
+        private const val OTHER_DATES_SCAN = 60L
+
         /**
          * Rows a series read asks for: the web's SERIES_ROW_LIMIT and iOS
          * seriesRowLimit (androidEventSeriesParity.test.ts holds all three equal).

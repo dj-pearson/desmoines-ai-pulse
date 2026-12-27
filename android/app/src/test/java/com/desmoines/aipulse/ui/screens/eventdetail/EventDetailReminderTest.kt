@@ -7,12 +7,15 @@ import com.desmoines.aipulse.data.repository.EventsRepository
 import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.LocationService
+import com.desmoines.aipulse.util.NetworkMonitor
+import com.desmoines.aipulse.util.ReminderSync
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -53,6 +56,7 @@ class EventDetailReminderTest {
         notifications = mockk(relaxed = true)
         every { authRepository.currentUserId } returns null
         coEvery { eventsRepository.fetchRelatedEvents(any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { eventsRepository.fetchOtherDates(any()) } returns Result.success(emptyList())
     }
 
     @AfterEach
@@ -85,6 +89,9 @@ class EventDetailReminderTest {
             authRepository,
             mockk<BillingService>(relaxed = true),
             notifications,
+            mockk<NetworkMonitor> { every { isConnected } returns MutableStateFlow(true) },
+            mockk<ReminderSync> { coEvery { check(any()) } returns emptyList() },
+            mockk(), // no event here has coordinates, so no dinner is looked up
         )
         viewModel.nowMillis = { now }
         viewModel.loadEvent(event.id)

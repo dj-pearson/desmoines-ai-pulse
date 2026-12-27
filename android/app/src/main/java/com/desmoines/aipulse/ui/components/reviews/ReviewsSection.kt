@@ -62,6 +62,8 @@ private val StarGold = Color(0xFFFFC107)
  * `contentType` must be a valid `content_type` enum value
  * ("event" / "restaurant" / "attraction" / "playground").
  *
+ * @param writingClosedCopy why nobody can write a review yet; null when they can.
+ *   Reviews already there still show, and their author can still delete one.
  * @param onNavigateToSubscription invoked when a non-premium user taps "Write a review".
  * @param onNavigateToAuth invoked when a signed-out user taps "Write a review" / "Report".
  */
@@ -70,6 +72,7 @@ fun ReviewsSection(
     contentType: String,
     contentId: String,
     modifier: Modifier = Modifier,
+    writingClosedCopy: String? = null,
     onNavigateToSubscription: () -> Unit = {},
     onNavigateToAuth: () -> Unit = {},
 ) {
@@ -103,11 +106,13 @@ fun ReviewsSection(
         ReviewsHeader(aggregate = state.aggregate)
         Spacer(Modifier.height(8.dp))
 
-        WriteReviewButton(
-            isEditing = state.userReview != null,
-            onClick = viewModel::onWriteReviewClicked,
-        )
-        Spacer(Modifier.height(10.dp))
+        if (writingClosedCopy == null) {
+            WriteReviewButton(
+                isEditing = state.userReview != null,
+                onClick = viewModel::onWriteReviewClicked,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
 
         when {
             state.isLoading -> Box(
@@ -120,7 +125,7 @@ fun ReviewsSection(
             state.errorMessage != null -> RetryBanner(state.errorMessage!!, onRetry = viewModel::retry)
 
             state.isEmpty -> Text(
-                text = "No reviews yet. Be the first to share your experience.",
+                text = writingClosedCopy ?: "No reviews yet. Be the first to share your experience.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -133,7 +138,7 @@ fun ReviewsSection(
                         review = review,
                         currentUserId = state.currentUserId,
                         isOwn = isOwn,
-                        onEdit = viewModel::onWriteReviewClicked,
+                        onEdit = if (writingClosedCopy == null) viewModel::onWriteReviewClicked else null,
                         onDelete = viewModel::requestDeleteOwnReview,
                         onReport = { viewModel.reportReview(review.id) },
                     )
@@ -212,7 +217,7 @@ private fun ReviewRow(
     review: Review,
     currentUserId: String?,
     isOwn: Boolean,
-    onEdit: () -> Unit,
+    onEdit: (() -> Unit)?,
     onDelete: () -> Unit,
     onReport: () -> Unit,
 ) {
@@ -266,7 +271,7 @@ private fun ReviewRow(
 @Composable
 private fun ReviewRowMenu(
     isOwn: Boolean,
-    onEdit: () -> Unit,
+    onEdit: (() -> Unit)?,
     onDelete: () -> Unit,
     onReport: () -> Unit,
 ) {
@@ -282,11 +287,13 @@ private fun ReviewRowMenu(
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             if (isOwn) {
-                DropdownMenuItem(
-                    text = { Text("Edit") },
-                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                    onClick = { expanded = false; onEdit() },
-                )
+                if (onEdit != null) {
+                    DropdownMenuItem(
+                        text = { Text("Edit") },
+                        leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                        onClick = { expanded = false; onEdit() },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("Delete") },
                     leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },

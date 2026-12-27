@@ -48,6 +48,31 @@ final class SavedPlanTests: XCTestCase {
         XCTAssertEqual(bucket(e, now: wednesdayNoon), .today)
     }
 
+    // MARK: - Called off
+
+    func testACancelledShowIsNotHappeningNowAndIsNotAPlan() {
+        var cancelled = event("now", "2026-09-30T16:00:00Z")
+        cancelled.eventStatus = .cancelled
+        XCTAssertEqual(bucket(cancelled, now: wednesdayNoon), .today)
+
+        var off = event("sat", "2026-10-04T00:00:00Z")
+        off.eventStatus = .postponed
+        XCTAssertNil(SavedPlan.weekendHeadline(SavedPlan.arrange([off], now: wednesdayNoon)))
+        XCTAssertEqual(
+            SavedPlan.weekendHeadline(SavedPlan.arrange([off, event("sun", "2026-10-04T20:00:00Z")], now: wednesdayNoon)),
+            "This weekend: 1 plan"
+        )
+    }
+
+    func testTheSharedPlanSaysAnEventIsCancelled() {
+        var off = event("sat", "2026-10-04T00:00:00Z")
+        off.eventStatus = .cancelled
+        let text = SavedPlan.shareText(
+            groups: SavedPlan.arrange([off], now: wednesdayNoon), restaurants: [], attractions: [], title: "Plans"
+        )
+        XCTAssertTrue(text.contains("(Cancelled)"), text)
+    }
+
     func testAnEventWithNoDateIsLater() {
         XCTAssertEqual(bucket(event("nodate", ""), now: wednesdayNoon), .later)
     }

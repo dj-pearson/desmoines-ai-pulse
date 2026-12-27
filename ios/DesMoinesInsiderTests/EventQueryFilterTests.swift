@@ -38,6 +38,49 @@ final class EventQueryFilterTests: XCTestCase {
         )
     }
 
+    // MARK: - Events under way
+
+    /// 2026-09-27 05:00:00Z, midnight Central on the reference day.
+    private let windowStart = Date(timeIntervalSince1970: 1_790_485_200)
+    private let reference = Date(timeIntervalSince1970: 1_790_521_200)
+    private let ongoing = "date.gte.2026-09-27T05:00:00Z,and(date.lt.2026-09-27T05:00:00Z,end_date.gte.2026-09-27T05:00:00Z)"
+
+    private func combined(_ build: (inout EventsService.EventsQuery) -> Void) -> String? {
+        var query = EventsService.EventsQuery()
+        build(&query)
+        return EventsService.combineOrGroups(EventsService.orGroups(for: query, now: reference))
+    }
+
+    func testAWindowKeepsRunsThatStartedBeforeIt() {
+        let notOver = EventsService.notOverFilter(now: reference)
+        XCTAssertEqual(EventsService.ongoingStartFilter(from: windowStart), ongoing)
+        XCTAssertEqual(
+            combined { $0.dateStart = self.windowStart },
+            "and(or(\(notOver)),or(\(ongoing)))"
+        )
+    }
+
+    func testAWindowNestsWithTheOtherFilters() {
+        let notOver = EventsService.notOverFilter(now: reference)
+        XCTAssertEqual(
+            combined { $0.dateStart = self.windowStart; $0.freeOnly = true },
+            "and(or(\(notOver)),or(\(ongoing)),or(\(EventsService.freePriceFilter)))"
+        )
+        let area = LocationArea.allCases[0]
+        XCTAssertEqual(
+            combined {
+                $0.dateStart = self.windowStart
+                $0.cities = [area.rawValue]
+                $0.kidsOnly = true
+            },
+            "and(or(\(notOver)),or(\(ongoing)),or(\(area.filterClause)),or(\(EventsService.kidsEventsFilter)))"
+        )
+    }
+
+    func testNoWindowSendsOnlyTheNotOverRule() {
+        XCTAssertEqual(combined { _ in }, EventsService.notOverFilter(now: reference))
+    }
+
     func testFreePriceFilterIsTheWebString() {
         // src/lib/eventPrice.ts FREE_PRICE_FILTER, byte for byte.
         XCTAssertEqual(

@@ -33,10 +33,22 @@ actor EventsService {
         var dateNightOnly: Bool = false
         var dateStart: Date?
         var dateEnd: Date?
+        /// Which rows of the window to read, for a rail that asks twice.
+        var windowPart: WindowPart = .all
         var isFeatured: Bool?
         var sortBy: EventSortOption = .soonest
         var limit: Int = Config.defaultPageSize
         var offset: Int = 0
+    }
+
+    /// A window split on its start, so one page can hold what starts inside it
+    /// before what was already running.
+    enum WindowPart {
+        case all
+        /// Starts at or after `dateStart`.
+        case starting
+        /// Started before `dateStart` and still on then.
+        case running
     }
 
     struct EventsResponse {
@@ -74,10 +86,7 @@ actor EventsService {
         }
 
         // Date range
-        if let start = query.dateStart {
-            let startStr = DateParser.toISO( start)
-            request = request.gte("date", value: startStr)
-        }
+        // The end is a plain filter; the start is an or-group (see orGroups).
         if let end = query.dateEnd {
             let endStr = DateParser.toISO( end)
             request = request.lt("date", value: endStr)
@@ -91,36 +100,7 @@ actor EventsService {
         // Every or-group goes out as ONE `or=` param. Two separate `or=` params
         // (cities, then free) is what this used to send; combineOrGroups nests
         // them the way the web does (eventsHubQuery.ts).
-        var orGroups = [Self.notOverFilter(now: Date())]
-
-        // Area filter (IOS-DD-EVENTS-07): the web's exact city / bbox clauses.
-        // A value that is not a known area (an older saved filter) keeps the old
-        // substring match, quoted so a comma or paren cannot break the tree.
-        if let cities = query.cities, !cities.isEmpty {
-            let clauses = cities.sorted().map { value -> String in
-                if let area = LocationArea(rawValue: value) { return area.filterClause }
-                let pattern = Self.ilikeContains(value)
-                return "city.ilike.\(pattern),location.ilike.\(pattern)"
-            }
-            orGroups.append(clauses.joined(separator: ","))
-        }
-
-        // Free events only - the web's definition (IOS-DD-EVENTS-06). A null
-        // price is "not listed", not free.
-        if query.freeOnly {
-            orGroups.append(Self.freePriceFilter)
-        }
-
-        // Kids and family: the web's /events/kids or-group (IOS-AUDIT-005).
-        if query.kidsOnly {
-            orGroups.append(Self.kidsEventsFilter)
-        }
-
-        // Date night: the web's /events/date-night or-group (IOS-AUDIT-008).
-        if query.dateNightOnly {
-            orGroups.append(Self.dateNightEventsFilter)
-        }
-
+        let orGroups = Self.orGroups(for: query, now: Date())
         if let combined = Self.combineOrGroups(orGroups) {
             request = request.or(combined)
         }
@@ -175,6 +155,71 @@ actor EventsService {
     }
 
     // MARK: - Filter strings (IOS-DD-EVENTS-02 / 06 / 07)
+
+    /// Every or-group a query needs, in the order they are sent.
+    static func orGroups(for query: EventsQuery, now: Date) -> [String] {
+        var orGroups = [Self.notOverFilter(now: now)]
+
+        // Already under way counts as "in the window". This was a plain
+        // `date >= start`, which PostgREST ANDs with the groups, so the
+        // end_date arm of notOverFilter could never bring back day two of a
+        // festival. A run that has since ended is still dropped by that filter.
+        if let start = query.dateStart {
+            switch query.windowPart {
+            case .all: orGroups.append(Self.ongoingStartFilter(from: start))
+            case .starting: orGroups.append(Self.startsFromFilter(start))
+            case .running: orGroups.append(Self.runningAtFilter(start))
+            }
+        }
+
+        // Area filter (IOS-DD-EVENTS-07): the web's exact city / bbox clauses.
+        // A value that is not a known area (an older saved filter) keeps the old
+        // substring match, quoted so a comma or paren cannot break the tree.
+        if let cities = query.cities, !cities.isEmpty {
+            let clauses = cities.sorted().map { value -> String in
+                if let area = LocationArea(rawValue: value) { return area.filterClause }
+                let pattern = Self.ilikeContains(value)
+                return "city.ilike.\(pattern),location.ilike.\(pattern)"
+            }
+            orGroups.append(clauses.joined(separator: ","))
+        }
+
+        // Free events only - the web's definition (IOS-DD-EVENTS-06). A null
+        // price is "not listed", not free.
+        if query.freeOnly {
+            orGroups.append(Self.freePriceFilter)
+        }
+
+        // Kids and family: the web's /events/kids or-group (IOS-AUDIT-005).
+        if query.kidsOnly {
+            orGroups.append(Self.kidsEventsFilter)
+        }
+
+        // Date night: the web's /events/date-night or-group (IOS-AUDIT-008).
+        if query.dateNightOnly {
+            orGroups.append(Self.dateNightEventsFilter)
+        }
+
+        return orGroups
+    }
+
+    /// Starts at or after `start`, or started before it and has not ended by
+    /// then. The web's ongoingStartFilter (src/hooks/useEventLanding.ts).
+    /// Unquoted, like `notOverFilter`: the values are ISO timestamps.
+    static func ongoingStartFilter(from start: Date) -> String {
+        "\(startsFromFilter(start)),\(runningAtFilter(start))"
+    }
+
+    /// The first arm of `ongoingStartFilter` on its own.
+    static func startsFromFilter(_ start: Date) -> String {
+        "date.gte.\(DateParser.toISO(start))"
+    }
+
+    /// The second arm of `ongoingStartFilter` on its own.
+    static func runningAtFilter(_ start: Date) -> String {
+        let iso = DateParser.toISO(start)
+        return "and(date.lt.\(iso),end_date.gte.\(iso))"
+    }
 
     /// A timed event that started this long ago may still be on.
     static let recentStartGrace: TimeInterval = 2 * 3600
@@ -385,72 +430,45 @@ actor EventsService {
         let code: String? = "PGRST116"
     }
 
-    /// Resolves a web event slug, /events/<title>-<yyyy-mm-dd> (IOS-DD-PLATFORM-01).
-    /// Fetches the visible rows in the slug's Central day window and picks one
-    /// the way the web's pickSlugCandidate does; throws SlugNotFound otherwise.
-    func fetchEvent(slug: String) async throws -> Event {
-        guard let date = EventSlug.parseDate(slug), let window = EventSlug.dayWindow(date) else {
-            throw SlugNotFound()
-        }
-        struct Row: Decodable {
-            let id: String
-            let title: String?
-            let date: String?
-            let eventStartUtc: String?
-            enum CodingKeys: String, CodingKey {
-                case id, title, date
-                case eventStartUtc = "event_start_utc"
-            }
-        }
-        let rows: [Row] = try await withRetry { [self] in
-            let client = try db()
-            let found: [Row] = try await client
-                .from("events")
-                .select("id,title,date,event_start_utc")
-                .neq("is_merged", value: true)
-                .neq("is_hidden", value: true)
-                .is("archived_at", value: nil)
-                .gte("date", value: DateParser.toISO(window.from))
-                .lt("date", value: DateParser.toISO(window.to))
-                .limit(50)
-                .execute()
-                .value
-            return found
-        }
-        let candidates = rows.map {
-            EventSlug.Candidate(id: $0.id, title: $0.title, start: DateParser.parse($0.eventStartUtc ?? $0.date))
-        }
-        guard let match = EventSlug.pick(slug, from: candidates) else { throw SlugNotFound() }
-        return try await fetchEvent(id: match.id)
+    /// The event a web link leads to: a UUID, or a slug such as
+    /// jazz-night-2026-10-01 (IOS-DD-PLATFORM-01). Follows merges, opens past
+    /// events and finds one that has moved to another day. Throws SlugNotFound
+    /// when nothing answers to it, and any other error for a failed read.
+    func resolveLink(_ link: String) async throws -> EventLookup {
+        guard let found = try await EventLinkResolver(source: self).resolve(link) else { throw SlugNotFound() }
+        return found
     }
 
-    /// The row a merged duplicate now points at, read without the visibility
-    /// filters, or nil (IOS-DD-PLATFORM-03). A link to a merged event follows
-    /// this instead of reporting "no longer available".
-    func fetchMergedSurvivorId(id: String) async -> String? {
-        struct Row: Decodable {
-            let id: String
-            let isMerged: Bool?
-            let mergedInto: String?
-            let isHidden: Bool?
-            enum CodingKeys: String, CodingKey {
-                case id
-                case isMerged = "is_merged"
-                case mergedInto = "merged_into"
-                case isHidden = "is_hidden"
+    // MARK: - Reminder check
+
+    /// What the server says about each of these events now, for the reminders
+    /// that point at them. Read without the visibility filters, a hundred ids
+    /// at a time, and merges are followed to their survivor. Throws on a
+    /// failed request: "no answer" must never read as "gone".
+    func fetchReminderStates(ids: [String]) async throws -> [String: ReminderEventState] {
+        var rows: [String: EventListingRow] = [:]
+        var asked: Set<String> = []
+        var wanted = Set(ids)
+        for _ in 0...EventListing.maxMergeHops where !wanted.isEmpty {
+            asked.formUnion(wanted)
+            for chunk in FavoritesService.chunks(wanted.sorted(), size: 100) {
+                let page: [EventListingRow] = try await withRetry { [self] in
+                    let client = try db()
+                    return try await client
+                        .from("events")
+                        .select()
+                        .in("id", values: chunk)
+                        .execute()
+                        .value
+                }
+                for row in page { rows[row.listing.id] = row }
             }
+            wanted = Set(rows.values.compactMap { row -> String? in
+                if case .merged(let survivor) = row.listing.verdict { return survivor }
+                return nil
+            }).subtracting(asked)
         }
-        guard let client = try? db() else { return nil }
-        let rows: [Row]? = try? await client
-            .from("events")
-            .select("id,is_merged,merged_into,is_hidden")
-            .eq("id", value: id)
-            .limit(1)
-            .execute()
-            .value
-        guard let row = rows?.first, row.isMerged == true, row.isHidden != true,
-              let survivor = row.mergedInto, survivor != id else { return nil }
-        return survivor
+        return Dictionary(uniqueKeysWithValues: Set(ids).map { ($0, ReminderEventState.resolve($0, in: rows)) })
     }
 
     // MARK: - Fetch by or-group (IOS-PARITY-006 content hubs, IOS-DD-BROWSE-22)
@@ -656,6 +674,64 @@ actor EventsService {
         return events
     }
 
+    // MARK: - Other dates
+
+    /// Dates listed for one event, SERIES_LIMIT in src/hooks/useRelatedEvents.ts.
+    static let otherDatesLimit = 12
+    /// Rows read for a title match before the exact comparison (SERIES_SCAN).
+    static let otherDatesScan = 60
+
+    /// The other dates of `event` from the start of today in Des Moines,
+    /// soonest first. A port of the web's useEventSeries: the recurring set
+    /// when the row belongs to one, else the rows `EventRepeats` calls the
+    /// same show.
+    func fetchOtherDates(of event: Event, now: Date) async throws -> [Event] {
+        let today = DateParser.toISO(DesMoinesTime.calendar.startOfDay(for: now))
+        let words = EventSlug.titleSlug(EventStatus.splitTitle(event.title).title)
+            .split(separator: "-")
+            .joined(separator: "%")
+        // Goes into an or() filter, so only ever a UUID.
+        let parent = event.recurrenceParentId.flatMap { UUID(uuidString: $0) }?.uuidString.lowercased()
+
+        return try await withRetry { [self] in
+            let client = try db()
+            if let parent {
+                let response = try await client
+                    .from("events")
+                    .select()
+                    .neq("id", value: event.id)
+                    .neq("is_merged", value: true)
+                    .neq("is_hidden", value: true)
+                    .is("archived_at", value: nil)
+                    .gte("date", value: today)
+                    .or("recurrence_parent_id.eq.\(parent),id.eq.\(parent)")
+                    .order("date", ascending: true)
+                    .order("id", ascending: true)
+                    .limit(Self.otherDatesLimit)
+                    .execute()
+                let rows = try JSONDecoder().decode(LossyEventArray.self, from: response.data).events
+                    .filter { !$0.isOver(at: now) }
+                if !rows.isEmpty { return rows }
+            }
+            guard !words.isEmpty else { return [] }
+            let response = try await client
+                .from("events")
+                .select()
+                .neq("id", value: event.id)
+                .neq("is_merged", value: true)
+                .neq("is_hidden", value: true)
+                .is("archived_at", value: nil)
+                .gte("date", value: today)
+                .ilike("title", pattern: "%\(words)%")
+                .order("date", ascending: true)
+                .order("id", ascending: true)
+                .limit(Self.otherDatesScan)
+                .execute()
+            let rows = try JSONDecoder().decode(LossyEventArray.self, from: response.data).events
+            return Array(EventRepeats.otherDates(of: event, in: rows, now: now).prefix(Self.otherDatesLimit))
+        }
+    }
+
     // MARK: - View counting (IOS-DD-EVENTS-22)
 
     /// Ids already counted this app session.
@@ -682,7 +758,7 @@ actor EventsService {
 ///
 /// A ROLE interface, deliberately. EventsService has around forty methods; a
 /// protocol mirroring it would be unwritable and unmaintainable, and every
-/// caller would have to stub methods it never calls. This declares the three the
+/// caller would have to stub methods it never calls. This declares only what the
 /// event detail screen actually uses, so a fake in a test is a dozen lines.
 ///
 /// Same shape as `AuthProviding` (IOS-AUDIT-TEST-002): a protocol beside the
@@ -693,6 +769,8 @@ protocol EventDetailProviding: Sendable {
     func fetchRelatedEvents(eventId: String, category: String, limit: Int) async throws -> [Event]
     /// The archived row for an id the visible read refused, or nil (IOS-AUDIT-001).
     func fetchArchivedEvent(id: String) async throws -> Event?
+    /// The other upcoming dates of a repeating event, soonest first.
+    func fetchOtherDates(of event: Event, now: Date) async throws -> [Event]
 }
 
 extension EventDetailProviding {
@@ -740,3 +818,119 @@ protocol EventFeedProviding: EventSearchProviding {
 }
 
 extension EventsService: EventFeedProviding {}
+
+// MARK: - Web links
+
+extension EventsService: EventLinkSource {
+    /// What a slug is derived from, plus the listing columns.
+    private struct LinkRow: Decodable {
+        let row: EventLinkCandidate
+
+        private enum CodingKeys: String, CodingKey {
+            case title, date
+            case eventStartUtc = "event_start_utc"
+        }
+
+        init(from decoder: Decoder) throws {
+            let listing = try EventListing(from: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let start = try c.decodeIfPresent(String.self, forKey: .eventStartUtc)
+                ?? c.decodeIfPresent(String.self, forKey: .date)
+            row = EventLinkCandidate(
+                candidate: EventSlug.Candidate(
+                    id: listing.id,
+                    title: try c.decodeIfPresent(String.self, forKey: .title),
+                    start: DateParser.parse(start)
+                ),
+                listing: listing
+            )
+        }
+    }
+
+    private static let linkColumns = "id,title,date,event_start_utc,is_merged,merged_into,is_hidden,archived_at"
+    /// Merged or retired rows, for the second look.
+    private static let unlistedFilter = "is_merged.eq.true,archived_at.not.is.null"
+    /// Rows read per look. Three days in a busy week pass fifty, and a cut
+    /// page reads as "no longer available".
+    private static let linkRowLimit = 500
+
+    func linkCandidates(slug: String, listed: Bool) async throws -> [EventLinkCandidate] {
+        let window = EventSlug.parseDate(slug).flatMap { EventSlug.dayWindow($0) }
+        return try await withRetry { [self] in
+            let client = try db()
+            var request = client.from("events").select(Self.linkColumns).neq("is_hidden", value: true)
+            // One or-group per request: a second `or=` would replace the first.
+            var orGroups: [String] = []
+            if listed {
+                request = request.neq("is_merged", value: true).is("archived_at", value: nil)
+            } else {
+                orGroups.append(Self.unlistedFilter)
+            }
+            if let window {
+                request = request
+                    .gte("date", value: DateParser.toISO(window.from))
+                    .lt("date", value: DateParser.toISO(window.to))
+            } else {
+                // A slug with no date, which reminder and digest emails still
+                // build: the title as a pattern, and nothing that is over.
+                let words = slug.split(separator: "-").joined(separator: "%")
+                request = request.ilike("title", pattern: "%\(words)%")
+                orGroups.append(Self.notOverFilter(now: Date()))
+            }
+            if let combined = Self.combineOrGroups(orGroups) { request = request.or(combined) }
+            let rows: [LinkRow] = try await request
+                .order("date", ascending: true)
+                .limit(Self.linkRowLimit)
+                .execute()
+                .value
+            return rows.map(\.row)
+        }
+    }
+
+    func movedCandidates(from day: String, listed: Bool) async throws -> [EventLinkCandidate]? {
+        do {
+            return try await withRetry { [self] in
+                let client = try db()
+                var request = client.from("events").select(Self.linkColumns).neq("is_hidden", value: true)
+                var orGroups = ["previous_days.cs.{\(day)}"]
+                if listed {
+                    request = request.neq("is_merged", value: true).is("archived_at", value: nil)
+                } else {
+                    orGroups.append(Self.unlistedFilter)
+                }
+                if let combined = Self.combineOrGroups(orGroups) { request = request.or(combined) }
+                let rows: [LinkRow] = try await request.limit(100).execute().value
+                return rows.map(\.row)
+            }
+        } catch {
+            // Undefined column: the migration that adds previous_days is not
+            // applied, so nothing is known to have moved.
+            if FavoritesService.errorCode(error) == "42703" { return nil }
+            throw error
+        }
+    }
+
+    func visibleEvent(id: String) async throws -> Event? {
+        do {
+            return try await fetchEvent(id: id)
+        } catch {
+            // "0 rows" for a .single() read. Anything else is a failure.
+            if FavoritesService.errorCode(error) == "PGRST116" { return nil }
+            throw error
+        }
+    }
+
+    func fetchListing(id: String) async throws -> EventListing? {
+        try await withRetry { [self] in
+            let client = try db()
+            let rows: [EventListing] = try await client
+                .from("events")
+                .select("id,is_merged,merged_into,is_hidden,archived_at")
+                .eq("id", value: id)
+                .limit(1)
+                .execute()
+                .value
+            return rows.first
+        }
+    }
+}

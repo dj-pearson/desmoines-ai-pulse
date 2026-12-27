@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,11 +37,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
@@ -57,19 +61,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected as semanticSelected
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -81,20 +87,28 @@ import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.SubscriptionTier
 import com.desmoines.aipulse.data.remote.CampaignAdService
 import com.desmoines.aipulse.ui.components.AdBannerView
-import com.desmoines.aipulse.ui.components.ads.AdSlot
 import com.desmoines.aipulse.ui.components.EmptyStateView
 import com.desmoines.aipulse.ui.components.InlineLoadingView
+import com.desmoines.aipulse.ui.components.LoadMoreEffect
+import com.desmoines.aipulse.ui.components.ads.AdSlot
 import com.desmoines.aipulse.ui.components.icon
+import com.desmoines.aipulse.ui.components.isNearEnd
 import com.desmoines.aipulse.ui.theme.BrandOrange
-import com.desmoines.aipulse.util.rememberHapticPerformer
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
 import com.desmoines.aipulse.ui.theme.Dimens
+import com.desmoines.aipulse.util.rememberHapticPerformer
+import java.time.LocalDate
+import kotlin.math.roundToInt
 
 /**
  * Home screen UI state. Produced by [EventsViewModel.uiState].
  */
 data class HomeScreenState(
+    /** One card each; the later dates of a repeating event are in [laterDays]. */
     val events: List<Event> = emptyList(),
+    /** Card id -> the later days folded into it (EventRepeats). */
+    val laterDays: Map<String, List<LocalDate>> = emptyMap(),
+    val foldedCount: Int = 0,
     val featuredEvents: List<Event> = emptyList(),
     val restaurants: List<Restaurant> = emptyList(),
     val isLoading: Boolean = false,
@@ -103,13 +117,60 @@ data class HomeScreenState(
     val hasMore: Boolean = false,
     val totalCount: Int = 0,
     val errorMessage: String? = null,
+    val loadMoreFailed: Boolean = false,
+    val loadMorePaused: Boolean = false,
+    /** A first page is due, so no next page may be asked for. */
+    val isResetting: Boolean = false,
+    /** The rows on screen belong to the filters before the ones selected. */
+    val isRefiltering: Boolean = false,
+    /** Goes up when a filter change has replaced the rows. */
+    val resultsVersion: Int = 0,
     val selectedCategory: EventCategory? = null,
     val selectedDatePreset: DateFilterPreset? = null,
     val showFeaturedOnly: Boolean = false,
+    /** The distance limit the rows on screen were loaded with. */
+    val shownMaxDistance: Double? = null,
     val activeFilterCount: Int = 0,
     val currentTier: SubscriptionTier = SubscriptionTier.FREE,
     val isConnected: Boolean = true,
-)
+) {
+    /**
+     * The line under the heading, or null with nothing to count. The distance
+     * filter runs on the phone, so the server's total doesn't describe its list:
+     * it counts what has been found, and says so while there is more to load.
+     * With repeats folded the total is rows and not cards, so it says "dates".
+     */
+    val countLabel: String?
+        get() = when {
+            events.isEmpty() -> null
+            shownMaxDistance != null -> withinLabel(shownMaxDistance) + if (hasMore) " so far" else ""
+            totalCount > 0 -> "$totalCount upcoming ${unit(totalCount, if (foldedCount > 0) "date" else "event")}"
+            else -> null
+        }
+
+    /** Whether nearing the end may ask for a page without a tap. */
+    val loadsMoreOnScroll: Boolean
+        get() = hasMore && !isResetting && !loadMoreFailed && !loadMorePaused
+
+    /** The last line of a list that has all of its events, or null while it doesn't. */
+    val endLabel: String?
+        get() = when {
+            events.isEmpty() || hasMore || isRefiltering || errorMessage != null -> null
+            shownMaxDistance != null -> "That's everything: ${withinLabel(shownMaxDistance)}"
+            foldedCount > 0 -> {
+                val dates = events.size + foldedCount
+                "That's everything: ${events.size} ${unit(events.size, "event")} on $dates ${unit(dates, "date")}"
+            }
+            else -> "That's everything: ${events.size} ${unit(events.size, "event")}"
+        }
+
+    private fun unit(count: Int, one: String): String = if (count == 1) one else "${one}s"
+
+    private fun withinLabel(distance: Double): String {
+        val miles = distance.roundToInt()
+        return "${events.size} within $miles ${if (miles == 1) "mile" else "miles"}"
+    }
+}
 
 /**
  * Main Home screen matching iOS HomeView.swift (IOS-IA-001 layout).
@@ -133,7 +194,7 @@ data class HomeScreenState(
  * @param onShowFilters Open the filter sheet
  * @param onClearFilters Clear all active filters
  * @param onRefresh Trigger pull-to-refresh
- * @param onLoadMore Trigger pagination (load more events)
+ * @param onLoadMore The next page: from nearing the end, or a tap on the last row
  * @param onFavoriteClick Toggle event favorite
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -175,31 +236,33 @@ fun HomeScreen(
         }
     }
 
-    // Trigger load more when within 5 items of end
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val layoutInfo = listState.layoutInfo
-            val totalItems = layoutInfo.totalItemsCount
-            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisibleIndex to totalItems
-        }.collect { (lastVisible, total) ->
-            if (total > 0 && lastVisible >= total - 5 && state.hasMore && !state.isLoadingMore) {
-                onLoadMore()
+    val inGrid by rememberUpdatedState(useWideLayout)
+    LoadMoreEffect(
+        nearEnd = {
+            if (inGrid) {
+                val layout = gridState.layoutInfo
+                isNearEnd(layout.visibleItemsInfo.lastOrNull()?.index ?: 0, layout.totalItemsCount)
+            } else {
+                val layout = listState.layoutInfo
+                isNearEnd(layout.visibleItemsInfo.lastOrNull()?.index ?: 0, layout.totalItemsCount)
             }
-        }
-    }
+        },
+        hasMore = state.loadsMoreOnScroll,
+        isLoadingMore = state.isLoadingMore,
+        onLoadMore = onLoadMore,
+    )
 
-    // Load more trigger for grid layout
-    LaunchedEffect(gridState) {
-        snapshotFlow {
-            val layoutInfo = gridState.layoutInfo
-            val totalItems = layoutInfo.totalItemsCount
-            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisibleIndex to totalItems
-        }.collect { (lastVisible, total) ->
-            if (total > 0 && lastVisible >= total - 5 && state.hasMore && !state.isLoadingMore) {
-                onLoadMore()
-            }
+    // New results start at their top. Someone still above them, tapping chips,
+    // stays with the chips.
+    val resultsStart = remember { ResultsStart() }
+    var seenResults by remember { mutableIntStateOf(state.resultsVersion) }
+    LaunchedEffect(state.resultsVersion) {
+        if (state.resultsVersion == seenResults) return@LaunchedEffect
+        seenResults = state.resultsVersion
+        if (useWideLayout) {
+            if (gridState.firstVisibleItemIndex > resultsStart.index) gridState.scrollToItem(resultsStart.index)
+        } else {
+            if (listState.firstVisibleItemIndex > resultsStart.index) listState.scrollToItem(resultsStart.index)
         }
     }
 
@@ -249,7 +312,7 @@ fun HomeScreen(
             // and the wide grid used to carry a copy each of every section.
             fun HomeItemSink.homeItems(eventPadding: Dp) {
                 section("header") {
-                    HeaderSection(totalCount = state.totalCount)
+                    HeaderSection(countLabel = state.countLabel)
                 }
                 section("waysToExplore") {
                     WaysToExploreRow(
@@ -283,16 +346,15 @@ fun HomeScreen(
                             onSelectCategory(
                                 if (state.selectedCategory == category) null else category
                             )
-                        }
+                        },
+                        onShowAll = {
+                            haptic.light()
+                            onShowFilters()
+                        },
                     )
                 }
                 section("forYou") {
                     ForYouRail(onNavigateToEvent = onNavigateToEventDetail)
-                }
-                if (state.errorMessage != null) {
-                    section("error") {
-                        ErrorBanner(message = state.errorMessage, onRetry = onRefresh)
-                    }
                 }
                 if (state.featuredEvents.isNotEmpty()) {
                     section("featured") {
@@ -325,6 +387,7 @@ fun HomeScreen(
                         )
                     }
                 }
+                resultsStart.index = itemCount
                 section("activeFilters") {
                     AnimatedVisibility(
                         visible = state.activeFilterCount > 0,
@@ -362,6 +425,35 @@ fun HomeScreen(
                             modifier = Modifier.padding(top = 40.dp)
                         )
                     }
+                } else if (state.events.isEmpty() && state.errorMessage != null) {
+                    section("error") {
+                        EmptyStateView(
+                            icon = Icons.Filled.Warning,
+                            title = "Couldn't load events",
+                            message = state.errorMessage,
+                            actionTitle = "Try again",
+                            onAction = onRefresh,
+                            modifier = Modifier.padding(top = 40.dp)
+                        )
+                    }
+                } else if (state.events.isEmpty() && state.isLoadingMore) {
+                    section("loadMore") { InlineLoadingView() }
+                } else if (state.events.isEmpty() && state.hasMore) {
+                    // Only the distance filter can leave loaded pages with nothing to show.
+                    section("keepLooking") {
+                        EmptyStateView(
+                            icon = Icons.Filled.CalendarMonth,
+                            title = "Nothing this close yet",
+                            message = if (state.loadMoreFailed) {
+                                "Couldn't load more events."
+                            } else {
+                                "None of the events checked so far are within your distance. There are more to check."
+                            },
+                            actionTitle = if (state.loadMoreFailed) "Try again" else "Keep looking",
+                            onAction = onLoadMore,
+                            modifier = Modifier.padding(top = 40.dp)
+                        )
+                    }
                 } else if (state.events.isEmpty()) {
                     section("empty") {
                         EmptyStateView(
@@ -377,16 +469,38 @@ fun HomeScreen(
                     events(state.events) { event ->
                         EventCardView(
                             event = event,
+                            laterDays = state.laterDays[event.id].orEmpty(),
                             onFavoriteClick = onFavoriteClick,
                             modifier = Modifier
+                                .alpha(if (state.isRefiltering) 0.5f else 1f)
                                 .padding(horizontal = eventPadding)
                                 .padding(vertical = 4.dp)
                                 .clickable { onNavigateToEventDetail(event.id) }
                         )
                     }
                     if (state.isLoadingMore) {
-                        section("loadMore") {
-                            InlineLoadingView()
+                        section("loadMore") { InlineLoadingView() }
+                    } else if (state.loadMoreFailed) {
+                        section("loadMoreFailed") {
+                            LoadMoreRow(message = "Couldn't load more.", action = "Try again", onClick = onLoadMore)
+                        }
+                    } else if (state.loadMorePaused) {
+                        section("loadMorePaused") {
+                            LoadMoreRow(message = null, action = "Look for more", onClick = onLoadMore)
+                        }
+                    } else {
+                        state.endLabel?.let { label ->
+                            section("end") {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = Dimens.SpacingLg)
+                                )
+                            }
                         }
                     }
                 }
@@ -395,26 +509,35 @@ fun HomeScreen(
                 }
             }
 
-            if (useWideLayout) {
-                // Tablet / landscape: 2-column grid for event cards
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    state = gridState,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    GridItemSink(this).homeItems(eventPadding = Dimens.SpacingMd)
-                }
-            } else {
-                // Phone: single-column LazyColumn
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    ListItemSink(this).homeItems(eventPadding = Dimens.SpacingLg)
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Above the list, not in it, so it is seen from anywhere in the feed.
+                FeedStatus(state = state, onRetry = onRefresh)
+                if (useWideLayout) {
+                    // Tablet / landscape: 2-column grid for event cards
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        GridItemSink(this).homeItems(eventPadding = Dimens.SpacingMd)
+                    }
+                } else {
+                    // Phone: single-column LazyColumn
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        ListItemSink(this).homeItems(eventPadding = Dimens.SpacingLg)
+                    }
                 }
             }
         }
     }
+}
+
+/** Where the results begin in the list, written as the list is built. Not state: nothing redraws on it. */
+private class ResultsStart {
+    var index = 0
 }
 
 // region Item builder
@@ -426,36 +549,50 @@ fun HomeScreen(
  * hand-kept copies did before AND-OVH-025 merged them.
  */
 private interface HomeItemSink {
+    /** Items placed so far, which is the index the next one gets. */
+    val itemCount: Int
     fun section(key: String, content: @Composable () -> Unit)
     fun skeletons(count: Int, content: @Composable () -> Unit)
     fun events(events: List<Event>, content: @Composable (Event) -> Unit)
 }
 
 private class ListItemSink(private val scope: LazyListScope) : HomeItemSink {
+    override var itemCount = 0
+        private set
+
     override fun section(key: String, content: @Composable () -> Unit) {
         scope.item(key = key) { content() }
+        itemCount++
     }
 
     override fun skeletons(count: Int, content: @Composable () -> Unit) {
         scope.items(count) { content() }
+        itemCount += count
     }
 
     override fun events(events: List<Event>, content: @Composable (Event) -> Unit) {
         scope.items(items = events, key = { it.id }) { content(it) }
+        itemCount += events.size
     }
 }
 
 private class GridItemSink(private val scope: LazyGridScope) : HomeItemSink {
+    override var itemCount = 0
+        private set
+
     override fun section(key: String, content: @Composable () -> Unit) {
         scope.item(key = key, span = { GridItemSpan(maxLineSpan) }) { content() }
+        itemCount++
     }
 
     override fun skeletons(count: Int, content: @Composable () -> Unit) {
         scope.items(count) { content() }
+        itemCount += count
     }
 
     override fun events(events: List<Event>, content: @Composable (Event) -> Unit) {
         scope.gridItems(items = events, key = { it.id }) { content(it) }
+        itemCount += events.size
     }
 }
 
@@ -464,7 +601,7 @@ private class GridItemSink(private val scope: LazyGridScope) : HomeItemSink {
 // region Sub-sections
 
 @Composable
-private fun HeaderSection(totalCount: Int) {
+private fun HeaderSection(countLabel: String?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -477,11 +614,11 @@ private fun HeaderSection(totalCount: Int) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.semantics { heading() }
         )
-        if (totalCount > 0) {
+        if (countLabel != null) {
             Text(
-                text = "$totalCount upcoming events",
+                text = countLabel,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -499,24 +636,19 @@ private fun DatePresetsRow(
     ) {
         items(DateFilterPreset.entries.toList()) { preset ->
             val isSelected = selected == preset
-            Text(
-                text = preset.displayName,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    .clickable { onSelect(preset) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .semantics {
-                        contentDescription = "Filter by ${preset.displayName}" +
-                                if (isSelected) ", selected" else ""
-                        semanticSelected = isSelected
-                    }
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelect(preset) },
+                label = { Text(preset.displayName) },
+                shape = CircleShape,
+                border = null,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    labelColor = MaterialTheme.colorScheme.onSurface,
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier.semantics { contentDescription = "Filter by ${preset.displayName}" },
             )
         }
     }
@@ -525,54 +657,68 @@ private fun DatePresetsRow(
 @Composable
 private fun CategoryChipsRow(
     selected: EventCategory?,
-    onSelect: (EventCategory) -> Unit
+    onSelect: (EventCategory) -> Unit,
+    onShowAll: () -> Unit,
 ) {
-    // Show first 8 categories matching iOS
-    val categories = EventCategory.entries.take(8)
-
     LazyRow(
         contentPadding = PaddingValues(horizontal = Dimens.SpacingLg),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.padding(bottom = 8.dp)
     ) {
-        items(categories) { category ->
-            val isSelected = selected == category
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (isSelected) category.color.copy(alpha = 0.2f)
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    .then(
-                        if (isSelected) Modifier.background(Color.Transparent)
-                        else Modifier
-                    )
-                    .clickable { onSelect(category) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
-                    .semantics {
-                        contentDescription = "Filter by ${category.displayName}" +
-                                if (isSelected) ", selected" else ""
-                        semanticSelected = isSelected
-                    }
-            ) {
-                Icon(
-                    imageVector = category.icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = if (isSelected) category.color else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = category.displayName,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isSelected) category.color else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        items(EventCategory.LEADING) { category ->
+            CategoryChip(
+                category = category,
+                label = category.displayName,
+                spoken = "Filter by ${category.displayName}",
+                isSelected = selected == category,
+                onClick = { onSelect(category) },
+            )
+        }
+        item(key = "more") {
+            // A category picked in the sheet that isn't one of the eight shows
+            // here, so a filtered list never has every chip looking off.
+            val other = selected?.takeIf { it !in EventCategory.LEADING }
+            CategoryChip(
+                category = other,
+                label = other?.displayName ?: "More",
+                spoken = if (other != null) "Filter by ${other.displayName}, show all categories" else "More categories",
+                isSelected = other != null,
+                onClick = onShowAll,
+            )
         }
     }
+}
+
+@Composable
+private fun CategoryChip(
+    category: EventCategory?,
+    label: String,
+    spoken: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = isSelected,
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon = {
+            Icon(
+                imageVector = category?.icon ?: Icons.Filled.MoreHoriz,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        shape = CircleShape,
+        border = null,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = category?.color ?: MaterialTheme.colorScheme.primary,
+            selectedLabelColor = Color.White,
+            selectedLeadingIconColor = Color.White,
+        ),
+        modifier = Modifier.semantics { contentDescription = spoken },
+    )
 }
 
 @Composable
@@ -673,6 +819,25 @@ private fun RestaurantsSection(
     }
 }
 
+/** "Updating..." while the rows below are the last filter's, or why they still are. */
+@Composable
+private fun FeedStatus(state: HomeScreenState, onRetry: () -> Unit) {
+    val failure = state.errorMessage?.takeIf { state.events.isNotEmpty() }
+    // Always composed: a live region only speaks when its content changes.
+    Box(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+        if (failure != null) {
+            ErrorBanner(message = failure, onRetry = onRetry)
+        } else if (state.isRefiltering) {
+            Text(
+                text = "Updating...",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Dimens.SpacingLg, vertical = 6.dp)
+            )
+        }
+    }
+}
+
 @Composable
 private fun ErrorBanner(
     message: String,
@@ -684,32 +849,49 @@ private fun ErrorBanner(
             .padding(horizontal = Dimens.SpacingLg, vertical = 4.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(12.dp)
-            .semantics { contentDescription = "Error: $message. Tap retry to try again." },
+            .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = Icons.Filled.Warning,
             contentDescription = null,
             modifier = Modifier.size(20.dp),
-            tint = Color(0xFFFFC107) // yellow
+            tint = MaterialTheme.colorScheme.error
         )
         Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = message,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 8.dp)
         )
-        TextButton(onClick = onRetry) {
+        TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(text = "Retry", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** The end of a list that has more to load but is waiting for a tap. */
+@Composable
+private fun LoadMoreRow(message: String?, action: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Dimens.SpacingLg)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (message != null) {
             Text(
-                text = "Retry",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) { Text(action) }
     }
 }
 

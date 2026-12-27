@@ -31,20 +31,6 @@ class NotificationReceiver : BroadcastReceiver() {
         val isDayOf = intent.getBooleanExtra(LocalNotificationService.EXTRA_IS_DAY_OF, false)
         val body = EventReminderTiming.body(eventTitle, eventVenue, isDayOf)
 
-        // Tap intent opens EventDetailScreen for this event
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("navigate_to", "event_detail")
-            putExtra("event_id", eventId)
-        }
-
-        val tapPendingIntent = PendingIntent.getActivity(
-            context,
-            eventId.hashCode(),
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
         val notification = NotificationCompat.Builder(context, LocalNotificationService.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Event Reminder")
@@ -52,7 +38,7 @@ class NotificationReceiver : BroadcastReceiver() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .setContentIntent(tapPendingIntent)
+            .setContentIntent(openEventIntent(context, eventId))
             .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
             .build()
 
@@ -75,5 +61,22 @@ class NotificationReceiver : BroadcastReceiver() {
         val ids = prefs.getStringSet("scheduled_event_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
         ids.remove(eventId)
         prefs.edit().putStringSet("scheduled_event_ids", ids).apply()
+    }
+
+    companion object {
+        /** A tap that opens the event's detail screen. */
+        internal fun openEventIntent(context: Context, eventId: String): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("navigate_to", "event_detail")
+                putExtra("event_id", eventId)
+            }
+            return PendingIntent.getActivity(
+                context,
+                eventId.hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
     }
 }

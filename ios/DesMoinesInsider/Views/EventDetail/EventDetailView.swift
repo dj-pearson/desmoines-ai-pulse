@@ -3,6 +3,9 @@ import SwiftUI
 /// Full event detail view with hero image, description, actions, and related events.
 struct EventDetailView: View {
     let event: Event
+    /// The link that led here already found it retired, so the past banner
+    /// does not wait for a second read.
+    var openedAsArchived = false
 
     @State private var viewModel = EventDetailViewModel()
     @State private var showShareSheet = false
@@ -23,6 +26,10 @@ struct EventDetailView: View {
     /// (IOS-AUDIT-UX-058).
     private var displayEvent: Event { viewModel.event ?? event }
 
+    /// Retired by the archive sweep, or simply finished: the sweep runs later,
+    /// so a show from this morning is over before it is archived.
+    private var isPastEvent: Bool { viewModel.isArchived || displayEvent.isPast() }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -30,7 +37,9 @@ struct EventDetailView: View {
 
                 if viewModel.isUnavailable {
                     unavailableBanner
-                } else if viewModel.isArchived {
+                } else if isPastEvent && !displayEvent.isCalledOff {
+                    // The header already says a called-off event is off; it
+                    // did not "already happen".
                     pastEventBanner
                 }
 
@@ -44,9 +53,14 @@ struct EventDetailView: View {
                     event: displayEvent,
                     calendarAdded: viewModel.calendarAdded,
                     isReminderSet: notifications.isReminderSet(for: event.id),
+                    isArchived: viewModel.isArchived,
                     onAddToCalendar: { Task { await viewModel.addToCalendar() } },
                     onToggleReminder: { Task { await toggleReminder() } }
                 )
+
+                EventOtherDates(dates: viewModel.otherDates, isPast: isPastEvent)
+
+                EventDinnerBefore(event: displayEvent, restaurants: viewModel.nearbyRestaurants)
 
                 // The "Insider Tips" paywall block was a client-side switch on
                 // category sold as local secrets; EventDetailGoodToKnow above
@@ -64,7 +78,11 @@ struct EventDetailView: View {
                     .padding(.top, 4)
                 }
 
-                ReviewsSection(contentType: "event", contentId: event.id)
+                ReviewsSection(
+                    contentType: "event",
+                    contentId: event.id,
+                    writingClosedCopy: displayEvent.reviewsClosedCopy(isArchived: viewModel.isArchived)
+                )
 
                 EventDetailRelated(relatedEvents: viewModel.relatedEvents)
             }
@@ -121,6 +139,7 @@ struct EventDetailView: View {
             )
         }
         .toastOverlay(message: $toast)
+        .reloadOnReconnect(if: viewModel.planningFailed) { await viewModel.loadPlanning() }
         .task {
             // Count the view for trending (IOS-DD-EVENTS-22). Same consent
             // posture as HomeRailOrdering: only an explicit decline stops it.
@@ -131,16 +150,18 @@ struct EventDetailView: View {
                     await EventsService.shared.recordView(eventId: id)
                 }
             }
-            await viewModel.loadEvent(event)
-            // A reminder for an event that no longer exists would fire for
-            // nothing (IOS-DD-EVENTS-02).
-            if viewModel.isUnavailable {
-                notifications.cancelReminder(for: event.id)
+            await viewModel.loadEvent(event, isArchived: openedAsArchived)
+            // Seen here too, wherever it was opened from: the Saved tab need not
+            // report a change the user has just read.
+            if viewModel.isConfirmed, let account = auth.currentUser?.id.uuidString {
+                SavedEventSnapshotStore.shared.acknowledge([displayEvent], account: account)
             }
+            await checkReminder()
             // IOS-PARITY-007 — feed the Dashboard "Jump back in" rail.
             RecentlyViewedService.shared.record(
                 type: "event", id: event.id, title: displayEvent.title, imageUrl: displayEvent.imageUrl
             )
+            await viewModel.loadPlanning()
         }
     }
 
@@ -169,7 +190,8 @@ struct EventDetailView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// An archived row is a past event, not a dead listing (IOS-AUDIT-001).
+    /// A finished or archived row is a past event, not a dead listing
+    /// (IOS-AUDIT-001).
     private var pastEventBanner: some View {
         HStack(spacing: 10) {
             Image(systemName: "clock.arrow.circlepath")
@@ -184,6 +206,26 @@ struct EventDetailView: View {
         .padding(.horizontal)
         .padding(.top, 12)
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Reminder check
+
+    /// A reminder set for an earlier version of this event is moved, or taken
+    /// off when the event is. A row that has left the lists is looked up again
+    /// first: merged into another listing is not the same as gone.
+    private func checkReminder() async {
+        guard notifications.isReminderSet(for: event.id) else { return }
+        let changes: [ReminderChange]
+        if viewModel.isUnavailable || viewModel.isArchived {
+            changes = await notifications.checkReminders(eventId: event.id)
+        } else if viewModel.isConfirmed {
+            changes = await notifications.reconcileReminders(with: [displayEvent])
+        } else {
+            return
+        }
+        if let text = ReminderChange.summary(changes, namingEvent: false) {
+            toast = .info(text, icon: "bell")
+        }
     }
 
     // MARK: - Actions (IOS-DD-EVENTS-14)

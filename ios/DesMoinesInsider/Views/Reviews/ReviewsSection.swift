@@ -7,6 +7,9 @@ import SwiftUI
 struct ReviewsSection: View {
     let contentType: String
     let contentId: String
+    /// Why nobody can write a review yet, e.g. an event that has not started.
+    /// Nil, the default, means writing is open. Reading always is.
+    let writingClosedCopy: String?
 
     @State private var viewModel: ReviewsViewModel
     @State private var showComposer = false
@@ -25,16 +28,17 @@ struct ReviewsSection: View {
     /// Enough to show the section is populated and worth scrolling into.
     private static let initialVisibleCount = 5
 
-    init(contentType: String, contentId: String) {
+    init(contentType: String, contentId: String, writingClosedCopy: String? = nil) {
         self.contentType = contentType
         self.contentId = contentId
+        self.writingClosedCopy = writingClosedCopy
         _viewModel = State(wrappedValue: ReviewsViewModel(contentType: contentType, contentId: contentId))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
-            writeButton
+            if writingClosedCopy == nil { writeButton }
             listContent
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -116,7 +120,8 @@ struct ReviewsSection: View {
 
     /// A signed-in free user can't write one, so don't invite them to.
     private var emptyCopy: String {
-        viewModel.isAuthenticated && !viewModel.canWriteReviews
+        if let writingClosedCopy { return writingClosedCopy }
+        return viewModel.isAuthenticated && !viewModel.canWriteReviews
             ? "No reviews yet. Insiders can write the first one."
             : "No reviews yet. Be the first to share your take!"
     }
@@ -238,7 +243,9 @@ struct ReviewsSection: View {
                 Spacer()
                 Menu {
                     if isOwn {
-                        Button("Edit", systemImage: "pencil") { showComposer = true }
+                        if writingClosedCopy == nil {
+                            Button("Edit", systemImage: "pencil") { showComposer = true }
+                        }
                         Button("Delete", systemImage: "trash", role: .destructive) {
                             showDeleteConfirmation = true
                         }

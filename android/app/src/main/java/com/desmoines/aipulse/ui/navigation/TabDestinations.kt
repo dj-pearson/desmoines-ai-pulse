@@ -53,7 +53,6 @@ internal fun NavGraphBuilder.addTabDestinations(
         // Filter state for the sheet
         val showFreeOnly by viewModel.showFreeOnly.collectAsStateWithLifecycle()
         val maxDistance by viewModel.maxDistance.collectAsStateWithLifecycle()
-        val minRating by viewModel.minRating.collectAsStateWithLifecycle()
 
         // Load initial data on first composition
         androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -96,7 +95,7 @@ internal fun NavGraphBuilder.addTabDestinations(
             onShowFilters = { showFilterSheet = true },
             onClearFilters = { viewModel.clearFilters() },
             onRefresh = { viewModel.refresh() },
-            onLoadMore = { viewModel.loadMoreIfNeeded(state.events.size - 1) },
+            onLoadMore = { viewModel.loadMore() },
             onFavoriteClick = null, // Favorites implemented in AND-024
         )
 
@@ -112,14 +111,12 @@ internal fun NavGraphBuilder.addTabDestinations(
                 showFeaturedOnly = state.showFeaturedOnly,
                 showFreeOnly = showFreeOnly,
                 maxDistance = maxDistance,
-                minRating = minRating,
                 currentTier = state.currentTier,
                 onCategorySelected = { viewModel.setSelectedCategory(it) },
                 onDatePresetSelected = { viewModel.setSelectedDatePreset(it) },
                 onFeaturedOnlyChanged = { viewModel.setShowFeaturedOnly(it) },
                 onFreeOnlyChanged = { viewModel.setShowFreeOnly(it) },
                 onMaxDistanceChanged = { viewModel.setMaxDistance(it) },
-                onMinRatingChanged = { viewModel.setMinRating(it) },
                 onClearFilters = { viewModel.clearFilters() },
                 onUpgradeClick = {
                     showFilterSheet = false

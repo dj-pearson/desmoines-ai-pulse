@@ -36,6 +36,10 @@ final class EventDetailRefreshTests: XCTestCase {
             if let archivedError { throw archivedError }
             return archived
         }
+
+        func fetchOtherDates(of event: Event, now: Date) async throws -> [Event] {
+            []
+        }
     }
 
     private enum FakeError: Error { case noStub, offline }
@@ -199,6 +203,20 @@ final class EventDetailRefreshTests: XCTestCase {
         await vm.loadEvent(event(title: "Jazz Night", venue: "TBA"))
 
         XCTAssertEqual(vm.event?.venue, "Noce")
+    }
+
+    func testALinkToAPastEventIsPastFromTheStartAndStaysSo() async {
+        // The link resolver already read the archived row; a failed second
+        // look must not turn it into "no longer available".
+        let fake = FakeEvents()
+        fake.error = NotFound()
+        fake.archivedError = FakeError.offline
+        let vm = EventDetailViewModel(service: fake)
+
+        await vm.loadEvent(event(title: "Jazz Night"), isArchived: true)
+
+        XCTAssertTrue(vm.isArchived)
+        XCTAssertFalse(vm.isUnavailable)
     }
 
     func testNoArchivedRowStillMeansUnavailable() async {
