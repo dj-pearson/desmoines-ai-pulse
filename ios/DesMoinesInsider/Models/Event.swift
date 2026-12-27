@@ -46,6 +46,16 @@ struct Event: Identifiable, Codable, Hashable {
     var geoSummary: String?
     var geoKeyFacts: [String]?
     var geoFaq: [EventFAQ]?
+    /// Whether the event is still on (event_status, 20261223150010). Nil when
+    /// nobody said; `status` also reads the title.
+    var eventStatus: EventStatus?
+    /// Central days this event was listed on before it moved, oldest first
+    /// (previous_days, yyyy-MM-dd).
+    var previousDays: [String]?
+    /// The link checker found source_url dead (source_url_broken).
+    var sourceUrlBroken: Bool?
+    /// A partner ticket link, when there is one (affiliate_url).
+    var affiliateUrl: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, date, location, venue, city, category, price
@@ -74,6 +84,10 @@ struct Event: Identifiable, Codable, Hashable {
         case geoSummary = "geo_summary"
         case geoKeyFacts = "geo_key_facts"
         case geoFaq = "geo_faq"
+        case eventStatus = "event_status"
+        case previousDays = "previous_days"
+        case sourceUrlBroken = "source_url_broken"
+        case affiliateUrl = "affiliate_url"
     }
 
     // MARK: - Computed Properties
@@ -103,8 +117,26 @@ struct Event: Identifiable, Codable, Hashable {
         DateParser.parse(date)
     }
 
+    /// end_date as an instant. A bare yyyy-MM-dd is a Des Moines date, so it
+    /// is midnight Central on that day; DateParser alone reads it as midnight
+    /// UTC, which is the evening before.
     var parsedEndDate: Date? {
-        DateParser.parse(endDate)
+        if let day = EventDayRange.validDay(endDate) {
+            return EventDayRange(from: day, to: nil)?.window()?.start
+        }
+        return DateParser.parse(endDate)
+    }
+
+    /// `parsedEndDate` when it can be the end of this event. An end before
+    /// the start is bad data, and trusting it called an upcoming event over;
+    /// eventEnd in src/lib/eventTiming.ts ignores it too. A date-only end on
+    /// the start's own day counts.
+    var explicitEnd: Date? {
+        guard let start = parsedDate, let end = parsedEndDate else { return nil }
+        let calendar = DesMoinesTime.calendar
+        let endsAtMidnight = end == calendar.startOfDay(for: end)
+        if end >= start || (endsAtMidnight && calendar.isDate(end, inSameDayAs: start)) { return end }
+        return nil
     }
 
     var coordinate: CLLocationCoordinate2D? {
@@ -184,14 +216,11 @@ struct Event: Identifiable, Codable, Hashable {
     }
 
     /// Started and not over. A row with no end_date is assumed to run three
-    /// hours, as the web does.
+    /// hours, as the web does. A cancelled or postponed event is not on.
     func happeningNow(at now: Date = Date()) -> Bool {
-        guard let start = parsedDate, hasSpecificTime else { return false }
-        let end = parsedEndDate ?? start.addingTimeInterval(3 * 3600)
-        return start <= now && now < end
+        guard let start = parsedDate, hasSpecificTime, !isCalledOff else { return false }
+        return start <= now && !isOver(at: now)
     }
-
-    var isHappeningNow: Bool { happeningNow() }
 
     /// Whether the event has ended (IOS-DD-SAVED-10). The Saved tab filed
     /// anything that had started as "Past event", including a show on right
@@ -217,11 +246,11 @@ struct Event: Identifiable, Codable, Hashable {
         }
         var end: Date
         if hasSpecificTime {
-            end = parsedEndDate ?? start.addingTimeInterval(3 * 3600)
+            end = explicitEnd ?? start.addingTimeInterval(3 * 3600)
         } else {
-            end = dayAfter(parsedEndDate ?? start)
+            end = dayAfter(explicitEnd ?? start)
         }
-        if let endDate = parsedEndDate {
+        if let endDate = explicitEnd {
             let parts = calendar.dateComponents([.hour, .minute, .second], from: endDate)
             if parts.hour == 0, parts.minute == 0, parts.second == 0 {
                 end = max(end, dayAfter(endDate))
@@ -230,14 +259,11 @@ struct Event: Identifiable, Codable, Hashable {
         return end
     }
 
-    var urgencyLabel: String? {
-        urgency(at: Date(), calendar: DesMoinesTime.calendar)
-    }
-
     /// Day words in Des Moines time, so "Today" means today in Des Moines
-    /// rather than on the phone's clock (IOS-DD-EVENTS-05).
+    /// rather than on the phone's clock (IOS-DD-EVENTS-05). Nil once the event
+    /// is over or called off: a show that ended this morning is not "Today".
     func urgency(at now: Date, calendar: Calendar = DesMoinesTime.calendar) -> String? {
-        guard let eventDate = parsedDate else { return nil }
+        guard let eventDate = parsedDate, !isCalledOff, !isOver(at: now, calendar: calendar) else { return nil }
         if happeningNow(at: now) { return "Happening now" }
 
         let today = calendar.startOfDay(for: now)
@@ -262,7 +288,9 @@ struct Event: Identifiable, Codable, Hashable {
     /// Full VoiceOver label for a featured card button (title, category, date, price).
     var featuredCardAccessibilityLabel: String {
         var parts: [String] = [title, eventCategory.displayName]
-        if let date = parsedDate {
+        if let run = cardRunLabel(at: Date()) {
+            parts.append(run)
+        } else if let date = parsedDate {
             parts.append(date.formatted(DesMoinesTime.style(.dateTime.weekday(.wide).month(.wide).day())))
         }
         if isFree { parts.append("Free event") }
@@ -271,12 +299,12 @@ struct Event: Identifiable, Codable, Hashable {
     }
 
     /// Label for a rail NavigationLink wrapping a decorative card. The card's
-    /// urgency pill is hidden from VoiceOver, so its words ("Happening now",
-    /// "Today") go in the label (IOS-DD-EVENTS-18), and a paid placement says
+    /// pill is hidden from VoiceOver, so its words ("Cancelled", "Happening
+    /// now", "Today") go in the label (IOS-DD-EVENTS-18), and a paid placement says
     /// so first. Shared by Home and the Weekend guide (IOS-DD-BROWSE-07).
     var railAccessibilityLabel: String {
         var label = featuredCardAccessibilityLabel
-        if let urgency = urgencyLabel { label = "\(urgency). " + label }
+        if let badge = badgeLabel() { label = "\(badge). " + label }
         return isActivelySponsored ? "Sponsored. " + label : label
     }
 }
@@ -336,6 +364,12 @@ extension Event {
         geoSummary = try c.decodeIfPresent(String.self, forKey: .geoSummary)
         geoKeyFacts = try? c.decodeIfPresent([String].self, forKey: .geoKeyFacts)
         geoFaq = try? c.decodeIfPresent([EventFAQ].self, forKey: .geoFaq)
+        // Newer columns. A backend without them, or a value this build does
+        // not know, reads as nil and never drops the row.
+        eventStatus = try? c.decodeIfPresent(EventStatus.self, forKey: .eventStatus)
+        previousDays = try? c.decodeIfPresent([String].self, forKey: .previousDays)
+        sourceUrlBroken = try? c.decodeIfPresent(Bool.self, forKey: .sourceUrlBroken)
+        affiliateUrl = try? c.decodeIfPresent(String.self, forKey: .affiliateUrl)
     }
 }
 

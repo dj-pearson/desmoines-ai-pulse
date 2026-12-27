@@ -113,7 +113,7 @@ struct DashboardView: View {
                                 ContentCard(event.cardData, variant: .compact, decorative: true)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel([event.title, event.urgency(at: Date())].compactMap { $0 }.joined(separator: ". "))
+                            .accessibilityLabel([event.title, event.badgeLabel()].compactMap { $0 }.joined(separator: ". "))
                         }
                     }
                     .padding(.horizontal)

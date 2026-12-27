@@ -23,6 +23,10 @@ struct EventDetailView: View {
     /// (IOS-AUDIT-UX-058).
     private var displayEvent: Event { viewModel.event ?? event }
 
+    /// Retired by the archive sweep, or simply finished: the sweep runs later,
+    /// so a show from this morning is over before it is archived.
+    private var isPastEvent: Bool { viewModel.isArchived || displayEvent.isPast() }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -30,7 +34,9 @@ struct EventDetailView: View {
 
                 if viewModel.isUnavailable {
                     unavailableBanner
-                } else if viewModel.isArchived {
+                } else if isPastEvent && !displayEvent.isCalledOff {
+                    // The header already says a called-off event is off; it
+                    // did not "already happen".
                     pastEventBanner
                 }
 
@@ -44,6 +50,7 @@ struct EventDetailView: View {
                     event: displayEvent,
                     calendarAdded: viewModel.calendarAdded,
                     isReminderSet: notifications.isReminderSet(for: event.id),
+                    isArchived: viewModel.isArchived,
                     onAddToCalendar: { Task { await viewModel.addToCalendar() } },
                     onToggleReminder: { Task { await toggleReminder() } }
                 )
@@ -64,7 +71,11 @@ struct EventDetailView: View {
                     .padding(.top, 4)
                 }
 
-                ReviewsSection(contentType: "event", contentId: event.id)
+                ReviewsSection(
+                    contentType: "event",
+                    contentId: event.id,
+                    writingClosedCopy: displayEvent.reviewsClosedCopy(isArchived: viewModel.isArchived)
+                )
 
                 EventDetailRelated(relatedEvents: viewModel.relatedEvents)
             }
@@ -169,7 +180,8 @@ struct EventDetailView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// An archived row is a past event, not a dead listing (IOS-AUDIT-001).
+    /// A finished or archived row is a past event, not a dead listing
+    /// (IOS-AUDIT-001).
     private var pastEventBanner: some View {
         HStack(spacing: 10) {
             Image(systemName: "clock.arrow.circlepath")

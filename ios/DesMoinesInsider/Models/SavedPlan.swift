@@ -57,7 +57,8 @@ enum SavedPlan {
         if event.isOver(at: now, calendar: calendar) { return .past }
         guard let start = event.parsedDate else { return .later }
         if start <= now {
-            return event.hasSpecificTime ? .happeningNow : .today
+            // A cancelled show stays in today's list; it isn't happening.
+            return event.hasSpecificTime && !event.isCalledOff ? .happeningNow : .today
         }
         if calendar.isDate(start, inSameDayAs: now) { return .today }
         let window = weekend ?? WeekendWindow.current(now: now, calendar: calendar)
@@ -88,11 +89,14 @@ enum SavedPlan {
     }
 
     /// "This weekend: 3 plans, 2 free", or nil when nothing is saved for it.
+    /// A cancelled or postponed event is not a plan.
     static func weekendHeadline(_ groups: [SavedEventGroup]) -> String? {
         guard let weekend = groups.first(where: { $0.bucket == .thisWeekend }) else { return nil }
-        let count = weekend.events.count
+        let plans = weekend.events.filter { !$0.isCalledOff }
+        guard !plans.isEmpty else { return nil }
+        let count = plans.count
         var text = "This weekend: \(count) plan\(count == 1 ? "" : "s")"
-        let free = weekend.events.filter(\.isFree).count
+        let free = plans.filter(\.isFree).count
         if free > 0 { text += ", \(free) free" }
         return text
     }
@@ -122,6 +126,7 @@ enum SavedPlan {
                 if let date = event.parsedDate {
                     line += ", \(event.cardDateText(date))"
                 }
+                if let status = event.status.label { line += " (\(status))" }
                 line += " \(site)/events/\(event.id)"
                 lines.append(line)
             }

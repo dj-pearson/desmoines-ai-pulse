@@ -5,8 +5,14 @@ struct EventDetailActions: View {
     let event: Event
     let calendarAdded: Bool
     let isReminderSet: Bool
+    var isArchived = false
     let onAddToCalendar: () -> Void
     let onToggleReminder: () -> Void
+
+    /// Nothing to plan for an event that is over or called off.
+    private var available: EventActionAvailability {
+        event.actionAvailability(reminderSet: isReminderSet, isArchived: isArchived)
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -14,7 +20,7 @@ struct EventDetailActions: View {
                 // Add to Calendar. Free for everyone: it was locked behind an
                 // "insider tips" paywall that never mentioned calendars, and
                 // calendar is not a PremiumFeature (IOS-DD-MONETIZATION-12).
-                if event.parsedDate != nil {
+                if available.calendar {
                     Button {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         onAddToCalendar()
@@ -58,10 +64,10 @@ struct EventDetailActions: View {
             }
 
             // Remind Me — uses icon + colour + text for state (no colour-only reliance).
-            // Hidden once the event has started and is not still on: there is
-            // nothing left to remind about (IOS-DD-EVENTS-14). A set reminder
-            // stays visible so it can be cancelled.
-            if let start = event.parsedDate, isReminderSet || start >= Date() || event.isHappeningNow {
+            // Hidden once the event is over or called off: there is nothing
+            // left to remind about (IOS-DD-EVENTS-14). A set reminder stays
+            // visible so it can be cancelled.
+            if available.reminder {
                 Button {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     onToggleReminder()

@@ -47,9 +47,14 @@ struct RelatedEventCard: View {
                 .lineLimit(2)
 
             if let date = event.parsedDate {
-                Text(date.formatted(.dateTime.month(.abbreviated).day()))
+                Text(event.cardRunLabel(at: Date()) ?? DesMoinesTime.words(date, "EEE, MMM d"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+            }
+
+            if let status = event.status.label {
+                Label(status, systemImage: event.status.icon)
+                    .font(.caption2.weight(.semibold))
             }
         }
         .frame(width: 180)

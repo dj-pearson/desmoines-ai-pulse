@@ -74,14 +74,14 @@ enum SwipeItem: Identifiable, Hashable {
         }
     }
 
-    /// Short pills for the card (IOS-DD-DISCOVER-10): urgency ("Today",
-    /// "Happening now") and Free for events, the open-now line for restaurants.
+    /// Short pills for the card (IOS-DD-DISCOVER-10): "Cancelled" or urgency
+    /// ("Today", "Happening now") and Free for events, the open-now line for restaurants.
     /// Only facts the row carries; nothing when there is nothing honest to say.
     var badges: [String] {
         switch self {
         case .event(let e):
             var out: [String] = []
-            if let urgency = e.urgencyLabel { out.append(urgency) }
+            if let badge = e.badgeLabel() { out.append(badge) }
             if e.isFree { out.append("Free") }
             return out
         case .restaurant(let r):
