@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom';
 import { useState, useRef, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Accessibility, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -6,6 +7,7 @@ import { useAccessibilityPreferences } from '@/contexts/AccessibilityContext';
 // (focus trap, list navigation, reduced motion) would ride along into the
 // entry chunk for this one function (WEB-PERF-066).
 import { announceToScreenReader } from '@/lib/announce';
+import { OPEN_ACCESSIBILITY_SETTINGS, isFormPage } from '@/lib/accessibilitySettings';
 
 /**
  * The panel is the whole weight of this feature - Switch, Button, Link and
@@ -22,7 +24,10 @@ export function AccessibilityWidget() {
   const [isOpen, setIsOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  /** What opened the panel when it wasn't the floating button. */
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const { hasCustomPreferences } = useAccessibilityPreferences();
+  const hiddenOnPhones = isFormPage(useLocation().pathname);
 
   const handleToggle = useCallback(() => {
     setIsOpen(prev => {
@@ -37,8 +42,20 @@ export function AccessibilityWidget() {
 
   const handleClose = useCallback(() => {
     setIsOpen(false);
-    triggerRef.current?.focus();
+    (returnFocusRef.current ?? triggerRef.current)?.focus();
+    returnFocusRef.current = null;
     announceToScreenReader('Accessibility settings panel closed', 'polite');
+  }, []);
+
+  // The mobile menu and /auth open the panel through this event.
+  useEffect(() => {
+    const open = (e: Event) => {
+      returnFocusRef.current = (e as CustomEvent<{ returnFocusTo: HTMLElement | null }>).detail?.returnFocusTo ?? null;
+      setIsOpen(true);
+      announceToScreenReader('Accessibility settings panel opened', 'polite');
+    };
+    window.addEventListener(OPEN_ACCESSIBILITY_SETTINGS, open);
+    return () => window.removeEventListener(OPEN_ACCESSIBILITY_SETTINGS, open);
   }, []);
 
   // Close on Escape key
@@ -98,6 +115,11 @@ export function AccessibilityWidget() {
           // On a detail page it covered the sticky Reserve/Tickets bar's first
           // button (WEB-UX-081). Lifted above the bar; see index.css.
           'above-sticky-cta',
+          // Below lg, never over a form: gone on the pages that are one, and
+          // on any page while a text field has focus (index.css). The mobile
+          // menu opens the same panel.
+          'yield-to-text-field',
+          hiddenOnPhones && 'max-lg:hidden',
           // At z-[9998] it drew undimmed over every Radix dialog and sheet
           // (z-50), the mobile menu included. Radix's scroll lock marks
           // <body> while one is open; the panel below is not a Radix modal.

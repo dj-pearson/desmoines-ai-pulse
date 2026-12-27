@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -9,6 +10,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import {
+  Accessibility,
   Menu,
   X,
   ChevronRight,
@@ -25,6 +27,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { prefetchRoute } from "@/lib/prefetch";
+import { openAccessibilitySettings } from "@/lib/accessibilitySettings";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { SUBSCRIPTION_PATH } from "@/lib/billingLinks";
 import { navigationGroups, signInHref } from "./navigationConfig";
@@ -66,6 +69,8 @@ export function MobileNav({
   getInitials,
 }: MobileNavProps) {
   const location = useLocation();
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const openSettingsOnClose = useRef(false);
   const signIn = signInHref(location.pathname, location.search);
 
   const isActivePath = (path: string) => {
@@ -83,6 +88,7 @@ export function MobileNav({
     <Sheet open={isOpen} onOpenChange={onOpenChange}>
       <SheetTrigger asChild>
         <Button
+          ref={menuButtonRef}
           variant="ghost"
           size="sm"
           className="lg:hidden touch-feedback min-h-[44px] min-w-[44px] rounded-lg"
@@ -99,6 +105,15 @@ export function MobileNav({
         id="mobile-navigation"
         aria-label="Mobile navigation menu"
         hideClose
+        // The panel takes focus when it opens, and the sheet gives focus back
+        // to the menu button when it closes. Opening it from here, with that
+        // turned off, leaves one of them.
+        onCloseAutoFocus={(event) => {
+          if (!openSettingsOnClose.current) return;
+          openSettingsOnClose.current = false;
+          event.preventDefault();
+          openAccessibilitySettings(menuButtonRef.current);
+        }}
       >
         <SheetHeader className="flex-shrink-0 flex flex-row items-center justify-between">
           <SheetTitle className="text-xl">Menu</SheetTitle>
@@ -131,11 +146,22 @@ export function MobileNav({
           </nav>
 
           {/* Mobile Theme Toggle */}
-          <div className="border-t border-border pt-4 mt-6">
+          <div className="border-t border-border pt-4 mt-6 space-y-3">
             <div className="flex items-center justify-between p-4 bg-muted/50 rounded-xl min-h-[56px]">
               <span className="text-base font-medium">Theme</span>
               <ThemeToggle />
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                openSettingsOnClose.current = true;
+                onOpenChange(false);
+              }}
+              className="flex w-full items-center justify-between p-4 bg-muted/50 hover:bg-muted rounded-xl min-h-[56px] smooth-transition text-left"
+            >
+              <span className="text-base font-medium">Accessibility settings</span>
+              <Accessibility className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+            </button>
           </div>
 
           {/* Mobile Submit Event and Advertise Buttons */}

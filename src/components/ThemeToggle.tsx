@@ -18,7 +18,7 @@ export function ThemeToggle() {
         <Button 
           variant="ghost" 
           size="sm" 
-          className="touch-target w-9 px-0 transition-all duration-200 hover:scale-110 hover:rotate-12 hover:bg-accent/50"
+          className="touch-target relative w-9 px-0 transition-all duration-200 hover:scale-110 hover:rotate-12 hover:bg-accent/50"
           aria-label="Toggle theme"
         >
           <Sun className="h-[1.2rem] w-[1.2rem] rotate-0 scale-100 transition-all duration-300 ease-out dark:-rotate-90 dark:scale-0" />

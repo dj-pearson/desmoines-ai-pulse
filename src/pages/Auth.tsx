@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { Accessibility } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -22,6 +23,7 @@ import { authErrorCopy } from "@/lib/authErrorMessages";
 import { logConsent } from "@/lib/consentLog";
 import { PRIVACY_VERSION, TERMS_VERSION } from "@/lib/policyVersions";
 import { handleError } from "@/lib/errorHandler";
+import { openAccessibilitySettings } from "@/lib/accessibilitySettings";
 
 // Google Logo SVG Component (official colors)
 const GoogleLogo = ({ className }: { className?: string }) => (
@@ -459,7 +461,7 @@ export default function Auth() {
   const showOAuth = view === "form";
 
   return (
-    <div className="min-h-screen bg-background flex items-start justify-center px-4 py-8 sm:items-center">
+    <div className="min-h-screen bg-background flex flex-col items-center justify-start gap-4 px-4 py-8 sm:justify-center">
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-1 text-center">
           <h1 className="text-2xl font-bold tracking-tight">
@@ -582,6 +584,17 @@ export default function Auth() {
           </Tabs>
         </CardContent>
       </Card>
+
+      {/* This page has no header, so no mobile menu, and the floating button
+          stays off it on phones. */}
+      <Button
+        variant="ghost"
+        className="min-h-[44px] text-muted-foreground lg:hidden"
+        onClick={(e) => openAccessibilitySettings(e.currentTarget)}
+      >
+        <Accessibility className="mr-2 h-4 w-4" aria-hidden="true" />
+        Accessibility settings
+      </Button>
 
       {/* WP1 item 4. Open whenever the session still owes a second factor, not
           only after the password form set a factor id: a Google or Apple

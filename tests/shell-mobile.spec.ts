@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { installFixtureBackend } from './support/fixtureBackend';
+import { expectFormControlsUncovered } from './support/floatingControls';
 
 /**
  * Home plan WP8 - shell defects a phone visitor hits.
@@ -103,5 +104,34 @@ test.describe('Mobile shell (Home WP8)', () => {
     expect(box).not.toBeNull();
     expect(box!.width).toBeGreaterThanOrEqual(44);
     expect(box!.height).toBeGreaterThanOrEqual(44);
+  });
+
+  test('the support chat input has nothing on top of it', async ({ page }) => {
+    await page.goto('/support');
+    await expect(page.getByPlaceholder('Type your question...')).toBeVisible();
+    await expectFormControlsUncovered(page, page.locator('main'), 'Type your question...');
+  });
+
+  test('the menu opens accessibility settings and gets focus back after', async ({ page }) => {
+    await page.goto('/support');
+    const menu = page.getByRole('button', { name: /open navigation menu/i });
+    await menu.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Accessibility settings' }).click();
+    const panel = page.getByRole('dialog', { name: 'Accessibility settings' });
+    await expect(panel).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
+    await expect(menu).toBeFocused();
+  });
+
+  test('on other pages the floating button steps aside while a text field has focus', async ({ page }) => {
+    await page.goto('/events');
+    const widget = page.locator('button[aria-label="Open accessibility settings"]');
+    await expect(widget).toBeVisible();
+    const field = page.locator('main').getByRole('textbox').or(page.locator('main').getByRole('searchbox')).first();
+    await field.focus();
+    await expect(widget).toBeHidden();
+    await field.blur();
+    await expect(widget).toBeVisible();
   });
 });

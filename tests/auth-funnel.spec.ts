@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { installFixtureBackend } from './support/fixtureBackend';
+import { expectFormControlsUncovered } from './support/floatingControls';
 
 /**
  * Account plan WP1: /auth lets real people in.
@@ -244,5 +245,36 @@ test.describe('/auth sign-in and sign-up funnel', () => {
     const locked = page.getByRole('button', { name: /try again in/i });
     await expect(locked).toBeDisabled();
     await expect(page.getByRole('button', { name: /^sign in$/i })).toBeEnabled({ timeout: (LOCK_SECONDS + 3) * 1000 });
+  });
+
+  test('locked out on a phone, the reset link has nothing on top of it', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await acceptCookies(page);
+    await installFixtureBackend(page);
+    await page.route('**/auth/v1/token**', (route) =>
+      json(route, 400, { code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' }));
+    let attempts = 0;
+    await page.route('**/functions/v1/check-login-attempt', (route) => {
+      attempts += 1;
+      return attempts === 1
+        ? json(route, 200, { allowed: true, attemptsRemaining: 1 })
+        : json(route, 200, { allowed: false, lockoutSeconds: 900, attemptsRemaining: 0 });
+    });
+
+    await page.goto('/auth');
+    await page.getByLabel(/email/i).fill('someone@example.com');
+    const password = page.getByLabel(/password/i).and(page.locator('input'));
+    await password.fill('wrong-password-1');
+    await password.press('Enter');
+    const reset = page.getByRole('button', { name: 'Email me a reset link' });
+    await expect(reset).toBeVisible();
+    await expectFormControlsUncovered(page, page.locator('main'), 'Email me a reset link');
+
+    // The settings are still reachable from here: this page has no menu.
+    const settings = page.getByRole('button', { name: 'Accessibility settings' });
+    await settings.click();
+    await expect(page.getByRole('dialog', { name: 'Accessibility settings' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(settings).toBeFocused();
   });
 });

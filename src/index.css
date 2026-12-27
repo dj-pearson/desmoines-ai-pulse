@@ -576,6 +576,14 @@ All colors MUST be HSL. Touch targets minimum 44px.
     }
   }
 
+  /* A phone keyboard halves the screen, which puts the floating accessibility
+     button on top of the field being typed in. */
+  @media (max-width: 1023.98px) {
+    body:has(:is(input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"]), textarea, [contenteditable="true"]):focus) .yield-to-text-field {
+      display: none;
+    }
+  }
+
   /* Content-visibility for below-the-fold sections */
   .cv-auto {
     content-visibility: auto;
