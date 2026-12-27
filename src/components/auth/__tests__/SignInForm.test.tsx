@@ -90,3 +90,45 @@ describe("SignInForm failure message", () => {
     expect(screen.getByRole("alert")).toBeEmptyDOMElement();
   });
 });
+
+describe("SignInForm while sign-in is paused", () => {
+  function renderLocked(props: Partial<Parameters<typeof SignInForm>[0]>) {
+    const onForgotPassword = vi.fn();
+    render(
+      <SignInForm
+        defaultEmail="me@example.com"
+        onSubmit={vi.fn()}
+        onForgotPassword={onForgotPassword}
+        lockoutSecondsLeft={90}
+        unconfirmedEmail={null}
+        onResendConfirmation={vi.fn()}
+        isResending={false}
+        {...props}
+      />,
+    );
+    return { onForgotPassword };
+  }
+
+  it.each([
+    ["account" as const, "Too many tries for this email from your connection."],
+    ["network" as const, "Too many sign-in tries from this network. It is not your account."],
+    // An older deploy of check-login-attempt sends no scope.
+    [undefined, "Too many sign-in tries from this network. It is not your account."],
+  ])("scope %s says which limit it is and offers the reset link", async (lockoutScope, message) => {
+    const { onForgotPassword } = renderLocked({ lockoutScope, lockoutEmail: "me@example.com" });
+    expect(screen.getByRole("button", { name: "Try again in 1:30" })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent(message);
+    await userEvent.click(screen.getByRole("button", { name: "Email me a reset link" }));
+    expect(onForgotPassword).toHaveBeenCalledWith("me@example.com");
+  });
+
+  it("an account pause does not hold a different address", async () => {
+    renderLocked({ lockoutScope: "account", lockoutEmail: "someone-else@example.com" });
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  });
+
+  it("a network pause holds every address", () => {
+    renderLocked({ lockoutScope: "network", lockoutEmail: "someone-else@example.com" });
+    expect(screen.getByRole("button", { name: /Try again in/ })).toBeDisabled();
+  });
+});

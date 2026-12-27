@@ -10,7 +10,10 @@
  *   POST /check-login-attempt
  *     Body: { email: string, action: "check" | "record_failure" | "record_success",
  *             accessToken?: string }
- *     Returns: { allowed: boolean, lockoutSeconds?: number, attemptsRemaining?: number }
+ *     Returns: { allowed: boolean, lockoutSeconds?: number, attemptsRemaining?: number,
+ *                scope?: "account" | "network", message?: string }
+ *
+ * The limits and the countdown are in _shared/loginThrottle.ts.
  *
  * WEB-SEC-027 — THE CALLER USED TO DECIDE WHO GETS LOCKED OUT.
  *
@@ -29,9 +32,9 @@
  *   * The email-keyed lock is GONE. A lock that any stranger can trigger
  *     against a third party is a denial-of-service tool, and it was never a
  *     defence: an attacker guessing passwords has no reason to report their own
- *     failures. What remains is the IP-keyed lock, whose key comes from
- *     cf-connecting-ip on the request rather than from the body, so a caller can
- *     only ever throttle themselves.
+ *     failures. What remains is keyed on the IP, or on the address AND the IP.
+ *     The IP comes from cf-connecting-ip on the request rather than from the
+ *     body, so a caller can only ever throttle their own connection.
  *   * record_success now demands PROOF: an access token, verified against
  *     GoTrue, whose address matches the one being cleared. Without it the call
  *     is accepted and changes nothing, so an old client cannot break and a
@@ -55,18 +58,22 @@ import { handleCors, getCorsHeaders } from '../_shared/cors.ts';
 import { checkRateLimit } from '../_shared/rateLimit.ts';
 import { renderEmail } from '../_shared/emailLayout.ts';
 import { sendEmail } from '../_shared/email.ts';
+import {
+  ACCOUNT_MAX_ATTEMPTS,
+  decideLockout,
+  IP_MAX_ATTEMPTS,
+  LOCKOUT_WINDOW_MS,
+  type LockoutDecision,
+  type LoginAttempt,
+} from '../_shared/loginThrottle.ts';
 import { serviceKey } from '../_shared/supabaseKeys.ts';
 
-// WEB-SEC-006 thresholds, as amended by WEB-SEC-027: lock on >5 failures from
-// one IP within a 10-minute detection window; the lockout lasts 15 minutes.
-//
-// EMAIL_MAX_ATTEMPTS no longer gates anything. It is kept because it is the
-// denominator of `attemptsRemaining` in the response, which shipped clients
-// display, and removing it would change a field they read.
+// The denominator of `attemptsRemaining`, which shipped clients display. It
+// gates nothing (WEB-SEC-027).
 const EMAIL_MAX_ATTEMPTS = 10;
-const IP_MAX_ATTEMPTS = 5;
-const DETECTION_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
-const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+
+/** At most one lockout email per address in this long. */
+const LOCKOUT_EMAIL_GAP_MS = 24 * 60 * 60 * 1000;
 
 Deno.serve(async (req) => {
   // Handle CORS preflight
@@ -76,9 +83,12 @@ Deno.serve(async (req) => {
   const origin = req.headers.get('origin') || undefined;
   const corsHeaders = getCorsHeaders(origin);
 
-  // Rate limit this endpoint itself
+  // Rate limit this endpoint itself. A failed sign-in makes up to three calls
+  // (check, record_failure, and the page's own check for the countdown), so 30
+  // was used up by ten failures: a shared network then stopped being counted
+  // long before the network rule's 30.
   const rateLimit = checkRateLimit(req, {
-    max: 30,
+    max: 4 * IP_MAX_ATTEMPTS,
     message: 'Too many lockout check requests.',
   });
   if (!rateLimit.success && rateLimit.response) {
@@ -160,9 +170,9 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Detection window (last 10 min). Pull both email-keyed and IP-keyed
-    // failures so we can lock on either signal.
-    const windowStart = new Date(Date.now() - DETECTION_WINDOW_MS).toISOString();
+    // The email-keyed rows feed attemptsRemaining; only the IP-keyed ones lock.
+    const now = Date.now();
+    const windowStart = new Date(now - LOCKOUT_WINDOW_MS).toISOString();
 
     const [emailRes, ipRes] = await Promise.all([
       supabase
@@ -174,11 +184,11 @@ Deno.serve(async (req) => {
       clientIp !== 'unknown'
         ? supabase
             .from('login_attempts')
-            .select('attempted_at')
+            .select('email, attempted_at')
             .eq('client_ip', clientIp)
             .gte('attempted_at', windowStart)
             .order('attempted_at', { ascending: false })
-        : Promise.resolve({ data: [] as { attempted_at: string }[], error: null }),
+        : Promise.resolve({ data: [] as LoginAttempt[], error: null }),
     ]);
 
     if (emailRes.error || ipRes.error) {
@@ -190,54 +200,37 @@ Deno.serve(async (req) => {
       );
     }
 
-    const emailAttempts = emailRes.data ?? [];
-    const ipAttempts = ipRes.data ?? [];
-    const emailCount = emailAttempts.length;
-    const ipCount = ipAttempts.length;
+    const emailCount = (emailRes.data ?? []).length;
+    const decision = decideLockout((ipRes.data ?? []) as LoginAttempt[], normalizedEmail, now);
 
-    // WEB-SEC-027: the email count is REPORTED and never LOCKS. Locking on it
-    // meant ten anonymous POSTs could lock any address a stranger chose, and it
-    // stopped no attacker, because reporting your own failures is voluntary.
-    // The IP key comes from the request headers, so it can only ever throttle
-    // the source that generated the failures.
-    const emailLocked = false;
-    const ipLocked = ipCount >= IP_MAX_ATTEMPTS;
-
-    if (ipLocked) {
-      // Lockout persists for 15 min after the most recent offending attempt.
-      const mostRecent = ipAttempts[0]?.attempted_at;
-      const sinceLast = mostRecent ? Date.now() - new Date(mostRecent).getTime() : LOCKOUT_DURATION_MS;
-
-      if (sinceLast < LOCKOUT_DURATION_MS) {
-        const lockoutSeconds = Math.ceil((LOCKOUT_DURATION_MS - sinceLast) / 1000);
-
-        // Side effects only on the transition INTO lockout (the failure that
-        // just crossed a threshold), so we don't spam logs/email every attempt.
-        const justCrossed = action === 'record_failure' && ipCount === IP_MAX_ATTEMPTS;
-        if (justCrossed) {
-          await onLockout(supabase, {
-            email: normalizedEmail,
-            clientIp,
-            clientInfo,
-            emailLocked,
-            ipLocked,
-            emailCount,
-            ipCount,
-          });
-        }
-
-        // Non-enumerating message: identical regardless of whether the account
-        // exists or which signal (email/IP) tripped.
-        return new Response(
-          JSON.stringify({
-            allowed: false,
-            lockoutSeconds,
-            attemptsRemaining: 0,
-            message: `Too many sign-in attempts. Please try again in ${Math.ceil(lockoutSeconds / 60)} minute(s).`,
-          }),
-          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-        );
+    if (decision.scope) {
+      // Side effects only on the failure that just crossed a limit, so we don't
+      // spam logs or email on every attempt.
+      const crossedAccount = action === 'record_failure' && decision.accountCount === ACCOUNT_MAX_ATTEMPTS;
+      const crossedNetwork = action === 'record_failure' && decision.ipCount === IP_MAX_ATTEMPTS;
+      if (crossedAccount || crossedNetwork) {
+        await onLockout(supabase, {
+          email: normalizedEmail,
+          clientIp,
+          clientInfo,
+          decision,
+          emailCount,
+          notifyOwner: crossedAccount,
+        });
       }
+
+      // Non-enumerating: the same whether or not the account exists. `scope`
+      // says only which count the caller's own connection ran up.
+      return new Response(
+        JSON.stringify({
+          allowed: false,
+          lockoutSeconds: decision.lockoutSeconds,
+          attemptsRemaining: 0,
+          scope: decision.scope,
+          message: `Too many sign-in attempts. Please try again in ${Math.ceil(decision.lockoutSeconds / 60)} minute(s).`,
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
     }
 
     const attemptsRemaining = Math.max(0, EMAIL_MAX_ATTEMPTS - emailCount);
@@ -283,47 +276,59 @@ async function provesLogin(supabase: any, accessToken: unknown, email: string): 
 }
 
 /**
- * Side effects when an account/IP first crosses the lockout threshold:
+ * Side effects when a limit is first crossed:
  *  - immutable security_audit_logs row,
- *  - best-effort notification email to the account owner on email-keyed lockouts
- *    (only when a profile exists for the address — non-enumerating, no spam to
- *    random addresses). All steps are best-effort and never throw.
+ *  - an email to the account owner when it was the account rule (only when a
+ *    profile exists for the address, and at most once a day: any stranger can
+ *    cause one, so it must not be a way to fill somebody's inbox).
+ * All steps are best-effort and never throw.
  */
 // deno-lint-ignore no-explicit-any
 async function onLockout(supabase: any, ctx: {
   email: string;
   clientIp: string;
   clientInfo: string;
-  emailLocked: boolean;
-  ipLocked: boolean;
+  decision: LockoutDecision;
   emailCount: number;
-  ipCount: number;
+  notifyOwner: boolean;
 }): Promise<void> {
   // 1) Audit log
   try {
-    await supabase.from('security_audit_logs').insert({
-      event_type: 'account_lockout',
+    // 'account_lockout' is not a value event_type's CHECK allows, so every
+    // lockout row was refused and the error dropped. `action` tells them apart.
+    const { error } = await supabase.from('security_audit_logs').insert({
+      event_type: 'auth_failure',
       identifier: ctx.email,
       action: 'login_lockout',
       resource: 'login_attempts',
       severity: 'medium',
       ip_address: ctx.clientIp === 'unknown' ? null : ctx.clientIp,
       details: {
-        email_locked: ctx.emailLocked,
-        ip_locked: ctx.ipLocked,
+        scope: ctx.decision.scope,
         email_failures: ctx.emailCount,
-        ip_failures: ctx.ipCount,
+        account_failures: ctx.decision.accountCount,
+        ip_failures: ctx.decision.ipCount,
         client_info: ctx.clientInfo,
       },
     });
+    if (error) throw error;
   } catch (err) {
     console.error('[check-login-attempt] audit insert failed:', err);
   }
 
-  // 2) Notification email — only for email-keyed lockouts, only to a real
-  // account owner. (IP-only lockouts have no single owner to notify.)
-  if (!ctx.emailLocked) return;
+  // 2) Notification email. A network lockout has no single owner to notify.
+  if (!ctx.notifyOwner) return;
   try {
+    const { data: recent, error: recentError } = await supabase
+      .from('email_log')
+      .select('id')
+      .eq('template', 'account_lockout')
+      .eq('to_email', ctx.email)
+      .gte('created_at', new Date(Date.now() - LOCKOUT_EMAIL_GAP_MS).toISOString())
+      .limit(1);
+    if (recentError) throw recentError;
+    if ((recent ?? []).length > 0) return;
+
     const { data: profile } = await supabase
       .from('profiles')
       .select('email')
@@ -334,13 +339,13 @@ async function onLockout(supabase: any, ctx: {
 
     const bodyHtml =
       `<h1>Unusual sign-in activity</h1>` +
-      `<p>We detected multiple failed sign-in attempts on your Des Moines Insider account and have temporarily locked sign-in for about 15 minutes to protect it.</p>` +
-      `<p><strong>If this was you</strong>, just wait and try again, or reset your password.</p>` +
-      `<p><strong>If this wasn't you</strong>, your password may be guessed — reset it as soon as the lockout clears and consider enabling two-factor authentication.</p>`;
+      `<p>Someone tried to sign in to your Des Moines Insider account several times with the wrong password. We've paused sign-in from their connection for up to 15 minutes. You can still sign in from anywhere else.</p>` +
+      `<p><strong>If this was you</strong>, wait and try again, or reset your password.</p>` +
+      `<p><strong>If this wasn't you</strong>, reset your password and turn on two-step sign-in.</p>`;
     const bodyText =
       `Unusual sign-in activity\n\n` +
-      `We detected multiple failed sign-in attempts on your Des Moines Insider account and temporarily locked sign-in for about 15 minutes.\n\n` +
-      `If this was you, wait and try again or reset your password. If it wasn't, reset your password once the lockout clears and consider enabling two-factor authentication.`;
+      `Someone tried to sign in to your Des Moines Insider account several times with the wrong password. We've paused sign-in from their connection for up to 15 minutes. You can still sign in from anywhere else.\n\n` +
+      `If this was you, wait and try again, or reset your password. If it wasn't, reset your password and turn on two-step sign-in.`;
 
     const rendered = renderEmail({
       bodyHtml,

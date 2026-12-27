@@ -10,6 +10,7 @@ import { useAuthSecurity } from "@/hooks/useAuthSecurity";
 import { useTurnstile } from "@/hooks/useTurnstile";
 import { MFAVerificationDialog } from "@/components/auth/MFAVerificationDialog";
 import { SignInForm, type SignInValues, type SignInError, EMAIL_FORMAT_MESSAGE } from "@/components/auth/SignInForm";
+import { lockoutReason, type LockoutScope } from "@/lib/loginLockout";
 import { SignUpForm, type SignUpValues, type SignUpFieldError } from "@/components/auth/SignUpForm";
 import { ForgotPasswordForm, type ForgotPasswordValues } from "@/components/auth/ForgotPasswordForm";
 import { EmailSentPanel } from "@/components/auth/EmailSentPanel";
@@ -46,6 +47,14 @@ type AuthView = "form" | "forgot" | "email-sent";
 interface LockoutCheck {
   allowed?: boolean;
   lockoutSeconds?: number;
+  scope?: LockoutScope;
+}
+
+/** A pause the server is enforcing. `email` is the address it was asked about. */
+interface Lockout {
+  until: number;
+  scope?: LockoutScope;
+  email: string;
 }
 
 /**
@@ -55,16 +64,17 @@ interface LockoutCheck {
  * the server. Any failure answers "not locked": an outage must never disable
  * the sign-in button.
  */
-async function readServerLockoutSeconds(email: string): Promise<number> {
+async function readServerLockout(email: string): Promise<Lockout | null> {
   try {
     const { data, error } = await supabase.functions.invoke<LockoutCheck>("check-login-attempt", {
       body: { email, action: "check" },
     });
-    if (error || !data || data.allowed !== false) return 0;
+    if (error || !data || data.allowed !== false) return null;
     const seconds = Number(data.lockoutSeconds);
-    return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 0;
+    if (!Number.isFinite(seconds) || seconds <= 0) return null;
+    return { until: Date.now() + Math.ceil(seconds) * 1000, scope: data.scope, email };
   } catch {
-    return 0;
+    return null;
   }
 }
 
@@ -87,7 +97,7 @@ export default function Auth() {
   const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
   const [isResending, setIsResending] = useState(false);
   const [isOAuthPending, setIsOAuthPending] = useState(false);
-  const [lockoutUntil, setLockoutUntil] = useState<number | null>(null);
+  const [lockout, setLockout] = useState<Lockout | null>(null);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
   // Set once a code is accepted, so the dialog does not reopen while the
   // context catches up with the aal2 session.
@@ -143,19 +153,19 @@ export default function Auth() {
   // Live countdown for the server lockout. The button re-enables at zero with
   // no reload (WP1 item 3).
   useEffect(() => {
-    if (!lockoutUntil) {
+    if (!lockout) {
       setLockoutSecondsLeft(0);
       return;
     }
     const tick = () => {
-      const left = Math.max(0, Math.ceil((lockoutUntil - Date.now()) / 1000));
+      const left = Math.max(0, Math.ceil((lockout.until - Date.now()) / 1000));
       setLockoutSecondsLeft(left);
-      if (left === 0) setLockoutUntil(null);
+      if (left === 0) setLockout(null);
     };
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [lockoutUntil]);
+  }, [lockout]);
 
   // WP1 item 7. Announce a Turnstile challenge when Cloudflare actually draws
   // one. The container is `empty:hidden`, so its height is zero until then.
@@ -216,7 +226,7 @@ export default function Auth() {
 
       if (result.success) {
         setUnconfirmedEmail(null);
-        setLockoutUntil(null);
+        setLockout(null);
         toast({ title: "Signed in", description: "Welcome back." });
         navigate(redirectTo, { replace: true });
         return;
@@ -228,12 +238,12 @@ export default function Auth() {
       // AuthContext's own throttle and the server lock both answer with a
       // sentence and no code. Ask the server how long, so the button can count
       // down and come back by itself.
-      const lockoutSeconds = copy.action === "resend_confirmation" ? 0 : await readServerLockoutSeconds(address);
-      if (lockoutSeconds > 0) {
-        setLockoutUntil(Date.now() + lockoutSeconds * 1000);
+      const serverLockout = copy.action === "resend_confirmation" ? null : await readServerLockout(address);
+      if (serverLockout) {
+        setLockout(serverLockout);
         toast({
           title: "Too many attempts",
-          description: "Sign-in for this address is paused for a few minutes. The button will come back on its own.",
+          description: `${lockoutReason(serverLockout.scope)} You can reset your password while you wait.`,
           variant: "destructive",
         });
         return;
@@ -266,7 +276,7 @@ export default function Auth() {
 
   const handleMFASuccess = () => {
     setMfaDone(true);
-    setLockoutUntil(null);
+    setLockout(null);
     toast({ title: "Signed in", description: "Welcome back." });
     // No navigate here. The effect above leaves once AuthContext has seen the
     // aal2 session; going now would reach a ProtectedRoute that still reads the
@@ -556,6 +566,8 @@ export default function Auth() {
                       onSubmit={handleLogin}
                       onForgotPassword={goToForgot}
                       lockoutSecondsLeft={lockoutSecondsLeft}
+                      lockoutScope={lockout?.scope}
+                      lockoutEmail={lockout?.email}
                       unconfirmedEmail={unconfirmedEmail}
                       onResendConfirmation={handleResendVerification}
                       isResending={isResending}
