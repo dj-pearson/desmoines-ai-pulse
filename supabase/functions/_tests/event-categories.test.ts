@@ -243,7 +243,7 @@ Deno.test('the submission form offers the canonical list, not its own', async ()
   const src = await read('src/components/EventSubmissionForm.tsx');
   assert.match(
     src,
-    /import \{ EVENT_CATEGORIES \} from ["']@\/lib\/eventCategories["']/,
+    /import \{ EVENT_CATEGORIES\b[^}]*\} from ["']@\/lib\/eventCategories["']/,
     'the form must take its options from the shared list',
   );
   assert.ok(

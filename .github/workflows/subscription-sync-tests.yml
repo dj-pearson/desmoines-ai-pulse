@@ -58,6 +58,8 @@ on:
   # make it miss (WEB-QA-051 went stale behind one). The PR filter above stays.
   push:
     branches: [develop]
+  # So a work branch can run the lane before it is merged into develop.
+  workflow_dispatch:
 
 concurrency:
   group: subscription-sync-${{ github.head_ref || github.run_id }}
