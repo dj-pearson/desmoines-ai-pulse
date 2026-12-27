@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.time.Instant
+import java.time.LocalDate
 
 /** The requests the Dining list and detail really send, through supabase-kt, with the socket faked. */
 class RestaurantsRemoteDataSourceTest {
@@ -352,6 +353,39 @@ class RestaurantsRemoteDataSourceTest {
         val nextDay = RestaurantQueryBuilder.rotationSeed(Instant.parse("2026-12-21T06:30:00Z")) // 12:30 AM
         assertEquals(dinner, later)
         assertEquals(dinner + 1, nextDay)
+    }
+
+    // endregion
+
+    // region Openings and closings
+
+    @Test
+    fun `the ledger decodes the function's rows, extra columns included`() = runBlocking {
+        reply = {
+            Reply(
+                body = """[{"entry_id":"r1","kind":"closed","restaurant_id":"r1","slug":"r-1","name":"Place","cuisine":null,
+                    "city":"Ankeny","location":null,"latitude":null,"longitude":null,"event_date":"2026-12-03",
+                    "expected_timeframe":null,"date_basis":"google_closed","listed_at":"2026-01-01T00:00:00+00:00",
+                    "source_url":"https://www.google.com/maps/place/?q=place_id:abc"},
+                    {"entry_id":"opening-9","kind":"announced","restaurant_id":null,"name":"Soon","event_date":null,
+                    "expected_timeframe":"Summer 2027","date_basis":"timeframe","source_url":"https://example.com/a"}]""",
+            )
+        }
+
+        val rows = source.fetchLedger()!!
+
+        assertEquals("rpc/restaurant_ledger", sent.single().path)
+        assertEquals("""{"p_days":365,"p_limit":500}""", sent.single().body)
+        assertEquals(listOf("Marked closed Dec 3", "Opening Summer 2027"), rows.map { it.dateText(LocalDate.of(2026, 12, 20)) })
+        assertNull(rows[1].restaurantId)
+    }
+
+    @Test
+    fun `no ledger function is null, and any other failure is an error`() {
+        reply = { missing }
+        assertNull(runBlocking { source.fetchLedger() })
+        reply = { Reply(500, """{"code":"57014","message":"timeout"}""") }
+        assertThrows(Exception::class.java) { runBlocking { source.fetchLedger() } }
     }
 
     // endregion

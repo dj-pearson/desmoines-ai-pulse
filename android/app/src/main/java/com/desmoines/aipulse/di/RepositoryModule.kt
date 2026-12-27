@@ -1,5 +1,7 @@
 package com.desmoines.aipulse.di
 
+import com.desmoines.aipulse.data.repository.AreaFollowsStore
+import com.desmoines.aipulse.data.repository.AreaFollowsStoreImpl
 import com.desmoines.aipulse.data.repository.AskPulseRepository
 import com.desmoines.aipulse.data.repository.AskPulseRepositoryImpl
 import com.desmoines.aipulse.data.repository.AttractionsRepository
@@ -91,4 +93,7 @@ abstract class RepositoryModule {
 
     @Binds
     abstract fun bindTripPlannerRepository(impl: TripPlannerRepositoryImpl): TripPlannerRepository
+
+    @Binds
+    abstract fun bindAreaFollowsStore(impl: AreaFollowsStoreImpl): AreaFollowsStore
 }

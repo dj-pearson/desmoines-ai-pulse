@@ -99,6 +99,7 @@ data class RestaurantsActions(
     val onLocationPermissionResult: (Boolean) -> Unit = {},
     val onToggleSaved: (String) -> Unit = {},
     val onSaveNoticeShown: () -> Unit = {},
+    val onOpenLedger: () -> Unit = {},
 )
 
 /** Restaurants screen (Dining tab) matching iOS RestaurantsView.swift. */
@@ -107,6 +108,8 @@ data class RestaurantsActions(
 fun RestaurantsScreen(
     state: RestaurantsScreenState,
     actions: RestaurantsActions,
+    /** The line under "Openings and closings", or null to leave the row out. */
+    ledgerSummary: String? = null,
     scrollToTopTrigger: Int = 0,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -206,6 +209,9 @@ fun RestaurantsScreen(
                 }
                 if (state.activeFilterCount > 0) {
                     item(key = "filters") { ActiveFilters(state.filters, actions) }
+                }
+                if (ledgerSummary != null && state.activeFilterCount == 0) {
+                    item(key = "ledger") { LedgerLinkRow(ledgerSummary, actions.onOpenLedger) }
                 }
                 state.locationMessage?.let { message ->
                     item(key = "location") { Notice(message, Icons.Filled.Info, "Choose area", actions.onShowFilters) }

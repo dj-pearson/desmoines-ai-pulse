@@ -19,6 +19,7 @@ import com.desmoines.aipulse.ui.screens.map.MapScreen
 import com.desmoines.aipulse.ui.screens.map.MapViewModel
 import com.desmoines.aipulse.ui.screens.profile.ProfileScreen
 import com.desmoines.aipulse.ui.screens.profile.ProfileViewModel
+import com.desmoines.aipulse.ui.screens.restaurants.LedgerSummaryViewModel
 import com.desmoines.aipulse.ui.screens.restaurants.RestaurantFilterSheet
 import com.desmoines.aipulse.ui.screens.restaurants.RestaurantsActions
 import com.desmoines.aipulse.ui.screens.restaurants.RestaurantsScreen
@@ -142,8 +143,14 @@ internal fun NavGraphBuilder.addTabDestinations(
             viewModel.loadInitialData()
         }
 
+        val ledgerViewModel: LedgerSummaryViewModel = hiltViewModel()
+        val ledgerSummary by ledgerViewModel.summary.collectAsStateWithLifecycle()
+
         // Runs again on coming back from sign-in or a restaurant's page.
-        androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.loadSaved() }
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            viewModel.loadSaved()
+            ledgerViewModel.load()
+        }
 
         androidx.compose.runtime.LaunchedEffect(state.requestSignIn) {
             if (state.requestSignIn) {
@@ -181,7 +188,9 @@ internal fun NavGraphBuilder.addTabDestinations(
                 onLocationPermissionResult = viewModel::onLocationPermissionResult,
                 onToggleSaved = viewModel::toggleSaved,
                 onSaveNoticeShown = viewModel::onSaveNoticeShown,
+                onOpenLedger = { navController.navigate(Route.RestaurantLedger.route) { launchSingleTop = true } },
             ),
+            ledgerSummary = ledgerSummary,
             scrollToTopTrigger = scrollToTopTrigger,
         )
 

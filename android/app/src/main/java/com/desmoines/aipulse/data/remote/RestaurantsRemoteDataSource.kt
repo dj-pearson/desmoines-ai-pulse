@@ -2,6 +2,7 @@ package com.desmoines.aipulse.data.remote
 
 import com.desmoines.aipulse.data.model.DishMatch
 import com.desmoines.aipulse.data.model.LatLng
+import com.desmoines.aipulse.data.model.LedgerEntry
 import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.RestaurantArea
 import com.desmoines.aipulse.data.model.RestaurantDiet
@@ -347,6 +348,20 @@ class RestaurantsRemoteDataSource @Inject constructor(
     suspend fun searchDishes(query: String, limit: Int): List<DishMatch>? =
         orWhenMissing(
             { db().postgrest.rpc("search_dishes", DishParams(query, limit)).decodeList<DishMatch>() },
+            { null },
+        )
+
+    // endregion
+
+    // region Openings and closings
+
+    @Serializable
+    private data class LedgerParams(val p_days: Int, val p_limit: Int)
+
+    /** What opened, closed and was announced in the past year. Null while `restaurant_ledger` is not deployed. */
+    suspend fun fetchLedger(): List<LedgerEntry>? =
+        orWhenMissing(
+            { db().postgrest.rpc("restaurant_ledger", LedgerParams(p_days = 365, p_limit = 500)).decodeList<LedgerEntry>() },
             { null },
         )
 
