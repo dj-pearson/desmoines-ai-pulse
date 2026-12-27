@@ -17,6 +17,7 @@ import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.PlaceShareLinks
 import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
 import com.desmoines.aipulse.util.onReconnect
+import com.desmoines.aipulse.util.userMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -148,7 +149,7 @@ class RestaurantDetailViewModel @Inject constructor(
                 when {
                     result.isSuccess -> it.copy(isSending = false, sentMessage = ClosureReportState.sent(place.name))
                     error is ReportLimitException ->
-                        it.copy(isSending = false, error = error.message?.takeIf(String::isNotBlank) ?: ClosureReportState.FAILED)
+                        it.copy(isSending = false, error = error.userMessage.ifBlank { ClosureReportState.FAILED })
                     else -> it.copy(isSending = false, error = ClosureReportState.FAILED)
                 }
             }

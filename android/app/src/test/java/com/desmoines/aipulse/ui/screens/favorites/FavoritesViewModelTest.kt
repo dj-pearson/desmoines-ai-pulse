@@ -8,6 +8,7 @@ import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.data.repository.FavoritesState
 import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.NetworkMonitor
+import com.desmoines.aipulse.util.ReminderSync
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -60,7 +61,8 @@ class FavoritesViewModelTest {
         every { billing.currentTier } returns MutableStateFlow(SubscriptionTier.FREE)
         val notifications = mockk<LocalNotificationService>()
         every { notifications.getScheduledEventIds() } returns emptySet()
-        return FavoritesViewModel(repository, auth, network, billing, notifications)
+        val reminders = mockk<ReminderSync> { coEvery { check(any()) } returns emptyList() }
+        return FavoritesViewModel(repository, auth, network, billing, notifications, reminders)
     }
 
     private fun FavoritesViewModel.ids() = uiState.value.favoriteRestaurants.map { it.id }

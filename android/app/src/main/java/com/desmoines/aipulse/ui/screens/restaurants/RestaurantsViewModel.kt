@@ -24,6 +24,7 @@ import com.desmoines.aipulse.util.LocationService
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
 import com.desmoines.aipulse.util.SafeErrorText
+import com.desmoines.aipulse.util.UserFacingError
 import com.desmoines.aipulse.util.onReconnect
 import com.desmoines.aipulse.util.suspendRunCatching
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -522,7 +523,7 @@ class RestaurantsViewModel @Inject constructor(
                 tier = billingService.currentTier.value,
             ).onFailure { error ->
                 val notice = SaveNotice(
-                    message = (error as? FavoritesException)?.message ?: SAVE_FAILED,
+                    message = (error as? UserFacingError)?.userMessage ?: SAVE_FAILED,
                     canUpgrade = error is FavoritesException.LimitReached,
                 )
                 _uiState.update { it.copy(saveNotice = notice) }

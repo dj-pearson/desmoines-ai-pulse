@@ -5,7 +5,6 @@ import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.UserEventInteraction
 import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.util.suspendRunCatching
-import com.desmoines.aipulse.data.model.UserRestaurantInteraction
 import com.desmoines.aipulse.util.UserFacingError
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
@@ -209,15 +208,23 @@ class FavoritesRemoteDataSource @Inject constructor(
  */
 sealed class FavoritesException(message: String) : Exception(message) {
     /** The server's own count is over the plan's limit; the repository turns it into [LimitReached]. */
-    data object ServerLimitReached : FavoritesException("You've reached your plan's limit of saved favorites.")
+    data object ServerLimitReached : FavoritesException("You've reached your plan's limit of saved favorites."),
+        UserFacingError {
+        override val userMessage: String get() = message.orEmpty()
+    }
 
     /** The request failed and nothing changed. */
     data class NotSaved(val wasAdding: Boolean) : FavoritesException(
         if (wasAdding) "Couldn't save that restaurant. Try again." else "Couldn't remove that restaurant. Try again.",
-    )
+    ), UserFacingError {
+        override val userMessage: String get() = message.orEmpty()
+    }
 
     data object NotConfigured : FavoritesException("Supabase is not configured.")
-    data object NotAuthenticated : FavoritesException("Please sign in to save favorites.")
+    data object NotAuthenticated : FavoritesException("Please sign in to save favorites."),
+        UserFacingError {
+        override val userMessage: String get() = message.orEmpty()
+    }
     data class LimitReached(val max: Int) :
         FavoritesException("You've reached the limit of $max favorites. Upgrade to Insider for unlimited saves."),
         UserFacingError {

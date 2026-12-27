@@ -5,15 +5,15 @@ The number is the lowest rubric score, because the gate is on the weakest dimens
 
 | Module | Web | iOS | Android | Backend |
 |---|---|---|---|---|
-| Events | not started | not started | not started | - |
-| Restaurants | not started | not started | not started | - |
+| Events | open (4/5) | open (3/5) | open (3/5) | - |
+| Restaurants | blocked (3/5) | open (3/5) | open (3/5) | - |
 | Home | not started | not started | not started | - |
 | Search and saved searches | not started | not started | not started | - |
 | Map and near me | not started | not started | not started | - |
 | Discover: swipe, Surprise Me, Ask Pulse, group sessions | not started | not started | not started | - |
 | Trip planner and itineraries | not started | not started | not started | - |
 | Saved, dashboard, social and gamification | not started | not started | not started | - |
-| Sign-in, profile, privacy, support | not started | not started | not started | - |
+| Sign-in, profile, privacy, support | blocked (3/5) | open (3/5) | open (3/5) | - |
 | Subscriptions and paywall | not started | not started | not started | - |
 | Attractions, playgrounds, outdoors | not started | not started | not started | - |
 | Hotels | not started | not started | not started | - |

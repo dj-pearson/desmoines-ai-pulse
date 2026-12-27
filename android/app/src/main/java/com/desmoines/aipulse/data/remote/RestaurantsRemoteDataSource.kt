@@ -13,6 +13,7 @@ import com.desmoines.aipulse.data.remote.RestaurantQueryBuilder.applyTextSearch
 import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.util.Config
 import com.desmoines.aipulse.util.DinnerBeforeShow
+import com.desmoines.aipulse.util.UserFacingError
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import io.github.jan.supabase.postgrest.from
@@ -71,7 +72,7 @@ data class RestaurantsResponse(
 )
 
 /** The server refused a closure report and says why (one a day per place, five an hour). */
-class ReportLimitException(message: String) : Exception(message)
+class ReportLimitException(override val userMessage: String) : Exception(userMessage), UserFacingError
 
 /** PostgREST's "no such function" (PGRST202) or Postgres's (42883): the only errors a fallback query may answer. */
 internal fun Throwable.isMissingFunction(): Boolean =

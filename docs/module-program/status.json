@@ -1,1 +1,134 @@
-{}
+{
+  "events": {
+    "web": {
+      "verdict": "open",
+      "min_score": 4,
+      "scores": {
+        "correctness": 4,
+        "ui_ux": 4,
+        "accessibility": 4,
+        "performance": 4,
+        "security": 4,
+        "resilience": 4,
+        "tests": 4,
+        "differentiation": 4
+      }
+    },
+    "ios": {
+      "verdict": "open",
+      "min_score": 3,
+      "scores": {
+        "correctness": 4,
+        "ui_ux": 3,
+        "accessibility": 3,
+        "performance": 4,
+        "security": 4,
+        "resilience": 4,
+        "tests": 4,
+        "differentiation": 3
+      }
+    },
+    "android": {
+      "verdict": "open",
+      "min_score": 3,
+      "scores": {
+        "correctness": 4,
+        "ui_ux": 3,
+        "accessibility": 3,
+        "performance": 4,
+        "security": 4,
+        "resilience": 4,
+        "tests": 4,
+        "differentiation": 3
+      }
+    }
+  },
+  "restaurants": {
+    "web": {
+      "verdict": "blocked",
+      "min_score": 3,
+      "scores": {
+        "correctness": 4,
+        "ui_ux": 4,
+        "accessibility": 4,
+        "performance": 4,
+        "security": 4,
+        "resilience": 3,
+        "tests": 4,
+        "differentiation": 4
+      }
+    },
+    "ios": {
+      "verdict": "open",
+      "min_score": 3,
+      "scores": {
+        "correctness": 4,
+        "ui_ux": 3,
+        "accessibility": 3,
+        "performance": 3,
+        "security": 4,
+        "resilience": 4,
+        "tests": 3,
+        "differentiation": 4
+      }
+    },
+    "android": {
+      "verdict": "open",
+      "min_score": 3,
+      "scores": {
+        "correctness": 4,
+        "ui_ux": 4,
+        "accessibility": 3,
+        "performance": 3,
+        "security": 4,
+        "resilience": 4,
+        "tests": 4,
+        "differentiation": 4
+      }
+    }
+  },
+  "account": {
+    "web": {
+      "verdict": "blocked",
+      "min_score": 3,
+      "scores": {
+        "correctness": 4,
+        "ui_ux": 4,
+        "accessibility": 4,
+        "performance": 4,
+        "security": 3,
+        "resilience": 4,
+        "tests": 4,
+        "differentiation": 4
+      }
+    },
+    "ios": {
+      "verdict": "open",
+      "min_score": 3,
+      "scores": {
+        "correctness": 4,
+        "ui_ux": 3,
+        "accessibility": 3,
+        "performance": 3,
+        "security": 3,
+        "resilience": 4,
+        "tests": 4,
+        "differentiation": 3
+      }
+    },
+    "android": {
+      "verdict": "open",
+      "min_score": 3,
+      "scores": {
+        "correctness": 4,
+        "ui_ux": 3,
+        "accessibility": 3,
+        "performance": 3,
+        "security": 3,
+        "resilience": 4,
+        "tests": 4,
+        "differentiation": 3
+      }
+    }
+  }
+}

@@ -16,29 +16,30 @@ class FakeDb {
   constructor(public tables: Record<string, Row[]>, public missing: string[] = []) {}
 
   from(table: string) {
-    const db = this;
+    const { tables, missing } = this;
+    const nextSeq = () => ++this.seq;
     const filters: ((r: Row) => boolean)[] = [];
     let action: "select" | "insert" | "update" | "delete" = "select";
     let payload: Row = {};
     let range: [number, number] | null = null;
     let single = false;
     const run = () => {
-      if (db.missing.includes(table)) {
+      if (missing.includes(table)) {
         return { data: null, error: { code: "PGRST205", message: `Could not find the table 'public.${table}'` } };
       }
-      const rows = (db.tables[table] ??= []);
+      const rows = (tables[table] ??= []);
       if (action === "insert") {
         const key = ["user_id", "event_id", "change_key"];
         if (table === "event_change_notices" && rows.some((r) => key.every((k) => r[k] === payload[k]))) {
           return { data: null, error: { code: "23505", message: "duplicate key" } };
         }
-        const row = { id: `n${++db.seq}`, sent_at: null, ...payload };
+        const row = { id: `n${nextSeq()}`, sent_at: null, ...payload };
         rows.push(row);
         return { data: single ? row : [row], error: null };
       }
       const hit = rows.filter((r) => filters.every((f) => f(r)));
       if (action === "update") hit.forEach((r) => Object.assign(r, payload));
-      if (action === "delete") db.tables[table] = rows.filter((r) => !hit.includes(r));
+      if (action === "delete") tables[table] = rows.filter((r) => !hit.includes(r));
       return { data: range ? hit.slice(range[0], range[1] + 1) : hit, error: null };
     };
     const q = {

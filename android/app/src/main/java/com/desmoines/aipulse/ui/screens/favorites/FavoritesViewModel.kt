@@ -154,7 +154,7 @@ class FavoritesViewModel @Inject constructor(
             val changes = reminderSync.check()
             refreshReminderIds()
             if (changes.isNotEmpty()) {
-                _reminderMessage.value = changes.joinToString("\n") { "${it.title}: ${it.message}" }
+                _reminderMessage.value = changes.joinToString("\n") { change -> "${change.title}: ${change.message}" }
             }
         }
         val userId = getCurrentUserId()
