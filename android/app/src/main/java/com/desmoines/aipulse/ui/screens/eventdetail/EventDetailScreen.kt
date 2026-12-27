@@ -93,6 +93,7 @@ import com.desmoines.aipulse.ui.theme.glassSurface
 import com.desmoines.aipulse.util.EventDirections
 import com.desmoines.aipulse.util.EventPastState
 import com.desmoines.aipulse.util.EventPrice
+import com.desmoines.aipulse.util.EventReviews
 import com.desmoines.aipulse.util.EventSeries
 import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
@@ -285,6 +286,7 @@ fun EventDetailScreen(
             ReviewsSection(
                 contentType = "event",
                 contentId = event.id,
+                writingClosedCopy = remember(event) { EventReviews.closedCopy(event) },
                 onNavigateToSubscription = onShowSubscription,
                 onNavigateToAuth = onNavigateToAuth,
             )
