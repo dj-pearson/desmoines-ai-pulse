@@ -12,6 +12,8 @@ import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.data.repository.FavoritesRepositoryImpl
 import com.desmoines.aipulse.data.repository.ForYouRepository
 import com.desmoines.aipulse.data.repository.ForYouRepositoryImpl
+import com.desmoines.aipulse.data.repository.SupportRepository
+import com.desmoines.aipulse.data.repository.SupportRepositoryImpl
 import com.desmoines.aipulse.data.repository.TasteSignalsRepository
 import com.desmoines.aipulse.data.repository.TasteSignalsRepositoryImpl
 import com.desmoines.aipulse.data.repository.RestaurantsRepository
@@ -90,6 +92,9 @@ abstract class RepositoryModule {
 
     @Binds
     abstract fun bindForYouRepository(impl: ForYouRepositoryImpl): ForYouRepository
+
+    @Binds
+    abstract fun bindSupportRepository(impl: SupportRepositoryImpl): SupportRepository
 
     @Binds
     abstract fun bindTasteSignalsRepository(impl: TasteSignalsRepositoryImpl): TasteSignalsRepository

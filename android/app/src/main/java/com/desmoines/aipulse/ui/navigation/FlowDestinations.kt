@@ -8,6 +8,8 @@ import androidx.compose.runtime.remember
 import com.desmoines.aipulse.ui.screens.profile.AccountSecurityScreen
 import com.desmoines.aipulse.ui.screens.profile.AccountSecurityViewModel
 import com.desmoines.aipulse.ui.screens.profile.EmailPreferencesViewModel
+import com.desmoines.aipulse.ui.screens.profile.SupportRequestsScreen
+import com.desmoines.aipulse.ui.screens.profile.SupportRequestsViewModel
 import com.desmoines.aipulse.ui.screens.profile.TasteSignalsScreen
 import com.desmoines.aipulse.ui.screens.profile.TasteSignalsState
 import com.desmoines.aipulse.ui.screens.profile.TasteSignalsViewModel
@@ -687,6 +689,7 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
             onRetryAccountEmail = { emailPreferencesViewModel.loadAccount() },
             showTasteSignals = tasteSignals.showsLink,
             onNavigateToTasteSignals = { navController.navigate(Route.TasteSignals.route) },
+            onNavigateToSupportRequests = { navController.navigate(Route.SupportRequests.route) },
             onNavigateToAccountSecurity = { navController.navigate(Route.AccountSecurity.route) },
             onTogglePersonalization = { profileViewModel.setPersonalization(it) },
             onRetryPersonalization = { profileViewModel.loadPersonalization() },
@@ -737,6 +740,33 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
             onCancelPasswordChange = { viewModel.cancelPasswordChange() },
             onRequestPasswordLink = { viewModel.requestPasswordLink() },
             onSignOutOtherDevices = { viewModel.signOutOtherDevices() },
+            onNavigateBack = { navController.popBackStack() },
+        )
+    }
+
+    composable(Route.SupportRequests.route) {
+        val viewModel: SupportRequestsViewModel = hiltViewModel()
+        val state by viewModel.state.collectAsStateWithLifecycle()
+
+        // Coming back to the app is when a reply is most likely to have arrived.
+        LifecycleResumeEffect(viewModel) {
+            viewModel.onResume()
+            onPauseOrDispose { }
+        }
+        LaunchedEffect(state.isSignedOut) {
+            if (state.isSignedOut) navController.popBackStack(Route.SupportRequests.route, inclusive = true)
+        }
+
+        SupportRequestsScreen(
+            state = state,
+            onOpen = { viewModel.open(it) },
+            onClose = { viewModel.close() },
+            onRefresh = { viewModel.refresh(userAsked = true) },
+            onDraftChange = { viewModel.setDraft(it) },
+            onSendReply = { viewModel.sendReply() },
+            onScoreChange = { viewModel.setScore(it) },
+            onCommentChange = { viewModel.setComment(it) },
+            onSubmitRating = { viewModel.submitRating() },
             onNavigateBack = { navController.popBackStack() },
         )
     }

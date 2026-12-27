@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
@@ -114,6 +115,7 @@ fun SettingsScreen(
     showTasteSignals: Boolean = false,
     onNavigateToTasteSignals: () -> Unit = {},
     onNavigateToAccountSecurity: () -> Unit = {},
+    onNavigateToSupportRequests: () -> Unit = {},
     // Navigation
     onNavigateBack: () -> Unit = {},
     onNavigateToSubscription: () -> Unit = {},
@@ -344,6 +346,15 @@ fun SettingsScreen(
                     if (!SafeLinkLauncher.start(context, mail)) showSupportFallback = true
                 },
             )
+
+            if (isAuthenticated) {
+                SettingsRow(
+                    icon = Icons.Default.Forum,
+                    title = "Your requests",
+                    showChevron = true,
+                    onClick = onNavigateToSupportRequests,
+                )
+            }
 
             SettingsRow(
                 icon = Icons.Default.Security,

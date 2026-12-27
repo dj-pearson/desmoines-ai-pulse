@@ -111,6 +111,9 @@ sealed class Route(val route: String) {
     /** Under Settings; opened only when the backend has get_my_taste_signals. */
     data object TasteSignals : Route("taste_signals")
 
+    /** Under Settings, signed in only. */
+    data object SupportRequests : Route("support_requests")
+
     // WebView route
     data object WebView : Route("webview/{url}") {
         fun createRoute(url: String) = "webview/${java.net.URLEncoder.encode(url, "UTF-8")}"
