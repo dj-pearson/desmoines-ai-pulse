@@ -247,6 +247,13 @@ export function useSubmitEvent() {
   });
 }
 
+/**
+ * What saving an edit did to the published listing: "hidden" took a live one
+ * down, "not_live" means there was none to take down, and "failed" means it may
+ * still be up with the old details.
+ */
+export type ListingTakedown = 'hidden' | 'not_live' | 'failed';
+
 export function useUpdateEvent() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -285,23 +292,27 @@ export function useUpdateEvent() {
       // event approved a publish button for untriaged text.
       //
       // Best-effort: the edit itself is committed and must not be rolled back
-      // because a listing could not be hidden. `as never` until the types are
-      // regenerated with 20260920000001; PGRST202 until it is applied, which
-      // this logs and moves past.
+      // because a listing could not be hidden, so the caller is told instead.
+      // The RPC answers true only when it hid a live row. `as never` until the
+      // types are regenerated with 20260920000001.
+      let listing: ListingTakedown = 'not_live';
       if (eventData.status === 'pending') {
-        const { error: unpublishError } = await supabase.rpc(
+        const { data: hidden, error: unpublishError } = await supabase.rpc(
           'unpublish_submission' as never,
           { p_submission_id: id } as never,
         );
-        if (unpublishError && import.meta.env.DEV) {
-          console.error('unpublish_submission failed', unpublishError);
+        if (unpublishError) {
+          listing = 'failed';
+          log.error('unpublish', 'unpublish_submission failed', { error: unpublishError.message });
+        } else if ((hidden as unknown) === true) {
+          listing = 'hidden';
         }
         // After the unpublish, never beside it: the check can publish within
         // seconds, and a late unpublish would hide the approved listing again.
         if (user) requestSubmissionReview(data as UserSubmittedEvent, user, queryClient);
       }
 
-      return data;
+      return { submission: data as UserSubmittedEvent, listing };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['user-submitted-events'] });

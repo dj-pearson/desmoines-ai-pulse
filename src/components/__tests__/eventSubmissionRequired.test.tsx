@@ -8,7 +8,7 @@ import type { UserSubmittedEvent } from "@/hooks/useUserSubmittedEvents";
  * submission without them went through and could never be published.
  */
 
-const h = vi.hoisted(() => ({ submit: vi.fn(), update: vi.fn(), success: vi.fn() }));
+const h = vi.hoisted(() => ({ submit: vi.fn(), update: vi.fn(), success: vi.fn(), warning: vi.fn() }));
 vi.mock("@/hooks/useUserSubmittedEvents", () => ({
   useSubmitEvent: () => ({ mutateAsync: h.submit, isPending: false }),
   useUpdateEvent: () => ({ mutateAsync: h.update, isPending: false }),
@@ -16,7 +16,7 @@ vi.mock("@/hooks/useUserSubmittedEvents", () => ({
 vi.mock("@/hooks/useMediaUpload", () => ({
   useMediaUpload: () => ({ upload: vi.fn(), isUploading: false, progress: null, error: null }),
 }));
-vi.mock("@/lib/toast", () => ({ toast: { success: h.success, error: vi.fn() } }));
+vi.mock("@/lib/toast", () => ({ toast: { success: h.success, warning: h.warning, error: vi.fn() } }));
 
 import EventSubmissionForm from "@/components/EventSubmissionForm";
 import { EVENT_CATEGORIES } from "@/lib/eventCategories";
@@ -39,6 +39,7 @@ const save = () => userEvent.click(screen.getByRole("button", { name: /Save Chan
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.update.mockResolvedValue({ listing: "hidden" });
 });
 
 describe("required category and date", () => {
@@ -91,6 +92,23 @@ describe("required category and date", () => {
       date: "2026-03-14T12:00:00.000Z",
     });
     expect(h.success).toHaveBeenCalledWith("Saved. Your event is off the site while we check the changes.");
+  });
+
+  it("does not say it is off the site when it was not live, or could not be taken down", async () => {
+    h.update.mockResolvedValue({ listing: "not_live" });
+    const first = render(<EventSubmissionForm editEvent={saved()} />);
+    await save();
+    await waitFor(() => expect(h.success).toHaveBeenCalledTimes(1));
+    expect(h.success.mock.calls[0][0]).not.toMatch(/off the site/);
+    expect(h.warning).not.toHaveBeenCalled();
+    first.unmount();
+
+    h.update.mockResolvedValue({ listing: "failed" });
+    render(<EventSubmissionForm editEvent={saved()} />);
+    await save();
+    await waitFor(() => expect(h.warning).toHaveBeenCalledTimes(1));
+    expect(h.warning.mock.calls[0][0]).toMatch(/couldn't take the old version off the site/);
+    expect(h.success).toHaveBeenCalledTimes(1);
   });
 
   it("a complete new submission goes through once a day is picked", async () => {

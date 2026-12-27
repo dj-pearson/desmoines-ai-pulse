@@ -92,6 +92,12 @@ function formValues(seed?: UserSubmittedEvent, date?: Date) {
 
 type FormValues = ReturnType<typeof formValues>;
 
+const SAVED_AND_HIDDEN = "Saved. Your event is off the site while we check the changes.";
+const SAVED_NOT_LIVE = "Saved. We'll check the changes before the event goes on the site.";
+/** The edit is stored either way, so this is a warning and not a failure. */
+const TAKEDOWN_FAILED =
+  "Your changes are saved, but we couldn't take the old version off the site. If the event was live, it still shows the old details. Edit it and save again to retry.";
+
 export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, organizerVenues = [] }: EventSubmissionFormProps) {
   const isEditing = !!editEvent;
   const seed = editEvent ?? copyFrom;
@@ -198,13 +204,17 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
       };
 
       if (isEditing && editEvent) {
-        await updateEvent.mutateAsync({
+        const { listing } = await updateEvent.mutateAsync({
           id: editEvent.id,
           ...eventData,
           status: 'pending',
           admin_notes: undefined,
         });
-        toast.success("Saved. Your event is off the site while we check the changes.");
+        if (listing === 'failed') {
+          toast.warning(TAKEDOWN_FAILED, { duration: 12_000 });
+        } else {
+          toast.success(listing === 'hidden' ? SAVED_AND_HIDDEN : SAVED_NOT_LIVE);
+        }
       } else {
         await submitEvent.mutateAsync(eventData);
         toast.success("Event submitted successfully!");

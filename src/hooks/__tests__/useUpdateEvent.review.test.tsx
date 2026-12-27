@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 const h = vi.hoisted(() => {
   const calls: string[] = [];
   let releaseUnpublish = () => {};
+  const unpublish = { answer: { data: null, error: null } as { data: unknown; error: unknown } };
   const chain: Record<string, unknown> = {};
   for (const m of ["select", "update", "insert", "eq"]) chain[m] = vi.fn(() => chain);
   const row = { id: "sub-1", user_id: "owner-1", title: "Jazz in the Park", date: "2026-03-14T12:00:00Z", status: "pending" };
@@ -28,9 +29,10 @@ const h = vi.hoisted(() => {
     rpc: vi.fn((name: string) => {
       calls.push(name);
       return new Promise((resolve) => {
-        releaseUnpublish = () => resolve({ data: null, error: null });
+        releaseUnpublish = () => resolve(unpublish.answer);
       });
     }),
+    unpublish,
     release: () => releaseUnpublish(),
   };
 });
@@ -70,6 +72,21 @@ describe("an edit goes back through review", () => {
     expect(h.invoke).toHaveBeenCalledWith("triage-event-submission", { body: { submissionId: "sub-1" } });
     // Once for the save, once when the check settles.
     await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    ["a live listing it hid", { data: true, error: null }, "hidden"],
+    ["no live listing", { data: false, error: null }, "not_live"],
+    ["a refused call", { data: null, error: { message: "permission denied" } }, "failed"],
+  ])("reports %s", async (_name, answer, listing) => {
+    h.unpublish.answer = answer;
+    const { result } = setup(() => useUpdateEvent());
+    const saved = result.current.mutateAsync({ id: "sub-1", status: "pending" });
+    await waitFor(() => expect(h.calls).toEqual(["unpublish_submission"]));
+    h.release();
+    expect(await saved).toMatchObject({ submission: { id: "sub-1" }, listing });
+    // The edit is saved whatever happened to the listing, so it is still checked.
+    expect(h.calls).toContain("triage-event-submission");
   });
 
   it("does neither when the edit does not ask for review", async () => {
