@@ -11,8 +11,6 @@ import SwiftUI
 struct RestaurantLocalGuide: View {
     let restaurant: Restaurant
 
-    @State private var showDisclosure = false
-
     static let maxFacts = 6
 
     /// Trimmed, non-empty facts, at most `maxFacts`.
@@ -34,32 +32,14 @@ struct RestaurantLocalGuide: View {
     }
 
     var body: some View {
-        if Self.hasContent(restaurant) {
+        if restaurant.showsLocalGuide(at: .now), Self.hasContent(restaurant) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Text("Local dining guide")
                         .font(.title3.bold())
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
-                    Button {
-                        showDisclosure = true
-                    } label: {
-                        Label("AI-assisted", systemImage: "info.circle")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(.systemGray5), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Explains how this guide was written")
-                    .popover(isPresented: $showDisclosure) {
-                        Text("Drafted with AI from public information. Check hours, prices and details with the restaurant.")
-                            .font(.subheadline)
-                            .padding()
-                            .frame(maxWidth: 280)
-                            .presentationCompactAdaptation(.popover)
-                    }
+                    AIAssistedBadge(subject: "guide")
                 }
 
                 if let summary = Self.summary(for: restaurant) {
@@ -84,6 +64,10 @@ struct RestaurantLocalGuide: View {
                         }
                     }
                 }
+
+                Text(RestaurantCopy.generatedLine(restaurant.geoGeneratedAt))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()

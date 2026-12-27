@@ -31,6 +31,7 @@ struct RestaurantDetailView: View {
                 statusBanner
                 RestaurantDetailActions(restaurant: restaurant, onDirections: openInMaps)
                 RestaurantDetailInfo(restaurant: restaurant)
+                RestaurantDetailAbout(restaurant: restaurant)
                 RestaurantDetailHours(restaurant: restaurant)
                 RestaurantLocalGuide(restaurant: restaurant)
 
@@ -44,9 +45,12 @@ struct RestaurantDetailView: View {
                     .padding(.horizontal)
                 }
 
-                // Keyed on the id: a merge can swap in a different row.
-                ReviewsSection(contentType: "restaurant", contentId: restaurant.id)
+                // Keyed on the id: a merge can swap in a different row. A shut
+                // place keeps the reviews it has and takes no new ones.
+                ReviewsSection(contentType: "restaurant", contentId: restaurant.id, allowsWriting: !restaurant.isShut)
                     .id(restaurant.id)
+
+                RestaurantClosureReportLink(restaurant: restaurant)
 
                 AdSlot(.feed)
             }
@@ -113,7 +117,7 @@ struct RestaurantDetailView: View {
         case .closedTemporarily:
             banner("Temporarily closed", icon: "pause.circle.fill", tint: .orange)
         case .openingSoon:
-            banner(restaurant.openingLabel ?? "Opening soon", icon: "calendar", tint: .orange)
+            banner(restaurant.openingLabel(), icon: "calendar", tint: .orange)
         case .open, .newlyOpened:
             EmptyView()
         }

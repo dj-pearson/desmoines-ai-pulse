@@ -144,7 +144,7 @@ final class RestaurantsQueryBuilderTests: XCTestCase {
         q.locations = ["East Village", "Ankeny"]
         XCTAssertEqual(
             Service.orGroups(for: q),
-            [LocationArea.eastVillage.filterClause + "," + LocationArea.ankeny.filterClause]
+            [LocationArea.eastVillage.filterClause + "," + LocationArea.ankeny.filterClause] + Service.notClosedGroups
         )
         XCTAssertFalse(Service.usesRotationRPC(q))
     }
@@ -152,7 +152,7 @@ final class RestaurantsQueryBuilderTests: XCTestCase {
     func testALegacyAddressIsNotAnArea() {
         var q = Query()
         q.locations = ["100 Main St"]
-        XCTAssertEqual(Service.orGroups(for: q), [])
+        XCTAssertEqual(Service.orGroups(for: q), Service.notClosedGroups)
         XCTAssertTrue(Service.usesRotationRPC(q))
         XCTAssertEqual(Service.splitLocations(q.locations).legacy, ["100 Main St"])
     }
@@ -162,10 +162,136 @@ final class RestaurantsQueryBuilderTests: XCTestCase {
         q.locations = ["Ankeny"]
         q.dietary = ["vegan"]
         let groups = Service.orGroups(for: q)
-        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups.count, 4)
         XCTAssertEqual(
             EventsService.combineOrGroups(groups),
-            "and(or(\(groups[0])),or(\(groups[1])))"
+            "and(or(\(groups[0])),or(\(groups[1])),or(\(groups[2])),or(\(groups[3])))"
         )
+    }
+
+    // MARK: - Closed places
+
+    func testBrowsingLeavesOutBothKindsOfClosed() {
+        var q = Query()
+        q.sortBy = .rating
+        XCTAssertEqual(Service.orGroups(for: q), [
+            "status.is.null,status.not.in.(closed,permanently_closed,closed_permanently)",
+            "business_status.is.null,business_status.neq.CLOSED_PERMANENTLY",
+        ])
+        q.searchText = "   "
+        XCTAssertEqual(Service.orGroups(for: q), Service.notClosedGroups, "spaces are not a search")
+    }
+
+    func testASearchByNameStillFindsAClosedPlace() {
+        var q = Query()
+        q.searchText = "zombie"
+        XCTAssertEqual(Service.orGroups(for: q), [])
+    }
+
+    private func row(_ id: String, _ status: String?) -> Restaurant {
+        var r = Restaurant(id: id, name: id)
+        r.status = status
+        return r
+    }
+
+    func testAnUpcomingPlaceKeepsItsPlaceInAnAlphabeticalList() {
+        let rows = [row("a", "closed"), row("b", "opening_soon"), row("c", "open")]
+        var q = Query()
+        q.sortBy = .alphabetical
+        XCTAssertEqual(Service.arrangeForVisiting(rows, query: q).map(\.id), ["b", "c", "a"])
+        q.sortBy = .popularity
+        XCTAssertEqual(Service.arrangeForVisiting(rows, query: q).map(\.id), ["c", "b", "a"])
+        q.statuses = ["opening_soon"]
+        XCTAssertEqual(Service.arrangeForVisiting(rows, query: q).map(\.id), ["a", "b", "c"])
+    }
+
+    func testARelevanceSearchKeepsTheBestMatchFirstEvenWhenClosed() {
+        var q = Query()
+        q.searchText = "zombie"
+        let rows = [row("best", "closed"), row("other", "open")]
+        XCTAssertEqual(Service.arrangeForVisiting(rows, query: q).map(\.id), ["best", "other"])
+    }
+
+    // MARK: - Order
+
+    func testEverySortEndsOnAUniqueKey() {
+        for sort in RestaurantSortOption.allCases {
+            for (search, statuses) in [(nil, nil), ("pho", nil), (nil, ["opening_soon"])] as [(String?, [String]?)] {
+                var q = Query()
+                q.sortBy = sort
+                q.searchText = search
+                q.statuses = statuses
+                XCTAssertEqual(Service.sortKeys(for: q).last, .init(column: "id", ascending: true), "\(sort)")
+            }
+        }
+    }
+
+    func testTheSearchFallbackIsOrderedByName() {
+        var q = Query()
+        q.searchText = "pho"
+        XCTAssertEqual(Service.sortKeys(for: q).map(\.column), ["name", "id"])
+        q.sortBy = .rating
+        XCTAssertEqual(Service.sortKeys(for: q).first?.column, "rating")
+    }
+
+    // MARK: - Relevance
+
+    func testRelevanceOnlyForASearchOnTheDefaultSort() {
+        var q = Query()
+        XCTAssertNil(Service.relevanceSearch(for: q))
+        q.searchText = "zombie burger"
+        XCTAssertEqual(Service.relevanceSearch(for: q)?.query, "zombie & burger:*")
+        XCTAssertEqual(Service.relevanceSearch(for: q)?.websearch, false)
+        q.sortBy = .rating
+        XCTAssertNil(Service.relevanceSearch(for: q), "a sort the user picked wins")
+        q.sortBy = .popularity
+        q.statuses = ["opening_soon"]
+        XCTAssertNil(Service.relevanceSearch(for: q))
+    }
+
+    func testAMissingRPCFallsBackAndOtherErrorsAreThrown() async throws {
+        let value = try await Service.orWhenFunctionIsMissing {
+            throw CodedError(code: "PGRST202")
+        } fallback: { "table" }
+        XCTAssertEqual(value, "table")
+
+        do {
+            _ = try await Service.orWhenFunctionIsMissing {
+                throw CodedError(code: "57014")
+            } fallback: { "table" }
+            XCTFail("a timeout must not be answered by a second query")
+        } catch {
+            XCTAssertEqual((error as? CodedError)?.code, "57014")
+        }
+    }
+
+    // MARK: - Des Moines
+
+    func testDesMoinesRestaurantsAlsoMatchByAddress() {
+        XCTAssertEqual(
+            LocationArea.desMoines.restaurantFilterClause,
+            #"city.ilike.Des Moines,and(city.is.null,or(location.ilike."%, Des Moines",location.ilike."%, Des Moines, IA%",location.ilike."%, Des Moines, Iowa%"))"#
+        )
+        var q = Query()
+        q.locations = ["Des Moines"]
+        XCTAssertEqual(Service.orGroups(for: q).first, LocationArea.desMoines.restaurantFilterClause)
+    }
+
+    func testTheEventsClauseIsUnchanged() {
+        XCTAssertEqual(LocationArea.desMoines.filterClause, "city.ilike.Des Moines")
+        for area in LocationArea.allCases where area != .desMoines {
+            XCTAssertEqual(area.restaurantFilterClause, area.filterClause)
+        }
+    }
+
+    func testTheTownRuleOnTheDevice() {
+        func matches(_ area: LocationArea, city: String?, _ location: String?) -> Bool {
+            area.containsRestaurant(city: city, location: location, latitude: nil, longitude: nil)
+        }
+        XCTAssertTrue(matches(.desMoines, city: "des moines", nil))
+        XCTAssertTrue(matches(.desMoines, city: nil, "300 E Grand Ave, Des Moines, IA 50309"))
+        XCTAssertFalse(matches(.desMoines, city: nil, "1 Main St, West Des Moines, IA 50265"))
+        XCTAssertFalse(matches(.desMoines, city: "Ankeny", "1 Main St, Des Moines, IA"))
+        XCTAssertFalse(matches(.eastVillage, city: "Des Moines", nil), "no coordinates")
     }
 }

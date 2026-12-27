@@ -8,6 +8,7 @@ struct RestaurantsView: View {
     @State private var showDiscover = false
     /// Restaurant landing links staged by MainTabView (IOS-AUDIT-FEAT-043).
     @State private var deepLink = DeepLinkHandler.shared
+    @State private var network = NetworkMonitor.shared
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -26,8 +27,17 @@ struct RestaurantsView: View {
 
                         // Stale-data error note (we have data but a refresh failed).
                         if let error = viewModel.errorMessage, !viewModel.restaurants.isEmpty {
-                            errorBanner(viewModel.lastFetchFailed ? "Couldn't update - showing earlier results" : error)
+                            errorBanner(viewModel.lastFetchFailed ? Self.couldNotUpdateText : error)
                         }
+
+                        listNotes
+
+                        RestaurantDishMatches(
+                            matches: viewModel.dishes(at: .now),
+                            failed: viewModel.dishSearchFailed,
+                            now: .now,
+                            onRetry: { viewModel.retryDishSearch() }
+                        )
 
                         // A search with no exact hits shows close matches
                         // (IOS-DD-RESTAURANTS-13).
@@ -39,7 +49,9 @@ struct RestaurantsView: View {
                         }
 
                         // Content
-                        if viewModel.isLoading {
+                        // A change still being fetched over an empty list is
+                        // not "no restaurants" yet.
+                        if viewModel.isLoading || (viewModel.isRefiltering && viewModel.restaurants.isEmpty) {
                             ForEach(0..<4, id: \.self) { _ in
                                 RestaurantCardSkeleton()
                             }
@@ -116,6 +128,9 @@ struct RestaurantsView: View {
                                         .padding()
                                 }
                             }
+                            // The rows are the previous filters' results.
+                            .opacity(viewModel.isRefiltering ? 0.5 : 1)
+                            .animation(.easeInOut(duration: 0.15), value: viewModel.isRefiltering)
                             // A readable column on iPad (IOS-DD-RESTAURANTS-12).
                             .frame(maxWidth: 720)
                             .frame(maxWidth: .infinity)
@@ -151,7 +166,7 @@ struct RestaurantsView: View {
                     UINotificationFeedbackGenerator().notificationOccurred(.error)
                 }
             }
-            .reloadOnReconnect(if: viewModel.restaurants.isEmpty) { _ = await viewModel.refresh() }
+            .reloadOnReconnect(if: viewModel.needsReloadOnReconnect) { await viewModel.reloadAfterReconnect() }
             .navigationTitle("Dining")
             .searchable(
                 text: $viewModel.searchText,
@@ -180,7 +195,7 @@ struct RestaurantsView: View {
             }
             .fullScreenCover(isPresented: $showDiscover) {
                 DiscoverView(
-                    initialFilter: discoverFilterFromRestaurants(),
+                    initialFilter: viewModel.discoverFilter,
                     initialMode: .restaurants,
                     lockMode: viewModel.activeFilterCount > 0,
                     onClose: { showDiscover = false }
@@ -195,6 +210,7 @@ struct RestaurantsView: View {
                 applyPendingLink()
                 await viewModel.loadInitialData()
             }
+            .modifier(DiningUpdates(viewModel: viewModel))
             .onChange(of: deepLink.pendingRestaurantLink) { _, _ in
                 applyPendingLink()
             }
@@ -224,16 +240,6 @@ struct RestaurantsView: View {
     private func applyPendingLink() {
         guard let link = deepLink.consumeRestaurantLink() else { return }
         viewModel.applyLink(link)
-    }
-
-    private func discoverFilterFromRestaurants() -> DiscoverFilterContext {
-        var f = DiscoverFilterContext()
-        f.cuisines = Array(viewModel.selectedCuisines)
-        f.locations = Array(viewModel.selectedLocations)
-        f.priceRanges = Array(viewModel.selectedPriceRanges)
-        f.minRating = viewModel.minRating
-        f.openNow = viewModel.showOpenNowOnly
-        return f
     }
 
     // MARK: - Filter Entry Point (IOS-AUDIT-UX-007)
@@ -301,7 +307,7 @@ struct RestaurantsView: View {
     private var activeChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                Text(viewModel.resultCountText)
+                Text(viewModel.isRefiltering ? "Updating..." : viewModel.resultCountText)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
 
@@ -311,18 +317,18 @@ struct RestaurantsView: View {
                     }
                 }
                 if viewModel.newOpeningsOnly {
-                    FilterChipView(text: "New & coming soon", icon: "sparkles", tint: .orange) {
+                    FilterChipView(text: RestaurantFilterLabel.newOpenings, icon: "sparkles", tint: .orange) {
                         viewModel.newOpeningsOnly = false
                     }
                 }
                 // Only sponsored rows are featured now (IOS-DD-RESTAURANTS-08).
                 if viewModel.featuredOnly {
-                    FilterChipView(text: "Sponsored", icon: "megaphone", tint: .orange) {
+                    FilterChipView(text: RestaurantFilterLabel.sponsored, icon: "megaphone", tint: .orange) {
                         viewModel.featuredOnly = false
                     }
                 }
                 if viewModel.minRating > 0 {
-                    FilterChipView(text: ratingLabel(viewModel.minRating), icon: "star.fill", tint: .yellow) {
+                    FilterChipView(text: RestaurantFilterLabel.rating(viewModel.minRating), icon: "star.fill", tint: .yellow) {
                         viewModel.minRating = 0
                     }
                 }
@@ -342,7 +348,7 @@ struct RestaurantsView: View {
                     }
                 }
                 ForEach(Array(viewModel.selectedDietary).sorted(), id: \.self) { diet in
-                    FilterChipView(text: diet.capitalized, icon: "leaf.fill") {
+                    FilterChipView(text: RestaurantFilterLabel.dietary(diet), icon: "leaf.fill") {
                         viewModel.selectedDietary.remove(diet)
                     }
                 }
@@ -359,10 +365,57 @@ struct RestaurantsView: View {
         }
     }
 
-    private func ratingLabel(_ r: Double) -> String {
-        r.truncatingRemainder(dividingBy: 1) == 0
-            ? "\(Int(r))★+"
-            : String(format: "%.1f★+", r)
+    // MARK: - Notes above the list
+
+    static let couldNotUpdateText = "Couldn't update. Showing earlier results."
+
+    /// How old the rows are, whether they are changing, and anything the
+    /// chosen filter or sort cannot promise.
+    @ViewBuilder
+    private var listNotes: some View {
+        if viewModel.servedFromStaleCache, let saved = viewModel.savedCopyDate {
+            note(RestaurantsViewModel.savedCopyText(savedAt: saved, now: .now),
+                 icon: network.isConnected ? "clock.arrow.circlepath" : "wifi.slash")
+        }
+        if viewModel.isFindingLocation {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Finding you...")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+        } else if viewModel.activeFilterCount == 0, !viewModel.restaurants.isEmpty,
+                  viewModel.isRefiltering || viewModel.sortBy == .nearest {
+            // The chip row that carries the count is hidden with no filters.
+            note(viewModel.isRefiltering ? "Updating..." : viewModel.resultCountText, icon: nil)
+        }
+        if let notice = viewModel.locationNotice {
+            VStack(alignment: .leading, spacing: 0) {
+                note(notice, icon: "location.slash")
+                Button("Choose an area") { viewModel.isAreaFilterPresented = true }
+                    .font(.subheadline.weight(.semibold))
+                    .minHitTarget()
+            }
+        }
+        if viewModel.showOpenNowOnly, let holiday = HoursTrust.openNowNotice(at: .now) {
+            note(holiday, icon: "calendar.badge.exclamationmark")
+        }
+    }
+
+    private func note(_ text: String, icon: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let icon {
+                Image(systemName: icon)
+                    .accessibilityHidden(true)
+            }
+            Text(text)
+            Spacer(minLength: 0)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Error Banner
@@ -393,6 +446,36 @@ struct RestaurantsView: View {
         let position = index + 1
         guard position >= AdConfig.inFeedFirstSlot else { return false }
         return (position - AdConfig.inFeedFirstSlot) % AdConfig.inFeedInterval == 0
+    }
+}
+
+// MARK: - Location and announcements
+
+/// Takes a fix for the card distances and tells VoiceOver when a filter
+/// change has landed. Apart from the body so that stays quick to type-check.
+private struct DiningUpdates: ViewModifier {
+    let viewModel: RestaurantsViewModel
+
+    func body(content: Content) -> some View {
+        content
+            // Only with permission already given, so opening Dining never
+            // prompts. Card distances used to depend on which other tab had
+            // been opened first.
+            .task {
+                let location = LocationService.shared
+                if LocationService.isAuthorized(location.authorizationStatus) {
+                    _ = try? await location.getCurrentLocation()
+                }
+            }
+            .onChange(of: viewModel.isRefiltering) { was, isRefiltering in
+                guard was, !isRefiltering else { return }
+                AccessibilityNotification.Announcement(
+                    viewModel.lastFetchFailed ? RestaurantsView.couldNotUpdateText : viewModel.resultCountText
+                ).post()
+            }
+            .onChange(of: viewModel.locationNotice) { _, notice in
+                if let notice { AccessibilityNotification.Announcement(notice).post() }
+            }
     }
 }
 

@@ -49,7 +49,7 @@ final class RestaurantDetailViewModel {
         if !location.isEmpty { text += " - \(location)" }
         if let rating = restaurant.rating { text += " \u{2B50} \(String(format: "%.1f", rating))" }
         if restaurant.lifecycle == .open || restaurant.lifecycle == .newlyOpened,
-           let line = restaurant.openStatus().line {
+           let line = restaurant.hoursLine() {
             text += "\n\(line)"
         }
         text += "\n\nFound on Des Moines Insider"

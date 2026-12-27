@@ -38,6 +38,15 @@ actor RestaurantsService {
         /// Lifecycle `status` values, e.g. the "New & coming soon" preset
         /// (IOS-DD-RESTAURANTS-07). Forces the table path.
         var statuses: [String]?
+        /// Where the Nearest sort measures from. One coordinate per list, so
+        /// every page is ordered from the same point.
+        var origin: Origin?
+    }
+
+    /// A point to measure from. Never logged or cached.
+    struct Origin: Equatable, Sendable {
+        let latitude: Double
+        let longitude: Double
     }
 
     struct RestaurantsResponse {
@@ -53,6 +62,12 @@ actor RestaurantsService {
     }
 
     private func _fetchRestaurants(query: RestaurantsQuery) async throws -> RestaurantsResponse {
+        // A missing function here is the caller's to handle: there is no
+        // table query that orders by distance.
+        if query.sortBy == .nearest, let origin = query.origin {
+            return try await _fetchRestaurantsNearest(query: query, origin: origin)
+        }
+
         // Default popularity sort goes through the rotation RPC so the same
         // ~20 restaurants don't appear at the top every visit. Other sorts
         // were picked explicitly by the user, keep them deterministic.
@@ -61,23 +76,92 @@ actor RestaurantsService {
         // (IOS-DD-RESTAURANTS-03). `try?` used to swallow every error, so a
         // timeout was answered by a second, differently ordered query.
         if Self.usesRotationRPC(query) {
-            do {
-                return try await _fetchRestaurantsRotated(query: query)
-            } catch let error where Self.isMissingFunctionError(error) {
-                // The migration has not deployed: fall through.
+            return try await Self.orWhenFunctionIsMissing {
+                try await _fetchRestaurantsRotated(query: query)
+            } fallback: {
+                try await _fetchRestaurantsFromTable(query: query)
             }
         }
+        // A search on the default sort is ranked by how well it matches, not
+        // by popularity.
+        if let ts = Self.relevanceSearch(for: query) {
+            return try await Self.orWhenFunctionIsMissing {
+                try await _fetchRestaurantsByRelevance(query: query, tsQuery: ts.query, websearch: ts.websearch)
+            } fallback: {
+                try await _fetchRestaurantsFromTable(query: query)
+            }
+        }
+        return try await _fetchRestaurantsFromTable(query: query)
+    }
 
-        let client = try db()
+    /// Runs `fallback` only when the migration behind `rpc` has not deployed.
+    /// Every other error is thrown.
+    static func orWhenFunctionIsMissing<T>(
+        _ rpc: () async throws -> T,
+        fallback: () async throws -> T
+    ) async throws -> T {
+        do {
+            return try await rpc()
+        } catch let error where isMissingFunctionError(error) {
+            return try await fallback()
+        }
+    }
+
+    private func _fetchRestaurantsFromTable(query: RestaurantsQuery) async throws -> RestaurantsResponse {
         // Hide rows merged into a duplicate (WEB-AUTO-005), as the web does.
-        var request = client
+        let base = try db()
             .from("restaurants")
             .select("*", head: false, count: .exact)
             .neq("is_merged", value: true)
+        var ordered: PostgrestTransformBuilder = Self.applyFilters(to: base, query: query, includeSearch: true)
+        for key in Self.sortKeys(for: query) {
+            ordered = ordered.order(key.column, ascending: key.ascending)
+        }
+        return try await Self.page(ordered, query: query)
+    }
+
+    private struct RelevanceParams: Encodable {
+        let search_query: String
+        let use_websearch: Bool
+    }
+
+    /// Best match first (20261121000170). The function orders the rows, so
+    /// nothing here adds an ORDER BY.
+    private func _fetchRestaurantsByRelevance(query: RestaurantsQuery, tsQuery: String, websearch: Bool) async throws -> RestaurantsResponse {
+        let base = try db()
+            .rpc("search_restaurants_by_relevance", params: RelevanceParams(search_query: tsQuery, use_websearch: websearch), count: .exact)
+            .neq("is_merged", value: true)
+        return try await Self.page(Self.applyFilters(to: base, query: query, includeSearch: false), query: query)
+    }
+
+    /// `restaurants_within_radius_v2` clamps to these.
+    static let nearestRadiusMiles: Double = 50
+    static let nearestLimit = 200
+
+    /// Nearest first, among the `nearestLimit` closest places. The function
+    /// excludes merged and permanently closed rows and orders by distance.
+    private func _fetchRestaurantsNearest(query: RestaurantsQuery, origin: Origin) async throws -> RestaurantsResponse {
+        let params = NearbyParams(
+            center_lat: origin.latitude,
+            center_lng: origin.longitude,
+            radius_miles: Self.nearestRadiusMiles,
+            limit_count: Self.nearestLimit
+        )
+        let base = try db().rpc("restaurants_within_radius_v2", params: params, count: .exact)
+        return try await Self.page(Self.applyFilters(to: base, query: query, includeSearch: true), query: query)
+    }
+
+    /// The user's filters, on the table or on a function returning its rows.
+    private static func applyFilters(
+        to base: PostgrestFilterBuilder,
+        query: RestaurantsQuery,
+        includeSearch: Bool
+    ) -> PostgrestFilterBuilder {
+        var request = base
 
         // Prefix full-text search, so "harb" finds Harbinger; quotes or OR go
         // to websearch (IOS-DD-RESTAURANTS-03).
-        if let search = query.searchText, let ts = Self.prefixTsQuery(search) {
+        if includeSearch, let search = query.searchText, let ts = prefixTsQuery(search) {
             request = request.textSearch("search_vector", query: ts.query, config: "english", type: ts.websearch ? .websearch : nil)
         }
 
@@ -94,7 +178,7 @@ actor RestaurantsService {
         // Location filter: values that are not a LocationArea (a stored
         // address from an older build) keep the exact match. Areas are an
         // or-group below (IOS-DD-RESTAURANTS-05).
-        let legacyLocations = Self.splitLocations(query.locations).legacy
+        let legacyLocations = splitLocations(query.locations).legacy
         if !legacyLocations.isEmpty {
             request = request.in("location", values: legacyLocations)
         }
@@ -114,80 +198,19 @@ actor RestaurantsService {
             request = request.in("status", values: statuses)
         }
 
-        // Dietary and area or-groups, nested into ONE `or=` param.
-        if let combined = EventsService.combineOrGroups(Self.orGroups(for: query)) {
+        // Dietary, area and not-closed or-groups, nested into ONE `or=` param.
+        if let combined = EventsService.combineOrGroups(orGroups(for: query)) {
             request = request.or(combined)
         }
+        return request
+    }
 
-        // Sorting + Pagination + Execute
-        let offset = query.offset
-        let limit = query.limit
-        let data: Data
-        let count: Int?
-
-        if let statuses = query.statuses, !statuses.isEmpty, query.sortBy == .popularity {
-            // Openings under the default sort: latest opening_date first,
-            // nulls last (NewRestaurants.tsx). A sort the user picked from
-            // the menu still applies below.
-            let r = try await request
-                .order("opening_date", ascending: false)
-                .order("created_at", ascending: false)
-                .order("id", ascending: true)
-                .range(from: offset, to: offset + limit - 1)
-                .execute()
-            data = r.data; count = r.count
-        } else {
-            switch query.sortBy {
-            case .popularity:
-                let r = try await request
-                    .order("popularity_score", ascending: false)
-                    .order("is_featured", ascending: false)
-                    .order("created_at", ascending: false)
-                    .range(from: offset, to: offset + limit - 1)
-                    .execute()
-                data = r.data; count = r.count
-            case .rating:
-                let r = try await request
-                    .order("rating", ascending: false)
-                    .order("popularity_score", ascending: false)
-                    .range(from: offset, to: offset + limit - 1)
-                    .execute()
-                data = r.data; count = r.count
-            case .newest:
-                let r = try await request
-                    .order("created_at", ascending: false)
-                    .range(from: offset, to: offset + limit - 1)
-                    .execute()
-                data = r.data; count = r.count
-            case .alphabetical:
-                let r = try await request
-                    .order("name", ascending: true)
-                    .range(from: offset, to: offset + limit - 1)
-                    .execute()
-                data = r.data; count = r.count
-            case .priceLow:
-                let r = try await request
-                    .order("price_range", ascending: true)
-                    .order("popularity_score", ascending: false)
-                    .range(from: offset, to: offset + limit - 1)
-                    .execute()
-                data = r.data; count = r.count
-            case .priceHigh:
-                let r = try await request
-                    .order("price_range", ascending: false)
-                    .order("popularity_score", ascending: false)
-                    .range(from: offset, to: offset + limit - 1)
-                    .execute()
-                data = r.data; count = r.count
-            }
-        }
-
-        var restaurants = try JSONDecoder().decode([Restaurant].self, from: data)
-        if query.sortBy == .popularity && (query.statuses ?? []).isEmpty {
-            restaurants = Self.deprioritizeUnvisitable(restaurants)
-        }
-        let total = count ?? restaurants.count
-
+    private static func page(_ request: PostgrestTransformBuilder, query: RestaurantsQuery) async throws -> RestaurantsResponse {
+        let response = try await request
+            .range(from: query.offset, to: query.offset + query.limit - 1)
+            .execute()
+        let restaurants = arrangeForVisiting(try JSONDecoder().decode([Restaurant].self, from: response.data), query: query)
+        let total = response.count ?? restaurants.count
         return RestaurantsResponse(
             restaurants: restaurants,
             totalCount: total,
@@ -219,12 +242,69 @@ actor RestaurantsService {
         return (areas, legacy)
     }
 
-    /// The or-groups the table path sends: dietary, then areas.
+    private static func hasSearch(_ q: RestaurantsQuery) -> Bool {
+        !(q.searchText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    /// The tsquery when this list should come back best match first: a search
+    /// on the default sort with no lifecycle filter. A sort the user picked
+    /// still wins.
+    static func relevanceSearch(for q: RestaurantsQuery) -> (query: String, websearch: Bool)? {
+        guard q.sortBy == .popularity, (q.statuses ?? []).isEmpty, hasSearch(q), let search = q.searchText else { return nil }
+        return prefixTsQuery(search)
+    }
+
+    struct SortKey: Equatable {
+        let column: String
+        let ascending: Bool
+    }
+
+    /// The table path's ORDER BY. Every list ends on `id`, so offset paging
+    /// over equal ratings, prices or dates is stable; without it a tie could
+    /// land on two pages, or on none.
+    static func sortKeys(for q: RestaurantsQuery) -> [SortKey] {
+        func desc(_ c: String) -> SortKey { SortKey(column: c, ascending: false) }
+        func asc(_ c: String) -> SortKey { SortKey(column: c, ascending: true) }
+        let keys: [SortKey]
+        switch q.sortBy {
+        case .popularity where !(q.statuses ?? []).isEmpty:
+            // Openings under the default sort: latest opening_date first,
+            // nulls last (NewRestaurants.tsx).
+            keys = [desc("opening_date"), desc("created_at")]
+        case .popularity where hasSearch(q):
+            // Stands in for the relevance function where it is missing.
+            keys = [asc("name")]
+        case .popularity, .nearest:
+            // Nearest reaches the table only without a coordinate.
+            keys = [desc("popularity_score"), desc("is_featured"), desc("created_at")]
+        case .rating:
+            keys = [desc("rating"), desc("popularity_score")]
+        case .newest:
+            keys = [desc("created_at")]
+        case .alphabetical:
+            keys = [asc("name")]
+        case .priceLow:
+            keys = [asc("price_range"), desc("popularity_score")]
+        case .priceHigh:
+            keys = [desc("price_range"), desc("popularity_score")]
+        }
+        return keys + [asc("id")]
+    }
+
+    /// Closed for good, by the curated status and by Google. Sent on every
+    /// browse; a search by name still finds a closed place, as on the web.
+    static let notClosedGroups = [
+        "status.is.null,status.not.in.(closed,permanently_closed,closed_permanently)",
+        "business_status.is.null,business_status.neq.CLOSED_PERMANENTLY",
+    ]
+
+    /// The or-groups the filters send: dietary, areas, then not-closed.
     static func orGroups(for q: RestaurantsQuery) -> [String] {
         var groups: [String] = []
         if let dietary = dietaryOrGroup(q.dietary ?? []) { groups.append(dietary) }
         let areas = splitLocations(q.locations).areas
-        if !areas.isEmpty { groups.append(areas.map(\.filterClause).joined(separator: ",")) }
+        if !areas.isEmpty { groups.append(areas.map(\.restaurantFilterClause).joined(separator: ",")) }
+        if !hasSearch(q) { groups += notClosedGroups }
         return groups
     }
 
@@ -280,30 +360,46 @@ actor RestaurantsService {
     /// EventDetailViewModel.isNotFound, so a test can throw its own error
     /// with a `code`.
     static func isMissingFunctionError(_ error: Error) -> Bool {
-        let code: String?
-        if let postgrest = error as? PostgrestError {
-            code = postgrest.code
-        } else {
-            code = Mirror(reflecting: error).children.first { $0.label == "code" }?.value as? String
-        }
+        let code = serverError(error).code
         return code == "PGRST202" || code == "42883"
+    }
+
+    /// The code and message PostgREST sent, or nils for any other error.
+    static func serverError(_ error: Error) -> (code: String?, message: String?) {
+        if let postgrest = error as? PostgrestError {
+            return (postgrest.code, postgrest.message)
+        }
+        let fields = Mirror(reflecting: error).children
+        func field(_ name: String) -> String? { fields.first { $0.label == name }?.value as? String }
+        return (field("code"), field("message"))
     }
 
     /// Not-yet-open and closed venues sink below the ones you can visit,
     /// order kept within each band (deprioritizeUnvisitable on the web, which
     /// 20260930000001 would do server-side but has not been applied).
-    static func deprioritizeUnvisitable(_ rows: [Restaurant]) -> [Restaurant] {
+    /// With `closedOnly`, an upcoming place keeps its spot, so it is not moved
+    /// out of an A-Z or a rating list.
+    static func deprioritizeUnvisitable(_ rows: [Restaurant], closedOnly: Bool = false) -> [Restaurant] {
         var visitable: [Restaurant] = []
         var upcoming: [Restaurant] = []
         var closed: [Restaurant] = []
         for row in rows {
             switch row.lifecycle {
             case .open, .newlyOpened: visitable.append(row)
-            case .openingSoon: upcoming.append(row)
+            case .openingSoon:
+                if closedOnly { visitable.append(row) } else { upcoming.append(row) }
             case .closedPermanently, .closedTemporarily: closed.append(row)
             }
         }
         return visitable + upcoming + closed
+    }
+
+    /// Sinks what you cannot visit within a page. Not for a lifecycle list,
+    /// which asked for those rows, nor for a relevance search, where the best
+    /// match stays first even when it has closed.
+    static func arrangeForVisiting(_ rows: [Restaurant], query: RestaurantsQuery) -> [Restaurant] {
+        guard (query.statuses ?? []).isEmpty, relevanceSearch(for: query) == nil else { return rows }
+        return deprioritizeUnvisitable(rows, closedOnly: query.sortBy != .popularity)
     }
 
     // MARK: - Rotated Popularity Listing
@@ -489,6 +585,42 @@ actor RestaurantsService {
         return restaurants
     }
 
+    // MARK: - Dish Search
+
+    private struct DishParams: Encodable {
+        let p_query: String
+        let p_limit: Int
+    }
+
+    /// Places with a captured menu that lists the dish. Throws a
+    /// missing-function error (see isMissingFunctionError) on a backend
+    /// without `search_dishes`; the caller hides the section.
+    func searchDishes(query: String, limit: Int) async throws -> [DishMatch] {
+        try await withRetry { [self] in
+            let rows: [DishMatch.Lossy] = try await db()
+                .rpc("search_dishes", params: DishParams(p_query: query, p_limit: limit))
+                .execute()
+                .value
+            return rows.compactMap(\.match)
+        }
+    }
+
+    // MARK: - Report Closed
+
+    private struct ClosureReportParams: Encodable {
+        let p_restaurant_id: String
+        let p_note: String?
+    }
+
+    /// Tells the team a place has closed (20261121000030). Nothing on the
+    /// listing changes until a person checks. Not retried: a report that
+    /// landed and then timed out would be refused as a duplicate.
+    func reportClosed(restaurantId: String, note: String?) async throws {
+        _ = try await db()
+            .rpc("report_restaurant_closed", params: ClosureReportParams(p_restaurant_id: restaurantId, p_note: note))
+            .execute()
+    }
+
     // MARK: - Cuisine List
 
     /// Distinct cuisines for the filter chips.
@@ -553,9 +685,17 @@ extension RestaurantsService: RestaurantSearchProviding {}
 /// stays as it is.
 protocol RestaurantFeedProviding: RestaurantSearchProviding {
     func fetchAvailableCuisines() async throws -> [String]
+    func searchDishes(query: String, limit: Int) async throws -> [DishMatch]
 }
 
 extension RestaurantsService: RestaurantFeedProviding {}
+
+/// What the "Has this place closed?" sheet needs.
+protocol RestaurantClosureReporting: Sendable {
+    func reportClosed(restaurantId: String, note: String?) async throws
+}
+
+extension RestaurantsService: RestaurantClosureReporting {}
 
 /// What RestaurantDetailViewModel needs (IOS-DD-RESTAURANTS-09).
 protocol RestaurantDetailProviding: Sendable {

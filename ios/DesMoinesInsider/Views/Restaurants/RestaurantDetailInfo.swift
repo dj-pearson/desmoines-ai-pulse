@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Info section: rating, open status, price, address, distance, and description.
+/// Info section: rating, open status, price, address and distance. The text
+/// is RestaurantDetailAbout.
 ///
 /// Phone, website and directions moved to RestaurantDetailActions; they were
 /// shown twice (IOS-DD-RESTAURANTS-10). The Status row that printed
@@ -8,18 +9,14 @@ import SwiftUI
 /// RestaurantDetailView (IOS-DD-RESTAURANTS-06).
 struct RestaurantDetailInfo: View {
     let restaurant: Restaurant
-
-    @State private var aboutExpanded = false
-
-    /// Above this the About text is clamped with a More button.
-    private static let aboutClampLength = 240
+    var now: Date = .now
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Rating & Price
-            HStack(spacing: 16) {
+            HStack(alignment: .top, spacing: 16) {
                 if let rating = restaurant.rating {
-                    HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 2) {
                             ForEach(1...5, id: \.self) { star in
                                 Image(systemName: Double(star) <= rating ? "star.fill" : (Double(star) - 0.5 <= rating ? "star.leadinghalf.filled" : "star"))
@@ -29,11 +26,20 @@ struct RestaurantDetailInfo: View {
                             }
                         }
                         .accessibilityHidden(true)
-                        Text(String(format: "%.1f", rating))
-                            .font(.subheadline.weight(.semibold))
+                        // Whose rating, from how many, and as of when: 4.8
+                        // from 3 reviews is not 4.8 from 900.
+                        if let source = restaurant.ratingSourceText {
+                            Text(source)
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        if let checked = restaurant.ratingCheckedText {
+                            Text(checked)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Rated \(String(format: "%.1f", rating)) out of 5")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(ratingAccessibilityLabel(rating))
                 }
 
                 if let price = restaurant.priceRange, !price.isEmpty {
@@ -56,18 +62,29 @@ struct RestaurantDetailInfo: View {
             }
 
             // Open status from hours_json, when known and the place is open
-            // for business (the banner covers the rest).
+            // for business (the banner covers the rest). On a holiday an
+            // "open" is only the usual hours, so it says that, in a neutral
+            // colour.
             if restaurant.lifecycle == .open || restaurant.lifecycle == .newlyOpened,
-               let line = restaurant.openStatus().line {
-                HStack(spacing: 10) {
-                    Image(systemName: restaurant.openStatus().isOpen ? "clock.badge.checkmark" : "clock.badge.xmark")
+               let line = restaurant.detailHoursLine(at: now) {
+                let style = hoursStyle
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: style.icon)
                         .font(.title3)
-                        .foregroundStyle(restaurant.openStatus().isOpen ? .green : .red)
+                        .foregroundStyle(style.tint)
                         .frame(width: 28)
                         .accessibilityHidden(true)
-                    Text(line)
-                        .font(.subheadline.weight(.medium))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(line)
+                            .font(.subheadline.weight(.medium))
+                        if let trust = HoursTrust.trustLine(hours: restaurant.hoursJson, at: now) {
+                            Text(trust)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
+                .accessibilityElement(children: .combine)
             }
 
             Divider()
@@ -120,32 +137,22 @@ struct RestaurantDetailInfo: View {
             }
         }
         .padding()
+    }
 
-        // Description
-        if !restaurant.displayDescription.isEmpty {
-            let isLong = restaurant.displayDescription.count > Self.aboutClampLength
-            VStack(alignment: .leading, spacing: 10) {
-                Text("About")
-                    .font(.title3.bold())
-                    .accessibilityAddTraits(.isHeader)
+    private var hoursStyle: (icon: String, tint: Color) {
+        if restaurant.unconfirmedHoliday(at: now) != nil { return ("clock", .secondary) }
+        return restaurant.openStatus(at: now).isOpen
+            ? ("clock.badge.checkmark", .green)
+            : ("clock.badge.xmark", .red)
+    }
 
-                Text(restaurant.displayDescription)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .lineSpacing(4)
-                    .lineLimit(isLong && !aboutExpanded ? 4 : nil)
-
-                if isLong {
-                    Button(aboutExpanded ? "Less" : "More") {
-                        withAnimation(.easeInOut(duration: 0.2)) { aboutExpanded.toggle() }
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityLabel(aboutExpanded ? "Show less" : "Read more about \(restaurant.name)")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+    private func ratingAccessibilityLabel(_ rating: Double) -> String {
+        var label = "Rated \(String(format: "%.1f", rating)) out of 5 on Google"
+        if let count = restaurant.googleReviewCount, count > 0 {
+            label += ", \(count) review\(count == 1 ? "" : "s")"
         }
+        if let checked = restaurant.ratingCheckedText { label += ", \(checked)" }
+        return label
     }
 }
 

@@ -222,4 +222,28 @@ final class QueryCacheTests: XCTestCase {
         let back: [String]? = await cache.get(key)
         XCTAssertEqual(back, ["newer"], "A stale legacy file must not overwrite a newer hashed entry")
     }
+
+    // MARK: - Write time
+
+    func testADatedReadReturnsWhenTheEntryWasWritten() async throws {
+        let before = Date()
+        await cache.set("dated", value: ["row"], ttl: 300)
+        let after = Date()
+        let dated: QueryCache.Dated<[String]>? = await cache.getDated("dated")
+        let entry = try XCTUnwrap(dated)
+        XCTAssertEqual(entry.value, ["row"])
+        XCTAssertGreaterThanOrEqual(entry.writtenAt.timeIntervalSince(before), -0.01)
+        XCTAssertLessThanOrEqual(entry.writtenAt.timeIntervalSince(after), 0.01)
+    }
+
+    func testAnEntryFromABuildWithNoWriteTimeStillDecodes() async throws {
+        await cache.set("old", value: ["row"], ttl: 300)
+        let file = await cache.cacheDirectoryForTesting().appendingPathComponent(QueryCache.hashedFilename(for: "old"))
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        XCTAssertNotNil(json.removeValue(forKey: "writtenAt"))
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+
+        let dated: QueryCache.Dated<[String]>? = await cache.getDated("old")
+        XCTAssertEqual(try XCTUnwrap(dated).value, ["row"])
+    }
 }

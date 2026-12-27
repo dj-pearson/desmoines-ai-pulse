@@ -18,6 +18,21 @@ final class RestaurantsViewModel {
     private(set) var errorMessage: String?
     private(set) var availableCuisines: [String] = []
 
+    /// Whether the cuisine list can be offered. A failed fetch used to leave
+    /// an empty list, which reads as "there are no cuisines".
+    enum CuisineState: Equatable { case loading, loaded, failed }
+    private(set) var cuisineState: CuisineState = .loading
+
+    /// A filter change is waiting or fetching while the previous results are
+    /// still on screen (as on EventsViewModel). Distinct from isLoading, which
+    /// means there is nothing to show yet.
+    private(set) var isRefiltering = false
+    /// The rows are the on-disk copy shown because the phone is offline, and
+    /// no live fetch has replaced them.
+    private(set) var servedFromStaleCache = false
+    /// When that copy was saved.
+    private(set) var savedCopyDate: Date?
+
     /// The last reset failed while older rows were on screen, so what is shown
     /// may not match the chips (IOS-DD-RESTAURANTS-02).
     private(set) var lastFetchFailed = false
@@ -37,7 +52,11 @@ final class RestaurantsViewModel {
     // the preset themselves.
 
     var searchText = "" {
-        didSet { if oldValue != searchText { resetAndFetch() } }
+        didSet {
+            guard oldValue != searchText else { return }
+            scheduleDishSearch(delay: Self.dishSearchPause)
+            resetAndFetch()
+        }
     }
     var selectedCuisines: Set<String> = [] {
         didSet { filterChanged(oldValue != selectedCuisines) }
@@ -67,7 +86,15 @@ final class RestaurantsViewModel {
         didSet { filterChanged(oldValue != newOpeningsOnly) }
     }
     var sortBy: RestaurantSortOption = .popularity {
-        didSet { if oldValue != sortBy { resetAndFetch() } }
+        didSet {
+            guard oldValue != sortBy else { return }
+            if sortBy == .nearest {
+                startNearest(insteadOf: oldValue)
+            } else {
+                stopNearest()
+                resetAndFetch()
+            }
+        }
     }
     /// Time-dependent, so client-side; see `continueOpenNowFillIfNeeded`.
     var showOpenNowOnly = false {
@@ -125,32 +152,69 @@ final class RestaurantsViewModel {
 
     private let service: RestaurantFeedProviding
     private let cache = QueryCache.shared
+    private let isOnline: @MainActor () -> Bool
+    private let locate: @MainActor () async throws -> RestaurantsService.Origin
 
-    init(service: RestaurantFeedProviding = RestaurantsService.shared) {
+    /// `isOnline` and `locate` default to the phone's own; a test passes its
+    /// own so it can go offline or refuse a location.
+    init(
+        service: RestaurantFeedProviding = RestaurantsService.shared,
+        isOnline: @escaping @MainActor () -> Bool = { NetworkMonitor.shared.isConnected },
+        locate: @escaping @MainActor () async throws -> RestaurantsService.Origin = {
+            try await RestaurantsViewModel.deviceOrigin()
+        }
+    ) {
         self.service = service
+        self.isOnline = isOnline
+        self.locate = locate
     }
 
     // MARK: - Load
 
     func loadInitialData() async {
-        guard restaurants.isEmpty else { return }
-
-        // Serve cached data immediately for instant cold start
-        let isOffline = !NetworkMonitor.shared.isConnected
-
-        if let cacheKey = restaurantsCacheKey(),
-           let cached: [Restaurant] = await cache.get(cacheKey, allowStale: isOffline) {
-            allRestaurants = cached
-            firstPageIds = Set(cached.map(\.id))
-            restaurants = Self.applyClientSide(to: cached, openNow: showOpenNowOnly)
-            isLoading = false
+        guard restaurants.isEmpty || (servedFromStaleCache && isOnline()) else {
+            // The list is fine; a cuisine list that failed gets another try
+            // each time the screen appears.
+            if cuisineState != .loaded { await loadCuisines() }
+            return
         }
 
-        if isOffline && !restaurants.isEmpty { return }
+        // Serve cached data immediately for instant cold start
+        if restaurants.isEmpty {
+            await showSavedCopy(allowStale: !isOnline())
+            // Cuisines too: the saved list still fills the filter offline.
+            if !isOnline(), !restaurants.isEmpty {
+                servedFromStaleCache = true
+                await loadCuisines()
+                return
+            }
+        }
 
         async let restaurantsTask: () = fetchRestaurants(reset: true)
         async let cuisinesTask: () = loadCuisines()
         _ = await (restaurantsTask, cuisinesTask)
+
+        // The network monitor reports "connected" until its first reading, so
+        // a launch with no signal gets here. Fall back to the saved copy.
+        if errorMessage != nil, !isRefiltering, !servedFromStaleCache {
+            if restaurants.isEmpty { await showSavedCopy(allowStale: true) }
+            if !restaurants.isEmpty, savedCopyDate != nil {
+                servedFromStaleCache = true
+                lastFetchFailed = true
+            }
+        }
+    }
+
+    /// Puts the cached first page on screen, if there is one.
+    private func showSavedCopy(allowStale: Bool) async {
+        guard let cacheKey = restaurantsCacheKey(),
+              let cached: QueryCache.Dated<[Restaurant]> = await cache.getDated(cacheKey, allowStale: allowStale),
+              !cached.value.isEmpty else { return }
+        allRestaurants = cached.value
+        firstPageIds = Set(cached.value.map(\.id))
+        restaurants = Self.applyClientSide(to: cached.value, openNow: showOpenNowOnly)
+        savedCopyDate = cached.writtenAt
+        isLoading = false
     }
 
     /// Returns whether the refresh succeeded, for the pull-to-refresh haptic.
@@ -158,8 +222,53 @@ final class RestaurantsViewModel {
     func refresh() async -> Bool {
         // A pending debounced fetch would land after this one and replace it.
         fetchTask?.cancel()
-        await fetchRestaurants(reset: true)
+        // Pulling to refresh starts a new list, so it measures from where the
+        // phone is now. Without a new fix the old point stands.
+        if sortBy == .nearest, nearestOrigin != nil, let fresh = try? await locate(), sortBy == .nearest {
+            nearestOrigin = fresh
+        }
+        async let restaurantsTask: () = fetchRestaurants(reset: true)
+        async let cuisinesTask: () = loadCuisinesIfNeeded()
+        _ = await (restaurantsTask, cuisinesTask)
         return errorMessage == nil
+    }
+
+    /// Whether coming back online should reload: nothing on screen, a saved
+    /// copy, rows that do not match the filters, or no cuisine list.
+    var needsReloadOnReconnect: Bool {
+        listNeedsReload || cuisineState != .loaded
+    }
+
+    private var listNeedsReload: Bool {
+        restaurants.isEmpty || servedFromStaleCache || lastFetchFailed
+    }
+
+    /// Reloads what failed. A good list keeps its place when only the
+    /// cuisines are missing.
+    func reloadAfterReconnect() async {
+        if listNeedsReload {
+            await refresh()
+        } else {
+            await loadCuisinesIfNeeded()
+        }
+    }
+
+    /// "Saved copy from 6:40 PM", with the date when it is not from today.
+    static func savedCopyText(savedAt: Date, now: Date) -> String {
+        let sameDay = DesMoinesTime.calendar.isDate(savedAt, inSameDayAs: now)
+        let text = (sameDay ? savedTime : savedDayAndTime).string(from: savedAt)
+        return "Saved copy from \(text)\(DesMoinesTime.zoneSuffix(at: savedAt))"
+    }
+
+    private static let savedTime = centralFormatter("h:mm a")
+    private static let savedDayAndTime = centralFormatter("MMM d, h:mm a")
+
+    private static func centralFormatter(_ format: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = DesMoinesTime.timeZone
+        f.dateFormat = format
+        return f
     }
 
     // MARK: - Fetch
@@ -188,7 +297,12 @@ final class RestaurantsViewModel {
         // so the next page is not started while this one still owns them.
         defer {
             if gen == generation {
-                if reset { isLoading = false } else { isLoadingMore = false }
+                if reset {
+                    isLoading = false
+                    isRefiltering = false
+                } else {
+                    isLoadingMore = false
+                }
                 continueOpenNowFillIfNeeded()
             }
         }
@@ -203,7 +317,10 @@ final class RestaurantsViewModel {
             if reset {
                 // Nothing matched a bare search: offer the fuzzy "did you
                 // mean" rows rather than a dead end (IOS-DD-RESTAURANTS-13).
+                // Nearest only looked at the closest places, so nothing there
+                // does not mean nothing matches.
                 if response.restaurants.isEmpty,
+                   query.sortBy != .nearest,
                    searchForFallback.count >= 3,
                    activeFilterCount == 1,
                    let fuzzy = try? await service.fuzzySearchRestaurants(query: searchForFallback, limit: pageSize),
@@ -211,6 +328,7 @@ final class RestaurantsViewModel {
                    !fuzzy.isEmpty {
                     isFuzzyFallback = true
                     lastFetchFailed = false
+                    clearSavedCopy()
                     allRestaurants = fuzzy
                     firstPageIds = Set(fuzzy.map(\.id))
                     restaurants = fuzzy
@@ -238,6 +356,7 @@ final class RestaurantsViewModel {
             if reset {
                 isFuzzyFallback = false
                 lastFetchFailed = false
+                clearSavedCopy()
                 firstPageIds = Set(response.restaurants.map(\.id))
             }
             allRestaurants = newAll
@@ -261,12 +380,23 @@ final class RestaurantsViewModel {
             guard gen == generation else { return }
             // A cancelled request is not an error the user did anything about.
             if EventsViewModel.isCancellation(error) { return }
+            // The distance function is not on this backend: put the old sort
+            // back rather than show an error the user can do nothing about.
+            if query.sortBy == .nearest, RestaurantsService.isMissingFunctionError(error) {
+                abandonNearest()
+                return
+            }
             // Always recorded (IOS-DD-RESTAURANTS-02). It used to be set only
             // when the list was empty, so the stale banner could never show
             // and pull-to-refresh reported success on a failure.
             errorMessage = error.localizedDescription
             if reset && !restaurants.isEmpty { lastFetchFailed = true }
         }
+    }
+
+    private func clearSavedCopy() {
+        servedFromStaleCache = false
+        savedCopyDate = nil
     }
 
     /// The query for the current filters.
@@ -280,7 +410,8 @@ final class RestaurantsViewModel {
         query.minRating = minRating > 0 ? minRating : nil
         query.isFeatured = featuredOnly ? true : nil
         query.statuses = newOpeningsOnly ? Self.newOpeningStatuses : nil
-        query.sortBy = sortBy
+        query.sortBy = effectiveSort
+        query.origin = effectiveSort == .nearest ? nearestOrigin : nil
         query.limit = pageSize
         query.offset = offset
         query.rotationSeed = rotationSeed
@@ -297,6 +428,8 @@ final class RestaurantsViewModel {
               hasMore,
               !isLoadingMore,
               !isFuzzyFallback,
+              // A saved copy has no next page; the reload replaces it.
+              !servedFromStaleCache,
               let index = arrangedRestaurants.firstIndex(where: { $0.id == currentItem.id }),
               index >= arrangedRestaurants.count - 5 else { return }
         startLoadMore()
@@ -334,11 +467,158 @@ final class RestaurantsViewModel {
 
     // MARK: - Cuisines
 
-    private func loadCuisines() async {
+    static let cuisinesCacheKey = "restaurant-cuisines"
+    private var isFetchingCuisines = false
+
+    private func loadCuisinesIfNeeded() async {
+        if cuisineState != .loaded { await loadCuisines() }
+    }
+
+    /// Loads the cuisine list. A saved list stands in until, or unless, the
+    /// fetch answers; only with neither does the filter report a failure.
+    func loadCuisines() async {
+        guard !isFetchingCuisines else { return }
+        isFetchingCuisines = true
+        defer { isFetchingCuisines = false }
+
+        if availableCuisines.isEmpty {
+            cuisineState = .loading
+            if let saved: [String] = await cache.get(Self.cuisinesCacheKey, allowStale: true), !saved.isEmpty {
+                availableCuisines = saved
+                cuisineState = .loaded
+            }
+        }
         do {
-            availableCuisines = try await service.fetchAvailableCuisines()
+            let fresh = try await service.fetchAvailableCuisines()
+            availableCuisines = fresh
+            cuisineState = .loaded
+            if !fresh.isEmpty { await cache.set(Self.cuisinesCacheKey, value: fresh) }
         } catch {
-            availableCuisines = []
+            if availableCuisines.isEmpty { cuisineState = .failed }
+        }
+    }
+
+    // MARK: - Nearest
+
+    /// Waiting for permission or a fix.
+    private(set) var isFindingLocation = false
+    /// Why Nearest could not be used, until the next change.
+    private(set) var locationNotice: String?
+    /// Opens the Area filter from the notice's button.
+    var isAreaFilterPresented = false
+
+    static let locationFailedText = "We couldn't get your location. Pick an area instead."
+
+    /// The point this list is measured from: taken once when Nearest is
+    /// picked, so every page and every filter change agrees.
+    private var nearestOrigin: RestaurantsService.Origin?
+    private var sortBeforeNearest: RestaurantSortOption = .popularity
+    private var locationTask: Task<Void, Never>?
+
+    /// The sort the rows are in. Until a location arrives that is still the
+    /// previous one, so a filter changed while waiting works as usual.
+    private var effectiveSort: RestaurantSortOption {
+        sortBy == .nearest && nearestOrigin == nil ? sortBeforeNearest : sortBy
+    }
+
+    private static func deviceOrigin() async throws -> RestaurantsService.Origin {
+        let service = LocationService.shared
+        // The prompt stays up until it is answered; give people time to read.
+        let status = await service.awaitAuthorizationDecision(timeout: .seconds(60))
+        guard LocationService.isAuthorized(status) else { throw LocationService.LocationError.permissionDenied }
+        let coordinate = try await service.getCurrentLocation().coordinate
+        return .init(latitude: coordinate.latitude, longitude: coordinate.longitude)
+    }
+
+    private func startNearest(insteadOf previous: RestaurantSortOption) {
+        sortBeforeNearest = previous
+        nearestOrigin = nil
+        locationNotice = nil
+        isFindingLocation = true
+        locationTask?.cancel()
+        locationTask = Task { [weak self] in
+            guard let locate = self?.locate else { return }
+            let origin = try? await locate()
+            guard !Task.isCancelled, let self, self.sortBy == .nearest else { return }
+            self.isFindingLocation = false
+            guard let origin else {
+                self.abandonNearest()
+                return
+            }
+            self.nearestOrigin = origin
+            self.resetAndFetch()
+        }
+    }
+
+    private func stopNearest() {
+        locationTask?.cancel()
+        locationTask = nil
+        isFindingLocation = false
+        nearestOrigin = nil
+    }
+
+    /// Back to the sort the user had, with the reason. Without a coordinate
+    /// the rows never left that sort, so there is nothing to fetch again.
+    private func abandonNearest() {
+        let rowsAreInOldSort = nearestOrigin == nil
+        let wasBulkUpdating = isBulkUpdating
+        if rowsAreInOldSort { isBulkUpdating = true }
+        sortBy = sortBeforeNearest
+        isBulkUpdating = wasBulkUpdating
+        locationNotice = Self.locationFailedText
+    }
+
+    // MARK: - Dishes on captured menus
+
+    /// What the menu search found for the current text. Kept whole; the areas
+    /// and the clock are applied in `dishes(at:)`.
+    private var dishMatches: [DishMatch] = []
+    private(set) var dishSearchFailed = false
+    private var dishTask: Task<Void, Never>?
+    /// Bumped whenever the search text changes, so an answer for the old text
+    /// is thrown away. Not `generation`, which every filter bumps: a dish
+    /// answer is still good when only the price filter moved.
+    private var dishGeneration = 0
+    static let dishSearchPause: Duration = .milliseconds(400)
+    static let dishSearchMinimum = 3
+
+    /// Up to five places whose captured menu lists what was searched.
+    func dishes(at date: Date) -> [DishMatch] {
+        guard !dishMatches.isEmpty else { return [] }
+        return DishMatch.arranged(
+            dishMatches,
+            areas: RestaurantsService.splitLocations(selectedLocations.sorted()).areas,
+            at: date
+        )
+    }
+
+    func retryDishSearch() {
+        scheduleDishSearch(delay: .zero)
+    }
+
+    /// Runs beside the list, never before it, and shows even when the list
+    /// itself is empty.
+    private func scheduleDishSearch(delay: Duration) {
+        dishTask?.cancel()
+        dishGeneration += 1
+        dishMatches = []
+        dishSearchFailed = false
+        let text = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count >= Self.dishSearchMinimum else { return }
+        let gen = dishGeneration
+        dishTask = Task { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled, let service = self?.service else { return }
+            do {
+                let found = try await service.searchDishes(query: text, limit: DishMatch.fetchLimit)
+                guard let self, gen == self.dishGeneration else { return }
+                self.dishMatches = found
+            } catch {
+                guard let self, gen == self.dishGeneration, !EventsViewModel.isCancellation(error) else { return }
+                // No such function on this backend: no section, no error.
+                if RestaurantsService.isMissingFunctionError(error) { return }
+                self.dishSearchFailed = true
+            }
         }
     }
 
@@ -411,18 +691,44 @@ final class RestaurantsViewModel {
 
     // MARK: - Filter Summary
 
+    /// Every filter this screen can narrow by. `activeFilterCount` counts
+    /// these and DiscoverDeckTests walks them, so a filter added here without
+    /// reaching the swipe deck fails to compile or fails the test.
+    enum ActiveFilter: CaseIterable {
+        case cuisine, price, area, dietary, rating, featured, newOpenings, search, openNow
+    }
+
+    func isActive(_ filter: ActiveFilter) -> Bool {
+        switch filter {
+        case .cuisine: return !selectedCuisines.isEmpty
+        case .price: return !selectedPriceRanges.isEmpty
+        case .area: return !selectedLocations.isEmpty
+        case .dietary: return !selectedDietary.isEmpty
+        case .rating: return minRating > 0
+        case .featured: return featuredOnly
+        case .newOpenings: return newOpeningsOnly
+        case .search: return !searchText.isEmpty
+        case .openNow: return showOpenNowOnly
+        }
+    }
+
     var activeFilterCount: Int {
-        var count = 0
-        if !selectedCuisines.isEmpty { count += 1 }
-        if !selectedPriceRanges.isEmpty { count += 1 }
-        if !selectedLocations.isEmpty { count += 1 }
-        if !selectedDietary.isEmpty { count += 1 }
-        if minRating > 0 { count += 1 }
-        if featuredOnly { count += 1 }
-        if newOpeningsOnly { count += 1 }
-        if !searchText.isEmpty { count += 1 }
-        if showOpenNowOnly { count += 1 }
-        return count
+        ActiveFilter.allCases.filter { isActive($0) }.count
+    }
+
+    /// The same filters for the swipe deck. The deck keeps its own order.
+    var discoverFilter: DiscoverFilterContext {
+        var f = DiscoverFilterContext()
+        f.cuisines = selectedCuisines.sorted()
+        f.locations = selectedLocations.sorted()
+        f.priceRanges = selectedPriceRanges.sorted()
+        f.dietary = selectedDietary.sorted()
+        f.minRating = minRating
+        f.openNow = showOpenNowOnly
+        f.searchText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        f.statuses = newOpeningsOnly ? Self.newOpeningStatuses : []
+        f.isFeatured = featuredOnly
+        return f
     }
 
     /// The chip-bar count. `restaurants.count` was the loaded rows, not the
@@ -431,6 +737,17 @@ final class RestaurantsViewModel {
         if showOpenNowOnly {
             let n = restaurants.count
             return hasMore ? "\(n)+ open now" : "\(n) open now"
+        }
+        // A saved copy is one page of a list whose size it does not carry.
+        if servedFromStaleCache { return "\(restaurants.count) saved" }
+        if effectiveSort == .nearest {
+            let limit = RestaurantsService.nearestLimit
+            if totalCount >= limit { return "The \(limit) nearest" }
+            // With no filter, fewer than the limit means that is all there
+            // is within the function's radius.
+            return activeFilterCount == 0
+                ? "\(totalCount) within \(Int(RestaurantsService.nearestRadiusMiles)) miles"
+                : "\(totalCount) of the \(limit) nearest"
         }
         return "\(totalCount) result\(totalCount == 1 ? "" : "s")"
     }
@@ -509,6 +826,11 @@ final class RestaurantsViewModel {
         // one go; suppress their per-property fetches and fire one at the end.
         guard !isBulkUpdating else { return }
         fetchTask?.cancel()
+        locationNotice = nil
+        // From the tap, not from the request 300 ms later: until then the old
+        // rows sit under the new chips. Cleared by whichever fetch is current
+        // when it ends, however it ends.
+        isRefiltering = true
         // Anything in flight was asked for the old filters: retire it now, not
         // 300ms from now, so it cannot land during the debounce.
         generation += 1
@@ -535,13 +857,14 @@ final class RestaurantsViewModel {
             minRating: minRating,
             featuredOnly: featuredOnly,
             newOpeningsOnly: newOpeningsOnly,
-            sortBy: sortBy
+            sortBy: effectiveSort
         )
     }
 
     /// Every filter that changes the server result is in the key. A search
     /// is never cached (IOS-DD-RESTAURANTS-14): the key becomes a filename,
     /// which is outside file protection, and searches are rarely repeated.
+    /// Nor is Nearest: its rows say where the phone was.
     /// The prefix moved to "restaurants2" because the row shape changed
     /// (hours_json), so rows cached before cannot fill Open Now.
     static func cacheKey(
@@ -555,7 +878,7 @@ final class RestaurantsViewModel {
         newOpeningsOnly: Bool,
         sortBy: RestaurantSortOption
     ) -> String? {
-        guard searchText.isEmpty else { return nil }
+        guard searchText.isEmpty, sortBy != .nearest else { return nil }
         var parts = ["restaurants2"]
         if !cuisines.isEmpty { parts.append("c-\(cuisines.sorted().joined(separator: ","))") }
         if !priceRanges.isEmpty { parts.append("p-\(priceRanges.sorted().joined(separator: ","))") }

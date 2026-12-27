@@ -6,18 +6,27 @@ import SwiftUI
 struct RestaurantInlineFilters: View {
     @Bindable var viewModel: RestaurantsViewModel
 
+    private static let areaPillID = "area-pill"
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                CuisinePill(viewModel: viewModel)
-                PricePill(viewModel: viewModel)
-                AreaPill(viewModel: viewModel)
-                RatingPill(viewModel: viewModel)
-                DietaryPill(viewModel: viewModel)
-                MorePill(viewModel: viewModel)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    CuisinePill(viewModel: viewModel)
+                    PricePill(viewModel: viewModel)
+                    AreaPill(viewModel: viewModel).id(Self.areaPillID)
+                    RatingPill(viewModel: viewModel)
+                    DietaryPill(viewModel: viewModel)
+                    MorePill(viewModel: viewModel)
+                }
+                .padding(.horizontal, 2)
+                .padding(.vertical, 4)
             }
-            .padding(.horizontal, 2)
-            .padding(.vertical, 4)
+            // The location notice opens this pill from outside the row, which
+            // may be scrolled past it.
+            .onChange(of: viewModel.isAreaFilterPresented) { _, isPresented in
+                if isPresented { proxy.scrollTo(Self.areaPillID) }
+            }
         }
     }
 }
@@ -131,18 +140,41 @@ private struct CuisinePill: View {
             PopoverList(title: "Cuisine", hasSelection: !viewModel.selectedCuisines.isEmpty) {
                 viewModel.selectedCuisines = []
             } content: {
-                SearchableChipGrid(items: viewModel.availableCuisines) { item in
-                    viewModel.selectedCuisines.contains(item)
-                } onTap: { item in
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    if viewModel.selectedCuisines.contains(item) {
-                        viewModel.selectedCuisines.remove(item)
-                    } else {
-                        viewModel.selectedCuisines.insert(item)
+                switch viewModel.cuisineState {
+                case .loading:
+                    ProgressView("Loading cuisines...")
+                        .font(.caption)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                case .failed:
+                    HStack(spacing: 8) {
+                        Text("Couldn't load cuisines")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        Button("Retry") { Task { await viewModel.loadCuisines() } }
+                            .font(.subheadline.weight(.semibold))
+                            .minHitTarget()
+                            .accessibilityLabel("Retry loading cuisines")
                     }
+                case .loaded:
+                    cuisineGrid
                 }
             }
             .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private var cuisineGrid: some View {
+        SearchableChipGrid(items: viewModel.availableCuisines) { item in
+            viewModel.selectedCuisines.contains(item)
+        } onTap: { item in
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            if viewModel.selectedCuisines.contains(item) {
+                viewModel.selectedCuisines.remove(item)
+            } else {
+                viewModel.selectedCuisines.insert(item)
+            }
         }
     }
 }
@@ -211,12 +243,11 @@ private struct PricePill: View {
 
 private struct AreaPill: View {
     @Bindable var viewModel: RestaurantsViewModel
-    @State private var showPopover = false
 
     var body: some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            showPopover = true
+            viewModel.isAreaFilterPresented = true
         } label: {
             FilterPillLabel(
                 title: "Area",
@@ -226,7 +257,7 @@ private struct AreaPill: View {
             )
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $showPopover, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
+        .popover(isPresented: $viewModel.isAreaFilterPresented, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
             // Areas, not street addresses (IOS-DD-RESTAURANTS-05): this listed
             // filter_values('restaurant_location'), 456 addresses matched
             // exactly. LocationArea is the web's EVENT_AREAS.

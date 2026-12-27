@@ -20,6 +20,13 @@ final class FakeRestaurantFeed: RestaurantFeedProviding {
     var fuzzyResult: [Restaurant] = []
     private(set) var fuzzyQueries: [String] = []
     var cuisines: [String] = []
+    /// Answers each cuisine fetch by its 0-based index; `cuisines` when nil.
+    var respondCuisines: ((Int) -> Result<[String], Error>)?
+    private(set) var cuisineCalls = 0
+    /// Dish searches wait until resumed by index, or answer from `respondDishes`.
+    var respondDishes: ((String) -> Result<[DishMatch], Error>)?
+    private(set) var dishQueries: [String] = []
+    private var pendingDishes: [Int: CheckedContinuation<[DishMatch], Error>] = [:]
 
     init(respond: ((Query) -> Result<Response, Error>)? = nil) {
         self.respond = respond
@@ -42,7 +49,22 @@ final class FakeRestaurantFeed: RestaurantFeedProviding {
         return fuzzyResult
     }
 
-    func fetchAvailableCuisines() async throws -> [String] { cuisines }
+    func fetchAvailableCuisines() async throws -> [String] {
+        defer { cuisineCalls += 1 }
+        if let respondCuisines { return try respondCuisines(cuisineCalls).get() }
+        return cuisines
+    }
+
+    func searchDishes(query: String, limit: Int) async throws -> [DishMatch] {
+        let index = dishQueries.count
+        dishQueries.append(query)
+        if let respondDishes { return try respondDishes(query).get() }
+        return try await withCheckedThrowingContinuation { pendingDishes[index] = $0 }
+    }
+
+    func resumeDishes(_ index: Int, with result: Result<[DishMatch], Error>) {
+        pendingDishes.removeValue(forKey: index)?.resume(with: result)
+    }
 
     // MARK: - Builders
 

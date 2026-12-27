@@ -232,4 +232,246 @@ final class RestaurantsViewModelPagingTests: XCTestCase {
         XCTAssertTrue(k?.contains("d-vegan") ?? false)
         XCTAssertFalse(k?.contains("zombie") ?? true)
     }
+
+    func testNearestIsNeverCached() {
+        XCTAssertNil(RestaurantsViewModel.cacheKey(
+            searchText: "", cuisines: [], priceRanges: [], locations: [], dietary: [],
+            minRating: 0, featuredOnly: false, newOpeningsOnly: false, sortBy: .nearest
+        ))
+    }
+
+    // MARK: - Offline start and recovery
+
+    /// The phone's connection, as the view model sees it.
+    @MainActor private final class Phone { var isOnline = false }
+
+    func testAnOfflineStartShowsTheSavedCopyAndAReconnectFetches() async {
+        await QueryCache.shared.clearAll()
+        let rows = [Feed.restaurant("saved")]
+        let key = RestaurantsViewModel.cacheKey(
+            searchText: "", cuisines: [], priceRanges: [], locations: [], dietary: [],
+            minRating: 0, featuredOnly: false, newOpeningsOnly: false, sortBy: .popularity
+        )
+        await QueryCache.shared.set(key ?? "", value: rows)
+
+        let fake = Feed { _ in .success(Feed.page(0..<3, total: 3, hasMore: false)) }
+        fake.respondCuisines = { $0 == 0 ? .failure(URLError(.notConnectedToInternet)) : .success(["Thai"]) }
+        let phone = Phone()
+        let vm = RestaurantsViewModel(service: fake, isOnline: { phone.isOnline })
+
+        await vm.loadInitialData()
+        XCTAssertEqual(vm.restaurants.map(\.id), ["saved"])
+        XCTAssertTrue(vm.servedFromStaleCache)
+        XCTAssertNotNil(vm.savedCopyDate)
+        XCTAssertTrue(fake.queries.isEmpty)
+        XCTAssertEqual(vm.cuisineState, .failed)
+        XCTAssertTrue(vm.needsReloadOnReconnect)
+
+        phone.isOnline = true
+        await vm.reloadAfterReconnect()
+        XCTAssertEqual(vm.restaurants.count, 3)
+        XCTAssertFalse(vm.servedFromStaleCache)
+        XCTAssertNil(vm.savedCopyDate)
+        XCTAssertEqual(vm.availableCuisines, ["Thai"])
+        XCTAssertFalse(vm.needsReloadOnReconnect)
+        await QueryCache.shared.clearAll()
+    }
+
+    func testReturningToDiningOnlineReplacesASavedCopy() async {
+        await QueryCache.shared.clearAll()
+        let key = RestaurantsViewModel.cacheKey(
+            searchText: "", cuisines: [], priceRanges: [], locations: [], dietary: [],
+            minRating: 0, featuredOnly: false, newOpeningsOnly: false, sortBy: .popularity
+        )
+        await QueryCache.shared.set(key ?? "", value: [Feed.restaurant("saved")])
+        let fake = Feed { _ in .success(Feed.page(0..<3, total: 3, hasMore: false)) }
+        let phone = Phone()
+        let vm = RestaurantsViewModel(service: fake, isOnline: { phone.isOnline })
+        await vm.loadInitialData()
+        XCTAssertTrue(vm.servedFromStaleCache)
+
+        phone.isOnline = true
+        await vm.loadInitialData()
+        XCTAssertEqual(vm.restaurants.count, 3)
+        await QueryCache.shared.clearAll()
+    }
+
+    func testSavedCopyText() {
+        func central(_ day: Int, _ hour: Int, _ minute: Int) -> Date {
+            DesMoinesTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))!
+        }
+        let saved = central(20, 18, 40)
+        XCTAssertTrue(RestaurantsViewModel.savedCopyText(savedAt: saved, now: central(20, 21, 0))
+            .hasPrefix("Saved copy from 6:40 PM"))
+        XCTAssertTrue(RestaurantsViewModel.savedCopyText(savedAt: saved, now: central(21, 8, 0))
+            .hasPrefix("Saved copy from Dec 20, 6:40 PM"))
+    }
+
+    // MARK: - Cuisines
+
+    func testCuisinesRecoverAfterOneFailure() async {
+        await QueryCache.shared.clearAll()
+        let fake = Feed { _ in .success(Feed.page(0..<3, total: 3, hasMore: false)) }
+        fake.respondCuisines = { $0 == 0 ? .failure(URLError(.timedOut)) : .success(["Thai", "Italian"]) }
+        let vm = RestaurantsViewModel(service: fake, isOnline: { true })
+        await vm.loadInitialData()
+        XCTAssertEqual(vm.cuisineState, .failed)
+        XCTAssertTrue(vm.availableCuisines.isEmpty)
+
+        await vm.refresh()
+        XCTAssertEqual(vm.cuisineState, .loaded)
+        XCTAssertEqual(vm.availableCuisines, ["Thai", "Italian"])
+        await QueryCache.shared.clearAll()
+    }
+
+    // MARK: - Refiltering
+
+    func testRefilteringIsTrueFromTheTapUntilTheRowsLand() async {
+        let fake = Feed()
+        let vm = await loadedViewModel(fake)
+        XCTAssertFalse(vm.isRefiltering)
+
+        vm.selectedDietary = ["vegan"]
+        XCTAssertTrue(vm.isRefiltering, "during the debounce, before any request")
+        XCTAssertEqual(fake.queries.count, 1)
+
+        let sent = await waitUntil { fake.queries.count == 2 }
+        XCTAssertTrue(sent)
+        XCTAssertTrue(vm.isRefiltering)
+        fake.resume(1, with: .success(Feed.page(0..<2, total: 2, hasMore: false)))
+        let landed = await waitUntil { !vm.isRefiltering }
+        XCTAssertTrue(landed)
+        XCTAssertEqual(vm.restaurants.count, 2)
+    }
+
+    func testRefilteringEndsAfterAnErrorAndKeepsTheRows() async {
+        let fake = Feed()
+        let vm = await loadedViewModel(fake)
+        vm.selectedDietary = ["vegan"]
+        let sent = await waitUntil { fake.queries.count == 2 }
+        XCTAssertTrue(sent)
+        fake.resume(1, with: .failure(URLError(.timedOut)))
+        let ended = await waitUntil { !vm.isRefiltering }
+        XCTAssertTrue(ended)
+        XCTAssertTrue(vm.lastFetchFailed)
+        XCTAssertEqual(vm.restaurants.count, 30)
+    }
+
+    // MARK: - Nearest
+
+    private let downtown = RestaurantsService.Origin(latitude: 41.5868, longitude: -93.625)
+
+    func testDeniedLocationRestoresTheSortWithoutFetching() async {
+        let fake = Feed { _ in .success(Feed.page(0..<30, total: 90)) }
+        let vm = RestaurantsViewModel(service: fake, isOnline: { true }, locate: { throw URLError(.cancelled) })
+        vm.sortBy = .rating
+        _ = await waitUntil { vm.restaurants.count == 30 }
+        let before = fake.queries.count
+
+        vm.sortBy = .nearest
+        XCTAssertTrue(vm.isFindingLocation)
+        let restored = await waitUntil { vm.sortBy == .rating }
+        XCTAssertTrue(restored)
+        XCTAssertFalse(vm.isFindingLocation)
+        XCTAssertEqual(vm.locationNotice, RestaurantsViewModel.locationFailedText)
+        await settle()
+        XCTAssertEqual(fake.queries.count, before, "the rows never left the old sort")
+        XCTAssertFalse(vm.isRefiltering)
+    }
+
+    func testEveryPageIsMeasuredFromTheSamePointAndNothingIsCached() async {
+        await QueryCache.shared.clearAll()
+        var fixes = 0
+        let origin = downtown
+        let fake = Feed { query in .success(Feed.page(query.offset..<(query.offset + 30), total: 200)) }
+        let vm = RestaurantsViewModel(service: fake, isOnline: { true }, locate: {
+            fixes += 1
+            return .init(latitude: origin.latitude + Double(fixes - 1), longitude: origin.longitude)
+        })
+        vm.sortBy = .nearest
+        let loaded = await waitUntil { vm.restaurants.count == 30 }
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(vm.resultCountText, "The 200 nearest")
+
+        vm.loadMoreIfNeeded(currentItem: vm.arrangedRestaurants.last)
+        let more = await waitUntil { vm.restaurants.count == 60 }
+        XCTAssertTrue(more)
+        XCTAssertEqual(fake.queries.map(\.origin), [downtown, downtown])
+        XCTAssertEqual(fake.queries.map(\.sortBy), [.nearest, .nearest])
+        XCTAssertEqual(fixes, 1)
+
+        await settle()
+        let files = await QueryCache.shared.diskFilenamesForTesting()
+        XCTAssertTrue(files.isEmpty, "\(files)")
+    }
+
+    func testAMissingDistanceFunctionRestoresTheSort() async {
+        let origin = downtown
+        let fake = Feed { query in
+            query.sortBy == .nearest
+                ? .failure(MissingFunction())
+                : .success(Feed.page(0..<30, total: 90))
+        }
+        let vm = RestaurantsViewModel(service: fake, isOnline: { true }, locate: { origin })
+        vm.sortBy = .nearest
+        let restored = await waitUntil { vm.sortBy == .popularity && vm.restaurants.count == 30 }
+        XCTAssertTrue(restored)
+        XCTAssertEqual(vm.locationNotice, RestaurantsViewModel.locationFailedText)
+        XCTAssertNil(vm.errorMessage)
+    }
+
+    private struct MissingFunction: Error { let code = "PGRST202" }
+
+    // MARK: - Dishes
+
+    private func dish(_ id: String, _ name: String = "Pho") -> DishMatch {
+        DishMatch(restaurant: Feed.restaurant(id), dish: name)
+    }
+
+    func testAStaleDishAnswerIsDropped() async {
+        let fake = Feed { _ in .success(Feed.page([Restaurant](), total: 0, hasMore: false)) }
+        let vm = RestaurantsViewModel(service: fake, isOnline: { true })
+        vm.searchText = "pho"
+        let first = await waitUntil { fake.dishQueries == ["pho"] }
+        XCTAssertTrue(first)
+        vm.searchText = "ramen"
+        let second = await waitUntil { fake.dishQueries == ["pho", "ramen"] }
+        XCTAssertTrue(second)
+
+        fake.resumeDishes(1, with: .success([dish("r2", "Ramen")]))
+        let landed = await waitUntil { !vm.dishes(at: Date(timeIntervalSince1970: 0)).isEmpty }
+        XCTAssertTrue(landed, "shown even though the restaurant list is empty")
+        fake.resumeDishes(0, with: .success([dish("r1")]))
+        await settle()
+        XCTAssertEqual(vm.dishes(at: Date(timeIntervalSince1970: 0)).map(\.dish), ["Ramen"])
+    }
+
+    func testAMissingDishFunctionHidesTheSectionAndAFailureOffersRetry() async {
+        let fake = Feed { _ in .success(Feed.page(0..<3, total: 3, hasMore: false)) }
+        fake.respondDishes = { $0 == "pho" ? .failure(MissingFunction()) : .failure(URLError(.timedOut)) }
+        let vm = RestaurantsViewModel(service: fake, isOnline: { true })
+        vm.searchText = "pho"
+        _ = await waitUntil { fake.dishQueries.count == 1 }
+        await settle()
+        XCTAssertFalse(vm.dishSearchFailed)
+
+        vm.searchText = "ramen"
+        let failed = await waitUntil { vm.dishSearchFailed }
+        XCTAssertTrue(failed)
+
+        fake.respondDishes = { _ in .success([DishMatch(restaurant: Feed.restaurant("r9"), dish: "Ramen")]) }
+        vm.retryDishSearch()
+        let recovered = await waitUntil { !vm.dishes(at: Date(timeIntervalSince1970: 0)).isEmpty }
+        XCTAssertTrue(recovered)
+        XCTAssertFalse(vm.dishSearchFailed)
+    }
+
+    func testAShortSearchDoesNotAskTheMenus() async {
+        let fake = Feed { _ in .success(Feed.page(0..<3, total: 3, hasMore: false)) }
+        let vm = RestaurantsViewModel(service: fake, isOnline: { true })
+        vm.searchText = "ph"
+        _ = await waitUntil { fake.queries.count == 1 }
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(fake.dishQueries.isEmpty)
+    }
 }

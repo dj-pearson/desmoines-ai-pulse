@@ -49,6 +49,14 @@ struct Restaurant: Identifiable, Codable, Hashable {
     /// while a paid sponsorship is active; `sponsored_until` is informational.
     var isSponsored: Bool?
     var sponsoredUntil: String?
+    /// Google's review count and when it and `rating` were last read. Absent
+    /// from old cached rows, so nil must be harmless.
+    var googleReviewCount: Int?
+    var googleRatingCheckedAt: String?
+    /// Who wrote `description`: google, restaurant, editor or ai.
+    var descriptionSource: String?
+    var writeupGeneratedAt: String?
+    var geoGeneratedAt: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, cuisine, location, city, rating, description, phone, website, status, slug
@@ -76,6 +84,11 @@ struct Restaurant: Identifiable, Codable, Hashable {
         case updatedAt = "updated_at"
         case isSponsored = "is_sponsored"
         case sponsoredUntil = "sponsored_until"
+        case googleReviewCount = "google_review_count"
+        case googleRatingCheckedAt = "google_rating_checked_at"
+        case descriptionSource = "description_source"
+        case writeupGeneratedAt = "writeup_generated_at"
+        case geoGeneratedAt = "geo_generated_at"
     }
 
     /// Whether this listing currently carries an active paid sponsorship
@@ -103,7 +116,7 @@ struct Restaurant: Identifiable, Codable, Hashable {
     }
 
     var openStatusText: String {
-        openStatus().line ?? "Hours unknown"
+        hoursLine() ?? "Hours unknown"
     }
 
     // MARK: - Lifecycle (IOS-DD-RESTAURANTS-06)
@@ -135,39 +148,23 @@ struct Restaurant: Identifiable, Codable, Hashable {
         }
     }
 
-    private static let openingDateParser: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = DesMoinesTime.timeZone
-        f.dateFormat = "yyyy-MM-dd"
-        return f
-    }()
+    /// Closed for good or for now: nothing here should invite a visit today.
+    var isShut: Bool {
+        lifecycle == .closedPermanently || lifecycle == .closedTemporarily
+    }
 
-    private static let openingDateDisplay: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = DesMoinesTime.timeZone
-        f.dateFormat = "MMM d"
-        return f
-    }()
-
-    /// "Opens Oct 12", else the curated timeframe, else "Opening soon".
-    var openingLabel: String? {
-        if let raw = openingDate?.prefix(10), let date = Self.openingDateParser.date(from: String(raw)) {
-            return "Opens \(Self.openingDateDisplay.string(from: date))"
-        }
-        if let timeframe = openingTimeframe?.trimmingCharacters(in: .whitespacesAndNewlines), !timeframe.isEmpty {
-            return timeframe
-        }
-        return "Opening soon"
+    /// "Opens Oct 12", "Announced for Oct 12, not confirmed", the curated
+    /// timeframe, or "Opening soon"; see RestaurantOpenings.
+    func openingLabel(at date: Date = .now) -> String {
+        RestaurantOpenings.label(openingDate: openingDate, timeframe: openingTimeframe, at: date)
     }
 
     /// Short text for the lifecycle, or nil for an ordinary open row.
-    var lifecycleLabel: String? {
+    func lifecycleLabel(at date: Date = .now) -> String? {
         switch lifecycle {
         case .open: return nil
         case .newlyOpened: return "Newly opened"
-        case .openingSoon: return openingLabel
+        case .openingSoon: return openingLabel(at: date)
         case .closedPermanently: return "Permanently closed"
         case .closedTemporarily: return "Temporarily closed"
         }
@@ -180,10 +177,6 @@ struct Restaurant: Identifiable, Codable, Hashable {
         // is a valid location and must not be masked (IOS-AUDIT-BUG-016).
         guard let lat = latitude, let lng = longitude else { return nil }
         return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-    }
-
-    var displayDescription: String {
-        aiWriteup ?? description ?? ""
     }
 
     var displayLocation: String {
@@ -295,14 +288,16 @@ struct Restaurant: Identifiable, Codable, Hashable {
     /// VoiceOver label for a list card (IOS-DD-RESTAURANTS-12), from the parts
     /// that are present. It used to read "No rating" and skip price, status
     /// and area.
-    var cardAccessibilityLabel: String {
+    var cardAccessibilityLabel: String { cardAccessibilityLabel(at: .now) }
+
+    func cardAccessibilityLabel(at date: Date) -> String {
         var parts: [String] = [name]
         if let cuisine, !cuisine.isEmpty { parts.append(cuisine) }
         if let spoken = Self.spokenPrice(priceRange) { parts.append(spoken) }
         if let rating { parts.append("rated \(String(format: "%.1f", rating))") }
-        if let label = lifecycleLabel {
+        if let label = lifecycleLabel(at: date) {
             parts.append(label)
-        } else if let line = openStatus().line {
+        } else if let line = hoursLine(at: date) {
             parts.append(line)
         }
         let area = (city?.isEmpty == false ? city : nil) ?? displayLocation

@@ -530,7 +530,7 @@ enum SurpriseResolved {
             parts.append(e.displayLocation)
             if e.isFree { parts.append("Free") }
         case .restaurant(let r):
-            if let line = r.openStatus().line { parts.append(line) }
+            if let line = r.hoursLine() { parts.append(line) }
             if let price = r.priceRange, !price.isEmpty { parts.append(price) }
             if let cuisine = r.cuisine, !cuisine.isEmpty { parts.append(cuisine) }
         }

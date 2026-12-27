@@ -13,6 +13,11 @@ struct StoredHours: Codable, Hashable {
     var timeZone: String?
     var periods: [Period]
     var weekdayDescriptions: [String]
+    /// "google-places", or "owner" for hours the owner set.
+    var source: String?
+    /// When Google was last asked. Owner hours carry `setAt` instead.
+    var fetchedAt: String?
+    var setAt: String?
 
     struct Period: Codable, Hashable {
         var open: Point?
@@ -58,11 +63,15 @@ struct StoredHours: Codable, Hashable {
         }
     }
 
-    init(version: Int? = nil, timeZone: String? = nil, periods: [Period] = [], weekdayDescriptions: [String] = []) {
+    init(version: Int? = nil, timeZone: String? = nil, periods: [Period] = [], weekdayDescriptions: [String] = [],
+         source: String? = nil, fetchedAt: String? = nil, setAt: String? = nil) {
         self.version = version
         self.timeZone = timeZone
         self.periods = periods
         self.weekdayDescriptions = weekdayDescriptions
+        self.source = source
+        self.fetchedAt = fetchedAt
+        self.setAt = setAt
     }
 
     init(from decoder: Decoder) throws {
@@ -71,12 +80,18 @@ struct StoredHours: Codable, Hashable {
             timeZone = nil
             periods = []
             weekdayDescriptions = []
+            source = nil
+            fetchedAt = nil
+            setAt = nil
             return
         }
         version = try? c.decodeIfPresent(Int.self, forKey: .version)
         timeZone = try? c.decodeIfPresent(String.self, forKey: .timeZone)
         periods = (try? c.decodeIfPresent([Period].self, forKey: .periods)) ?? []
         weekdayDescriptions = (try? c.decodeIfPresent([String].self, forKey: .weekdayDescriptions)) ?? []
+        source = try? c.decodeIfPresent(String.self, forKey: .source)
+        fetchedAt = try? c.decodeIfPresent(String.self, forKey: .fetchedAt)
+        setAt = try? c.decodeIfPresent(String.self, forKey: .setAt)
     }
 }
 

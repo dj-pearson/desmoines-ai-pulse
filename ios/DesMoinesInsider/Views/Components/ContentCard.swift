@@ -823,18 +823,24 @@ extension Restaurant {
     /// (IOS-DD-RESTAURANTS-01 / 06). Nothing when the hours are unknown: a
     /// wrong "Open" costs more trust than a missing one. Internal so the Saved
     /// row shows the same status (IOS-DD-SAVED-27).
-    var statusPill: CardPill? {
+    var statusPill: CardPill? { statusPill(at: .now) }
+
+    func statusPill(at date: Date) -> CardPill? {
         switch lifecycle {
         case .newlyOpened:
             return CardPill(icon: "sparkles", text: "New", tint: .primary, filled: false, iconTint: .orange)
         case .openingSoon:
-            return CardPill(icon: "calendar", text: openingLabel ?? "Opening soon", tint: .primary, filled: false, iconTint: .orange)
+            return CardPill(icon: "calendar", text: openingLabel(at: date), tint: .primary, filled: false, iconTint: .orange)
         case .closedPermanently:
             return CardPill(icon: "xmark.octagon", text: "Closed", tint: .primary, filled: false, iconTint: .red)
         case .open, .closedTemporarily:
             break
         }
-        let status = openStatus()
+        // The weekly hours say nothing about a holiday, so no green "Open".
+        if unconfirmedHoliday(at: date) != nil {
+            return CardPill(icon: "clock", text: Self.holidayHoursText, tint: .primary, filled: false, iconTint: .secondary)
+        }
+        let status = openStatus(at: date)
         guard let line = status.line else { return nil }
         let icon: String
         let tint: Color

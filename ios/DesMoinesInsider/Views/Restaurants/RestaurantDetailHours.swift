@@ -1,13 +1,14 @@
 import SwiftUI
 
 /// The week's hours from hours_json (IOS-DD-RESTAURANTS-10), today in bold.
-/// Renders nothing when the row has no weekday descriptions.
+/// Renders nothing when the row has no weekday descriptions, or when the place
+/// is shut: bold hours for today under "Temporarily closed" invite a visit.
 struct RestaurantDetailHours: View {
     let restaurant: Restaurant
 
     var body: some View {
         let rows = restaurant.hoursJson?.weekdayDescriptions ?? []
-        if !rows.isEmpty {
+        if !rows.isEmpty, !restaurant.isShut {
             let today = Self.todayName()
             VStack(alignment: .leading, spacing: 8) {
                 Text("Hours")
@@ -22,10 +23,12 @@ struct RestaurantDetailHours: View {
                         .accessibilityLabel(isToday ? "Today, \(row)" : row)
                 }
 
-                Text("Hours from Google" + (DesMoinesTime.deviceDiffersFromCentral() ? ", in Central time" : ""))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 2)
+                if let note = Self.footnote(for: restaurant, at: .now) {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
@@ -33,6 +36,16 @@ struct RestaurantDetailHours: View {
             .padding(.horizontal)
             .padding(.top, 4)
         }
+    }
+
+    /// Who the hours came from and when, plus a Central-time note for a
+    /// device set to another zone.
+    static func footnote(for restaurant: Restaurant, at date: Date) -> String? {
+        let parts = [
+            HoursTrust.trustLine(hours: restaurant.hoursJson, at: date),
+            DesMoinesTime.deviceDiffersFromCentral(at: date) ? "Times are Central" : nil,
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ". ")
     }
 
     /// Today's English weekday name in Des Moines, the prefix Google's
