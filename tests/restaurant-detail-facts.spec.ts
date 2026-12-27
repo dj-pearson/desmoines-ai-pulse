@@ -230,6 +230,32 @@ test.describe('restaurant detail, each fact once (WEB-UX-088)', () => {
     });
   }
 
+  test('on a holiday the hero does not say open while the hours say not confirmed', async ({ page }) => {
+    await setup(page, new Date('2027-01-01T23:00:00Z')); // New Year's Day, 5:00 PM CST
+    await expect(page.getByText("Usual hours: open until 10 PM. New Year's Day hours not confirmed, call ahead.")).toBeVisible();
+    await expect(page.getByText('Open Now', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Holiday hours, call ahead', { exact: true }).first()).toBeVisible();
+  });
+
+  for (const width of [390, 768, 1280]) {
+    test(`the name's line is tall enough for a g at ${width}px`, async ({ page }) => {
+      await setup(page, OPEN_AT, { width, height: 844 });
+      const ratio = await page.getByRole('heading', { level: 1, name: ROW.name }).evaluate((h1) => {
+        const s = getComputedStyle(h1);
+        return parseFloat(s.lineHeight) / parseFloat(s.fontSize);
+      });
+      expect(ratio).toBeGreaterThanOrEqual(1.2);
+    });
+  }
+
+  test('the at-a-glance list is one a screen reader can read as a list', async ({ page }) => {
+    await setup(page, OPEN_AT);
+    const list = page.getByRole('region', { name: 'At a glance' }).locator('dl');
+    expect(await list.locator('dt').count()).toBeGreaterThan(3);
+    expect(await list.locator(':scope > div > dt').count()).toBe(await list.locator('dt').count());
+    expect(await list.locator(':scope > div > :not(dt, dd)').count()).toBe(0);
+  });
+
   test('the Restaurant JSON-LD is the node the page published before the change', async ({ page }) => {
     await setup(page, OPEN_AT);
     expect(await restaurantNode(page)).toEqual(RESTAURANT_NODE_BEFORE);

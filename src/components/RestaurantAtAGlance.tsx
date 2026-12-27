@@ -62,61 +62,62 @@ export function RestaurantAtAGlance({
   return (
     <section aria-label="At a glance" className="border-b bg-card px-4 py-4 md:px-6">
       {hasFacts ? (
+        // The icon sits inside dd: a dl may hold only dt and dd, or divs of them.
         <dl className="grid gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
           {hoursSentence && (
-            <div className="flex items-start gap-3">
-              <SpriteIcon name="clock" className="mt-0.5 h-4 w-4 shrink-0 text-[#2D1B69] dark:text-violet-300" />
-              <div>
-                <dt className="sr-only">Hours</dt>
-                <dd className="text-foreground">
+            <div>
+              <dt className="sr-only">Hours</dt>
+              <dd className="flex items-start gap-3 text-foreground">
+                <SpriteIcon name="clock" className="mt-0.5 h-4 w-4 shrink-0 text-[#2D1B69] dark:text-violet-300" />
+                <span>
                   {hoursSentence}{" "}
                   <a href="#hours" className={linkClass}>
                     All hours
                   </a>
-                </dd>
-              </div>
+                </span>
+              </dd>
             </div>
           )}
           {addressText && (
-            <div className="flex items-start gap-3">
-              <SpriteIcon name="map-pin" className="mt-0.5 h-4 w-4 shrink-0 text-[#2D1B69] dark:text-violet-300" />
-              <div>
-                <dt className="sr-only">Address</dt>
-                <dd className="text-foreground">{addressText}</dd>
-              </div>
+            <div>
+              <dt className="sr-only">Address</dt>
+              <dd className="flex items-start gap-3 text-foreground">
+                <SpriteIcon name="map-pin" className="mt-0.5 h-4 w-4 shrink-0 text-[#2D1B69] dark:text-violet-300" />
+                <span>{addressText}</span>
+              </dd>
             </div>
           )}
           {phone && phoneHref && (
-            <div className="flex items-start gap-3">
-              <Phone className="mt-0.5 h-4 w-4 shrink-0 text-[#2D1B69] dark:text-violet-300" aria-hidden="true" />
-              <div>
-                <dt className="sr-only">Phone</dt>
-                <dd>
+            <div>
+              <dt className="sr-only">Phone</dt>
+              <dd className="flex items-start gap-3">
+                <Phone className="mt-0.5 h-4 w-4 shrink-0 text-[#2D1B69] dark:text-violet-300" aria-hidden="true" />
+                <span>
                   <a href={phoneHref} className={linkClass}>
                     {phone}
                   </a>
-                </dd>
-              </div>
+                </span>
+              </dd>
             </div>
           )}
           {priceTier && (
-            <div className="flex items-start gap-3">
-              <DollarSign className="mt-0.5 h-4 w-4 shrink-0 text-[#2D1B69] dark:text-violet-300" aria-hidden="true" />
-              <div>
-                <dt className="sr-only">Price</dt>
-                <dd className="text-foreground">
+            <div>
+              <dt className="sr-only">Price</dt>
+              <dd className="flex items-start gap-3 text-foreground">
+                <DollarSign className="mt-0.5 h-4 w-4 shrink-0 text-[#2D1B69] dark:text-violet-300" aria-hidden="true" />
+                <span>
                   {priceTier}{" "}
                   <span className="text-muted-foreground">{priceFromGoogle ? "price level on Google" : "price level"}</span>
-                </dd>
-              </div>
+                </span>
+              </dd>
             </div>
           )}
           {menu && (
-            <div className="flex items-start gap-3">
-              <Utensils className="mt-0.5 h-4 w-4 shrink-0 text-[#2D1B69] dark:text-violet-300" aria-hidden="true" />
-              <div>
-                <dt className="sr-only">Menu</dt>
-                <dd>
+            <div>
+              <dt className="sr-only">Menu</dt>
+              <dd className="flex items-start gap-3">
+                <Utensils className="mt-0.5 h-4 w-4 shrink-0 text-[#2D1B69] dark:text-violet-300" aria-hidden="true" />
+                <span>
                   <a
                     href={menu.href}
                     className={linkClass}
@@ -124,8 +125,8 @@ export function RestaurantAtAGlance({
                   >
                     {menu.label}
                   </a>
-                </dd>
-              </div>
+                </span>
+              </dd>
             </div>
           )}
         </dl>

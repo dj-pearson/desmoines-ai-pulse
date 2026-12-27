@@ -647,8 +647,10 @@ export default function RestaurantDetails() {
   // Tonight nearby sits under the hours (WP3.7). Not for a place you can't eat at.
   const showTonight = !lifecycle && tonight.events.length > 0;
   const statusLine = liveStatus ? formatOpenStatusLine(liveStatus) : null;
+  // On a holiday usual hours are no reason to say open, in the hero or below it.
+  const openOnHoliday = !!liveStatus?.isOpen && holidayName(now) !== null;
   const restaurantHoursLine =
-    liveStatus?.isOpen && holidayName(now)
+    openOnHoliday
       ? HOLIDAY_OPEN_LINE
       : statusLine && (liveStatus?.closesAt || liveStatus?.nextOpensAt) ? `${statusLine} CT` : statusLine;
   // WEB-BE-077: AI copy carries its date, is hidden once over a year old, and
@@ -812,7 +814,12 @@ export default function RestaurantDetails() {
                     Not open yet
                   </Badge>
                 )}
-                {liveStatus?.isOpen && (
+                {openOnHoliday && (
+                  <Badge className="bg-gray-900 text-white border-0 shadow-lg text-sm font-semibold px-3 py-1">
+                    {HOLIDAY_OPEN_LINE}
+                  </Badge>
+                )}
+                {liveStatus?.isOpen && !openOnHoliday && (
                   <Badge className={`${liveStatus.closingSoon ? 'bg-amber-700' : 'bg-emerald-700'} text-white border-0 shadow-lg text-sm font-semibold px-3 py-1`}>
                     <span className="relative flex h-2 w-2 mr-1.5" aria-hidden="true">
                       <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
@@ -844,8 +851,10 @@ export default function RestaurantDetails() {
                   )}
                   {/* WEB-UX-090: a long name at text-4xl ran into the status
                       badges at the top of the fixed-height hero on a phone.
-                      Smaller on phones, wraps long words, at most three lines. */}
-                  <h1 className="text-2xl sm:text-4xl md:text-5xl font-extrabold text-white mb-3 tracking-tight drop-shadow-lg break-words line-clamp-3">
+                      Smaller on phones, wraps long words, at most three lines.
+                      The clamp hides overflow, and text-5xl's line height of 1
+                      cut the tail off a g, so each size sets its own. */}
+                  <h1 className="text-2xl leading-tight sm:text-4xl sm:leading-tight md:text-5xl md:leading-tight font-extrabold text-white mb-3 tracking-tight drop-shadow-lg break-words line-clamp-3">
                     {restaurant.name}
                   </h1>
                   <div className="flex flex-wrap items-center gap-3 text-white">
