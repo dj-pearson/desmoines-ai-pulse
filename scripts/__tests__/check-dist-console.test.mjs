@@ -35,12 +35,12 @@ const check = (name, cond, detail = '') => {
 // at column 0, so the check attributes it to that source.
 const CODE = 'console.error("x");export const a=1;\n';
 const mapFor = (file, source, mappings = 'AAAA') =>
-  JSON.stringify({ version: 3, file: `assets/${file}`, sources: [source], names: [], mappings });
+  JSON.stringify({ version: 3, file: `static/abc12345/${file}`, sources: [source], names: [], mappings });
 
-/** A fake project root holding dist/assets with the given chunks. */
+/** A fake project root holding dist/static/abc12345 with the given chunks. */
 function project(chunks) {
   const root = mkdtempSync(path.join(tmpdir(), 'dist-console-'));
-  const assets = path.join(root, 'dist', 'assets');
+  const assets = path.join(root, 'dist', 'static', 'abc12345');
   mkdirSync(assets, { recursive: true });
   for (const { file, source, code = CODE, mappings } of chunks) {
     writeFileSync(path.join(assets, file), code);
@@ -59,10 +59,10 @@ console.log('strip-sourcemaps moves maps out of dist instead of deleting them');
   const root = project([{ file: 'pdf-generator-aaaa.js', source: DEP }]);
   const r = run(STRIP, root);
   check('strip exits 0', r.status === 0, r.stderr);
-  check('no map left in dist', !existsSync(path.join(root, 'dist/assets/pdf-generator-aaaa.js.map')));
+  check('no map left in dist', !existsSync(path.join(root, 'dist/static/abc12345/pdf-generator-aaaa.js.map')));
   check(
-    'map kept under .sourcemaps/dist/assets',
-    existsSync(path.join(root, '.sourcemaps/dist/assets/pdf-generator-aaaa.js.map')),
+    'map kept under .sourcemaps/dist/static/abc12345',
+    existsSync(path.join(root, '.sourcemaps/dist/static/abc12345/pdf-generator-aaaa.js.map')),
   );
   const c = run(CHECK, root);
   check('a dependency call in a non-vendor chunk passes after strip', c.status === 0, c.stderr || c.stdout);
@@ -95,7 +95,7 @@ console.log('\nwith no map anywhere, a non-vendor chunk is still app code');
 console.log('\na moved map for a different chunk is not used');
 {
   const root = project([{ file: 'pdf-generator-eeee.js' }]);
-  const moved = path.join(root, '.sourcemaps/dist/assets');
+  const moved = path.join(root, '.sourcemaps/dist/static/abc12345');
   mkdirSync(moved, { recursive: true });
   // Right name on disk, but its `file` says it belongs to another chunk.
   writeFileSync(path.join(moved, 'pdf-generator-eeee.js.map'), mapFor('pdf-generator-ffff.js', DEP));
@@ -107,7 +107,7 @@ console.log('\na moved map for a different chunk is not used');
 console.log('\nstrip empties .sourcemaps/dist first');
 {
   const root = project([{ file: 'app-gggg.js', source: APP }]);
-  const stale = path.join(root, '.sourcemaps/dist/assets/old-hhhh.js.map');
+  const stale = path.join(root, '.sourcemaps/dist/static/abc12345/old-hhhh.js.map');
   mkdirSync(path.dirname(stale), { recursive: true });
   writeFileSync(stale, '{}');
   run(STRIP, root);

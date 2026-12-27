@@ -17940,6 +17940,23 @@
       "initiativeRank": 2
     },
     {
+      "id": "WEB-OPS-048",
+      "title": "A deploy left index.html cached as scripts and broke the site for browsers",
+      "description": "From 2026-12-23 to at least 2026-12-27 browsers served by Cloudflare in Chicago got an error page on every route. While v1.1.4 spread, new pages asked edges still on the old build for new script names; the old build answered index.html with a 200, and the /assets/* rule cached that for a year. The post-deploy check passed because it asks without an Origin header, which Cloudflare caches separately, and never opened a script.",
+      "acceptanceCriteria": [
+        "Each release writes scripts to its own folder and only that folder is cached for a year",
+        "A missing script answers 404 with no-store",
+        "The live-site check requests every script as a browser does and fails on a web page",
+        "After the release, the pages render in a browser on the live site"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": "Reproduced and verified in wrangler pages dev. Open: the last criterion, after the v1.1.5 release and one Purge Everything.",
+      "lane": "reliability",
+      "initiative": "top10-2026-12",
+      "initiativeRank": 2
+    },
+    {
       "id": "WEB-SEO-081",
       "title": "One running event takes a sitemap URL and a prerender slot for every day it was crawled, so 424 event pages went unrendered",
       "description": "Measured 2026-12-21: sitemap-events.xml has 1,056 event URLs, 632 of them with a start date in the past, covering 233 distinct titles. 687 visible running rows cover 80 title and venue pairs. The same day's CI build rendered 1,495 routes and left 424 events over budget.",

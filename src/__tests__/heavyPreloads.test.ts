@@ -23,15 +23,15 @@ function chunk(fileName: string, name: string, bytes: number): OutputChunk {
 const HEAVY = HEAVY_PRELOAD_BYTES + 1;
 
 const BUNDLE: OutputBundle = {
-  "assets/vendor-supabase-AAA.js": chunk("assets/vendor-supabase-AAA.js", "vendor-supabase", 221_000),
-  "assets/vendor-react-BBB.js": chunk("assets/vendor-react-BBB.js", "vendor-react", HEAVY),
-  "assets/vendor-react-ecosystem-CCC.js": chunk("assets/vendor-react-ecosystem-CCC.js", "vendor-react-ecosystem", 60_000),
-  "assets/HeroCityLite-DDD.js": chunk("assets/HeroCityLite-DDD.js", "HeroCityLite", 800_000),
-  "assets/vendor-react-three-EEE.js": chunk("assets/vendor-react-three-EEE.js", "vendor-react-three", HEAVY),
-  "assets/small-FFF.js": chunk("assets/small-FFF.js", "small", 4_000),
+  "static/abc12345/vendor-supabase-AAA.js": chunk("static/abc12345/vendor-supabase-AAA.js", "vendor-supabase", 221_000),
+  "static/abc12345/vendor-react-BBB.js": chunk("static/abc12345/vendor-react-BBB.js", "vendor-react", HEAVY),
+  "static/abc12345/vendor-react-ecosystem-CCC.js": chunk("static/abc12345/vendor-react-ecosystem-CCC.js", "vendor-react-ecosystem", 60_000),
+  "static/abc12345/HeroCityLite-DDD.js": chunk("static/abc12345/HeroCityLite-DDD.js", "HeroCityLite", 800_000),
+  "static/abc12345/vendor-react-three-EEE.js": chunk("static/abc12345/vendor-react-three-EEE.js", "vendor-react-three", HEAVY),
+  "static/abc12345/small-FFF.js": chunk("static/abc12345/small-FFF.js", "small", 4_000),
 };
 
-const link = (file: string) => `<link rel="modulepreload" crossorigin href="/assets/${file}">\n`;
+const link = (file: string) => `<link rel="modulepreload" crossorigin href="/static/abc12345/${file}">\n`;
 
 const NORMAL_HTML =
   link("vendor-react-BBB.js") + link("vendor-react-ecosystem-CCC.js") + link("vendor-supabase-AAA.js") + link("small-FFF.js");

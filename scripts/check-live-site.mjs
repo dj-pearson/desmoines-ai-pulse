@@ -51,6 +51,34 @@ export async function read(url, headers = {}) {
   }
 }
 
+/**
+ * The scripts and styles the site loads, asked for as a browser asks: with an
+ * Origin, because Cloudflare caches that answer apart from the plain one
+ * (WEB-OPS-048). For four days from 2026-12-23 visitors got index.html in
+ * place of some scripts while every page here answered 200. Reads the files the page
+ * names, then the ones its entry script lists for lazy routes.
+ */
+export async function checkBuildFiles(site, html) {
+  const headers = { Origin: site };
+  const text = async (path) => {
+    const body = await read(`${site}${path}`, headers).catch((err) => fail(`needs ${path}, which ${err.message}`));
+    return /^\s*</.test(body) ? fail(`needs ${path}, which answered with a web page`) : body;
+  };
+  const named = [...new Set([...html.matchAll(/(?:src|href)="(\/(?:static|assets)\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]))];
+  const entry = /<script\b[^>]*\bsrc="(\/(?:static|assets)\/[^"]+\.js)"/.exec(html)?.[1] ?? fail('loads no script of its own');
+  const listed = [...(await text(entry)).matchAll(/"((?:static|assets)\/[^"]+\.(?:js|css))"/g)].map((m) => `/${m[1]}`);
+  const queue = [...new Set([...named, ...listed])].filter((p) => p !== entry);
+  const bad = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 12 }, async () => {
+      while (next < queue.length) await text(queue[next++]).catch((err) => bad.push(err.message));
+    }),
+  );
+  if (bad.length > 0) fail(`${bad[0]}${bad.length > 1 ? ` (and ${bad.length - 1} more files)` : ''}`);
+  return queue.length + 1;
+}
+
 const withoutSlash = (url) => url.replace(/\/+$/, '');
 
 /** A page must name itself as canonical and have a heading; an app shell or an error page does not. */
@@ -116,7 +144,9 @@ export async function checkSite(cfg) {
 
   await Promise.all([
     restaurantPaths,
-    check('/', () => page('/')),
+    check('/', () => page('/')).then(
+      (html) => html && check('The home page scripts', () => checkBuildFiles(site, html)),
+    ),
     check('/events', async () => eventLinks(await page('/events'))[0] ?? fail('links to no event')).then(
       (path) => path && details && check(path, () => page(path)),
     ),

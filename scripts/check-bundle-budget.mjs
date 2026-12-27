@@ -71,7 +71,7 @@ export function criticalPathChunks(distDir) {
   const html = readFileSync(join(distDir, 'index.html'), 'utf8');
   // Both <script src> and <link href> -- a modulepreload is still critical
   // path, it is fetched before first paint.
-  const refs = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.js)"/g)].map((m) => m[1]))];
+  const refs = [...new Set([...html.matchAll(/(?:src|href)="(\/static\/[^"]+\.js)"/g)].map((m) => m[1]))];
   const out = [];
   for (const ref of refs.sort()) {
     const p = join(distDir, ref.replace(/^\//, ''));
@@ -89,12 +89,12 @@ export function criticalPathChunks(distDir) {
  * its plugin's generateBundle runs before Vite's; if that ever stops holding,
  * the trim becomes a silent no-op. This is the check that notices.
  *
- * Returns the critical-path refs ("/assets/vendor-react-x.js") that appear in
+ * Returns the critical-path refs ("/static/<commit>/vendor-react-x.js") that appear in
  * the entry's mapDeps list. Empty means the trim held.
  */
 export function criticalChunksInEntryPreloads(distDir) {
   const html = readFileSync(join(distDir, 'index.html'), 'utf8');
-  const entry = html.match(/<script[^>]*type="module"[^>]*src="(\/assets\/[^"]+\.js)"/)?.[1];
+  const entry = html.match(/<script[^>]*type="module"[^>]*src="(\/static\/[^"]+\.js)"/)?.[1];
   if (!entry) return [];
   const code = readFileSync(join(distDir, entry.replace(/^\//, '')), 'utf8');
   const list = code.match(/m\.f=(\[[^\]]*\])/)?.[1];
