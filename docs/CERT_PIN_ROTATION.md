@@ -19,7 +19,7 @@ the two-pin floor; the leaf and WE1 rows are earlier keys kept in the union:
 | Role | Subject | Rotates |
 |---|---|---|
 | leaf | `CN=supabase.co` | ~90 days (GTS issues short-lived certs) |
-| intermediate | Google Trust Services, `CN=WE6` (since December 2026) | was assumed to be years; WE1 lasted under six months here |
+| intermediate | Google Trust Services, `CN=WE6` (since December 2026) | not fixed; WE1 was replaced in December 2026 |
 | intermediate | Google Trust Services, `CN=WE1` (previous) | remove in a later release |
 | root | Google Trust Services LLC, `CN=GTS Root R4` | ~decade |
 
