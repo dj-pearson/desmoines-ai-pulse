@@ -113,6 +113,14 @@ if (buildsShippableArtifact) {
     }
 }
 
+/**
+ * -Pscreens adds the test that photographs every main screen (src/screens,
+ * run by the `screens` job in android-ci.yml through scripts/app-screens.mjs).
+ * Without the property none of it is configured: no source, no dependency, no
+ * device, and no manifest change, so ordinary and release builds are untouched.
+ */
+val takesScreens = providers.gradleProperty("screens").isPresent
+
 android {
     namespace = "com.desmoines.aipulse"
     compileSdk = 37
@@ -229,6 +237,16 @@ android {
     }
 
     @Suppress("UnstableApiUsage")
+    if (takesScreens) {
+        sourceSets.getByName("androidTest").kotlin.srcDir("src/screens/java")
+        // "debug", never "main": the exception that allows plain http to the
+        // fixture server must have no way into a release build.
+        sourceSets.getByName("debug") {
+            manifest.srcFile("src/screens/AndroidManifest.xml")
+            res.srcDir("src/screens/res")
+        }
+    }
+
     testOptions {
         // AND-AUDIT-014. Audited 2026-08-29 by turning this off and running the
         // suite: 12 failures across 6 classes, and exactly one cause -
@@ -276,6 +294,15 @@ android {
                     device = "Pixel 6"
                     apiLevel = 36
                     systemImageSource = "aosp"
+                }
+                // A full image with Play services: the ATD image above does not
+                // draw to a real screen, and the map needs Play services.
+                if (takesScreens) {
+                    create("screens") {
+                        device = "Pixel 6"
+                        apiLevel = 34
+                        systemImageSource = "google"
+                    }
                 }
             }
         }
@@ -534,6 +561,10 @@ dependencies {
     // exists to reproduce, which is the one thing this must not do.
     androidTestImplementation("androidx.tracing:tracing:1.2.0")
     kspAndroidTest(libs.hilt.compiler)
+    if (takesScreens) {
+        androidTestImplementation(libs.accessibility.test.framework)
+    }
+
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
 }

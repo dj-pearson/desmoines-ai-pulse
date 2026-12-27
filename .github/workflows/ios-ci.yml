@@ -63,6 +63,11 @@ on:
           - minor
           - major
           - none
+      screens:
+        description: 'Only take pictures of the main screens (scripts/app-screens.mjs)'
+        required: false
+        default: false
+        type: boolean
 
 env:
   XCODE_VERSION: '26.0'
@@ -80,7 +85,9 @@ permissions:
 
 # Prevent duplicate runs on the same branch and cancel stale ones
 concurrency:
-  group: ios-ci-${{ github.ref }}
+  # A screens run gets its own group: it must not cancel a normal run on the
+  # same branch, or be cancelled by one.
+  group: ios-ci-${{ github.ref }}${{ inputs.screens && '-screens' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -222,7 +229,7 @@ jobs:
     timeout-minutes: 30
     needs: [version-bump]
     # Run even if version-bump was skipped (PRs, manual dispatch)
-    if: always() && !failure() && !cancelled()
+    if: always() && !failure() && !cancelled() && !inputs.screens
 
     steps:
       - name: Checkout code
@@ -397,6 +404,7 @@ jobs:
   # ================================================================
   validate-config:
     name: Validate iOS Configuration
+    if: ${{ !inputs.screens }}
     runs-on: ubuntu-latest
 
     steps:
@@ -482,3 +490,78 @@ jobs:
 
       - name: Verify certificate pins against the live host
         run: bash scripts/verify-cert-pins.sh
+
+  # ================================================================
+  # Pictures of the main screens, for a reviewer with no Mac
+  # ================================================================
+  # Dispatch only. The app is built against a fixture server on this runner, so
+  # the screens have rows in them and the app needs no fixture code. The images,
+  # the accessibility audit and the server's log are one artifact.
+  screens:
+    name: Screens
+    if: github.event_name == 'workflow_dispatch' && inputs.screens
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      SCREENS_DIR: ${{ github.workspace }}/screens
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Select Xcode version
+        run: |
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Start the fixture server
+        run: |
+          mkdir -p "$SCREENS_DIR"
+          nohup node scripts/app-screens/fixture-server.mjs --port 8787 --out "$SCREENS_DIR" > "$SCREENS_DIR/server.txt" 2>&1 &
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8787/__health
+
+      # Plain http to this machine is refused by default. The exception goes
+      # into this checkout only; the committed Info.plist keeps the strict one.
+      - name: Point the app at the fixture server
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" DesMoinesInsider/Resources/Info.plist
+          SUPABASE_URL="http://127.0.0.1:8787" SUPABASE_ANON_KEY="fixture-key" bash scripts/generate-secrets.sh
+          xcodegen generate
+
+      # No signing overrides here: the simulator build signs itself locally, and
+      # without that the keychain refuses the session and nobody stays signed in.
+      - name: Take the pictures
+        timeout-minutes: 60
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -o pipefail
+          TEST_RUNNER_SCREENS_DIR="$SCREENS_DIR" xcodebuild test \
+            -project DesMoinesInsider.xcodeproj \
+            -scheme DesMoinesInsiderScreens \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm-cache" \
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild-screens.log" | xcpretty --test || {
+              grep -E "(error:|Test Case.*failed)" "$RUNNER_TEMP/xcodebuild-screens.log" | head -40 | tee "$SCREENS_DIR/errors.txt"
+              exit 1
+            }
+
+      # Also after a failure: a picture of the wrong screen is the explanation.
+      - name: Upload the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screens
+          path: screens/
+          retention-days: 14

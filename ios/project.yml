@@ -161,6 +161,30 @@ targets:
     dependencies:
       - target: DesMoinesInsider
 
+  # ──────────────────────────────────────────────────
+  # Screens Target: pictures of every main screen for review.
+  # Built only by the `screens` job in ios-ci.yml; no other scheme names it.
+  # ──────────────────────────────────────────────────
+  DesMoinesInsiderScreens:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: DesMoinesInsiderScreens
+        excludes:
+          - "**/.DS_Store"
+      # Copied into the test bundle so the paywall has products to price.
+      - path: DesMoinesInsider/Resources/Products.storekit
+        buildPhase: resources
+    settings:
+      base:
+        INFOPLIST_FILE: DesMoinesInsiderScreens/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.desmoines.aipulse.screens
+        TEST_HOST: ""
+        TEST_TARGET_NAME: DesMoinesInsider
+    dependencies:
+      - target: DesMoinesInsider
+
 schemes:
   DesMoinesInsider:
     build:
@@ -190,3 +214,14 @@ schemes:
       config: Debug
       targets:
         - DesMoinesInsiderUITests
+
+  # Pictures of every main screen (docs/module-program/README.md)
+  DesMoinesInsiderScreens:
+    build:
+      targets:
+        DesMoinesInsider: all
+        DesMoinesInsiderScreens: [test]
+    test:
+      config: Debug
+      targets:
+        - DesMoinesInsiderScreens
