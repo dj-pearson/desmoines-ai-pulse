@@ -1,0 +1,33 @@
+{
+  "_comment": [
+    "Where a restaurant's hours came from, and which days they are likely to be wrong (src/lib/hoursTrust.ts).",
+    "Reader: src/lib/__tests__/hoursTrust.test.ts. Written so the apps can read the same cases.",
+    "Every instant carries its offset, and every date printed is Central."
+  ],
+  "holidays": [
+    { "at": "2027-01-01T12:00:00-06:00", "name": "New Year's Day" },
+    { "at": "2027-01-01T05:30:00Z", "name": null },
+    { "at": "2027-01-01T06:00:00Z", "name": "New Year's Day" },
+    { "at": "2027-03-28T12:00:00-05:00", "name": "Easter Sunday" },
+    { "at": "2027-04-04T12:00:00-05:00", "name": null },
+    { "at": "2026-04-05T12:00:00-05:00", "name": "Easter Sunday" },
+    { "at": "2027-07-04T12:00:00-05:00", "name": "Fourth of July" },
+    { "at": "2026-11-26T12:00:00-06:00", "name": "Thanksgiving" },
+    { "at": "2026-11-19T12:00:00-06:00", "name": null },
+    { "at": "2027-11-25T12:00:00-06:00", "name": "Thanksgiving" },
+    { "at": "2026-12-24T12:00:00-06:00", "name": "Christmas Eve" },
+    { "at": "2026-12-25T12:00:00-06:00", "name": "Christmas Day" },
+    { "at": "2026-12-26T12:00:00-06:00", "name": null }
+  ],
+  "trust": [
+    { "name": "30 days old is still a check", "now": "2026-12-30T18:00:00Z", "hours_json": { "source": "google-places", "fetchedAt": "2026-11-30T18:00:00Z", "periods": [{}] }, "line": "Hours from Google, checked Nov 30, 2026" },
+    { "name": "31 days old says call ahead", "now": "2026-12-31T18:00:00Z", "hours_json": { "source": "google-places", "fetchedAt": "2026-11-30T18:00:00Z", "periods": [{}] }, "line": "Hours last checked Nov 30, 2026, call ahead" },
+    { "name": "the date is Central, not UTC", "now": "2026-12-27T18:00:00Z", "hours_json": { "fetchedAt": "2026-12-21T03:00:00Z", "periods": [{}] }, "line": "Hours from Google, checked Dec 20, 2026" },
+    { "name": "an owner's hours name the owner, whatever their age", "now": "2027-06-01T18:00:00Z", "hours_json": { "source": "owner", "setAt": "2026-12-01T18:00:00Z", "periods": [{}] }, "line": "Hours from the owner, updated Dec 1, 2026" },
+    { "name": "an owner's hours with no date", "now": "2026-12-27T18:00:00Z", "hours_json": { "source": "owner", "periods": [{}] }, "line": "Hours from the owner" },
+    { "name": "an unreadable date vouches for nothing", "now": "2026-12-27T18:00:00Z", "hours_json": { "fetchedAt": "last week", "periods": [{}] }, "line": null },
+    { "name": "no date", "now": "2026-12-27T18:00:00Z", "hours_json": { "periods": [{}] }, "line": null },
+    { "name": "no periods", "now": "2026-12-27T18:00:00Z", "hours_json": { "fetchedAt": "2026-12-20T18:00:00Z", "periods": [] }, "line": null },
+    { "name": "no hours at all", "now": "2026-12-27T18:00:00Z", "hours_json": null, "line": null }
+  ]
+}

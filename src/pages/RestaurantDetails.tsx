@@ -56,6 +56,7 @@ import {
   type StoredOpeningHours,
 } from "@/lib/restaurantHours";
 import { useMinuteClock } from "@/hooks/useMinuteClock";
+import { HOLIDAY_OPEN_LINE, holidayName } from "@/lib/hoursTrust";
 import { isPermanentlyClosedRestaurant, isShutRestaurant } from "@/lib/restaurantStatus";
 import { useRestaurantMenu } from "@/hooks/useRestaurantMenu";
 import { useRestaurantAreaPages } from "@/hooks/useRestaurantAreaPages";
@@ -163,22 +164,6 @@ function centralDate(value: unknown): string | null {
   return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "America/Chicago" });
 }
 
-/**
- * Where the hours came from. Google's carry fetchedAt (_shared/placeHours.ts);
- * hours the owner set carry source "owner" and setAt instead (WEB-ADS-048,
- * owner_hours_json), and are not described as a Google check.
- */
-function hoursSourceLine(hoursJson: StoredOpeningHours | null | undefined): string | null {
-  if (!hoursJson?.periods?.length) return null;
-  const raw = hoursJson as { fetchedAt?: unknown; setAt?: unknown; source?: unknown };
-  if (raw.source === "owner") {
-    const setOn = centralDate(raw.setAt);
-    return setOn ? `Hours from the owner, updated ${setOn}` : "Hours from the owner";
-  }
-  const checkedOn = centralDate(raw.fetchedAt);
-  return checkedOn ? `Hours from Google, checked ${checkedOn}` : null;
-}
-
 /** The restaurant row by slug, falling back to the id only when the param is a uuid. */
 function useRestaurantDetail(slug: string | undefined) {
   return useQuery({
@@ -196,7 +181,6 @@ interface ProvenanceProps {
   priceFromGoogle: boolean;
   menuCapturedAt: string | null;
   menuFromTheirSite: boolean;
-  hoursLine: string | null;
 }
 
 /** "Rating from Google, 312 reviews, checked November 21, 2026". */
@@ -213,7 +197,8 @@ function ratingProvenanceLine(rating: GoogleRatingSummary): string {
 
 /**
  * Where the facts on this page came from, each with its source and date
- * (WP3.6, bet 4). It replaced a blanket freshness badge that measured when
+ * (WP3.6, bet 4). The hours carry theirs directly under the hours table
+ * (RestaurantStatus). It replaced a blanket freshness badge that measured when
  * any column last changed, not whether anyone checked anything.
  */
 function RestaurantProvenance({
@@ -222,14 +207,12 @@ function RestaurantProvenance({
   priceFromGoogle,
   menuCapturedAt,
   menuFromTheirSite,
-  hoursLine,
 }: ProvenanceProps) {
   const ratingLine = rating ? ratingProvenanceLine(rating) : null;
   const lines = [
     ratingLine,
     priceFromGoogle ? "Price level from Google" : null,
     menuCapturedAt ? `Menu captured ${menuCapturedAt}${menuFromTheirSite ? " from their site" : ""}` : null,
-    hoursLine,
   ].filter((l): l is string => !!l);
   if (lines.length === 0) return null;
   return (
@@ -665,7 +648,9 @@ export default function RestaurantDetails() {
   const showTonight = !lifecycle && tonight.events.length > 0;
   const statusLine = liveStatus ? formatOpenStatusLine(liveStatus) : null;
   const restaurantHoursLine =
-    statusLine && (liveStatus?.closesAt || liveStatus?.nextOpensAt) ? `${statusLine} CT` : statusLine;
+    liveStatus?.isOpen && holidayName(now)
+      ? HOLIDAY_OPEN_LINE
+      : statusLine && (liveStatus?.closesAt || liveStatus?.nextOpensAt) ? `${statusLine} CT` : statusLine;
   // WEB-BE-077: AI copy carries its date, is hidden once over a year old, and
   // is never shown for a shut place (it may describe the place as open).
   const copyMeta = restaurant as { description_source?: string | null; geo_generated_at?: string | null };
@@ -1344,7 +1329,6 @@ export default function RestaurantDetails() {
           priceFromGoogle={!!tier && priceIsGoogle}
           menuCapturedAt={menuCapturedAt}
           menuFromTheirSite={menuFromTheirSite}
-          hoursLine={lifecycle !== "closed" ? hoursSourceLine(hoursJson) : null}
         />
       </div>
       <BackToTop />
