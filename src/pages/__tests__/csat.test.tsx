@@ -57,7 +57,7 @@ describe("/csat", () => {
     expect(invoke).toHaveBeenCalledTimes(1);
 
     invoke.mockResolvedValueOnce({ data: { ok: true, alreadyRated: true, commentSaved: true }, error: null });
-    await userEvent.type(screen.getByLabelText("Add a comment (optional)"), "Quick answer");
+    await userEvent.type(screen.getByLabelText("Add comments (optional)"), "Quick answer");
     await userEvent.click(screen.getByRole("button", { name: "Send comment" }));
     expect(await screen.findByText(/your rating and your comment/)).toBeTruthy();
     expect(invoke.mock.calls[1][1].body).toEqual({ ticketId: "t1", score: 4, comment: "Quick answer" });
@@ -66,7 +66,7 @@ describe("/csat", () => {
   it("says when a comment was not added because there already is one", async () => {
     invoke.mockResolvedValue({ data: { ok: true, alreadyRated: true, commentSaved: false }, error: null });
     open("/csat?ticket=t1&score=4");
-    await userEvent.type(await screen.findByLabelText("Add a comment (optional)"), "Again");
+    await userEvent.type(await screen.findByLabelText("Add comments (optional)"), "Again");
     await userEvent.click(screen.getByRole("button", { name: "Send comment" }));
     expect(await screen.findByText(/wasn't added/)).toBeTruthy();
   });

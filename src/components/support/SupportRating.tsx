@@ -125,7 +125,7 @@ export function SupportRating({ ticketId, tappedScore, onRated }: SupportRatingP
       {commentState === "open" && (
         <>
           <div className="space-y-2">
-            <Label htmlFor={`${id}-comment`}>{rated ? "Add a comment (optional)" : "Comment (optional)"}</Label>
+            <Label htmlFor={`${id}-comment`}>{rated ? "Add comments (optional)" : "Comments (optional)"}</Label>
             <Textarea
               id={`${id}-comment`}
               value={comment}

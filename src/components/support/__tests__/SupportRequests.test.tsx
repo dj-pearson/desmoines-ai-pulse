@@ -170,7 +170,7 @@ describe("SupportRequests", () => {
     await userEvent.click(await screen.findByRole("radio", { name: "4 stars" }));
     await userEvent.click(screen.getByRole("button", { name: "Send rating" }));
     expect(await screen.findByText("Thanks. You rated this 4 out of 5.")).toBeTruthy();
-    expect(screen.getByLabelText("Add a comment (optional)")).toBeTruthy();
+    expect(screen.getByLabelText("Add comments (optional)")).toBeTruthy();
   });
 
   it("does not ask for a rating twice, or before it is resolved", async () => {
