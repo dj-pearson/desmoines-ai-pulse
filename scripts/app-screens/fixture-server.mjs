@@ -209,7 +209,7 @@ export function rpcs({ tables, ledger, itinerary }, now) {
     get_active_ads: () => [],
     get_my_taste_signals: () => [],
     voting_category_tallies: () => tables.voting_categories.map((c) => ({ category_id: c.id, vote_count: 64 })),
-    voting_award_winners: () => [],
+    voting_winners: () => [],
     review_author_names: () => [],
     increment_event_view: () => null,
     get_surprise_pick: () => upcoming.slice(0, 1),

@@ -1,15 +1,12 @@
 package com.desmoines.aipulse.screens
 
 import android.Manifest
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.net.Uri
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.desmoines.aipulse.BuildConfig
@@ -62,12 +59,10 @@ class ScreensTest {
     private val automation = instrumentation.uiAutomation
     private val context = instrumentation.targetContext
     private val missing = mutableListOf<String>()
-    private var scenario: ActivityScenario<MainActivity>? = null
     private var mode = Mode.LIGHT
 
     @After
     fun tearDown() {
-        scenario?.close()
         shell("cmd uimode night no")
         shell("settings put system font_scale 1.0")
     }
@@ -167,10 +162,14 @@ class ScreensTest {
 
     /** A new activity each time, so one screen's scroll or dialog cannot leak into the next. */
     private fun open(link: String) {
-        scenario?.close()
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("com.desmoines.aipulse://$link"))
-            .setClass(context, MainActivity::class.java)
-        scenario = ActivityScenario.launch(intent)
+        // Not ActivityScenario: it knows its activity by the intent, and
+        // MainActivity clears the link from the intent once it has handled it,
+        // so the scenario waits forever for an activity that is already up.
+        // 0x10008000 is NEW_TASK and CLEAR_TASK.
+        shell(
+            "am start -W -f 0x10008000 -a android.intent.action.VIEW" +
+                " -d com.desmoines.aipulse://$link -n ${context.packageName}/${MainActivity::class.java.name}",
+        )
         // CI's emulator image is a debuggable one, so the app's root warning
         // comes up over every launch.
         waitFor(ROOT_WARNING, timeout = 6_000)?.let {

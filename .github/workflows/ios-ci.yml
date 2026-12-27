@@ -539,21 +539,45 @@ jobs:
           SUPABASE_URL="http://127.0.0.1:8787" SUPABASE_ANON_KEY="fixture-key" bash scripts/generate-secrets.sh
           xcodegen generate
 
+      # Built before a phone is named: on a fresh runner Xcode has not listed its
+      # simulators yet, and naming one straight away fails to find it.
+      #
       # No signing overrides here: the simulator build signs itself locally, and
       # without that the keychain refuses the session and nobody stays signed in.
+      - name: Build the app and the screens test
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project DesMoinesInsider.xcodeproj \
+            -scheme DesMoinesInsiderScreens \
+            -configuration Debug \
+            -destination "generic/platform=iOS Simulator" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm-cache" \
+            2>&1 | tee "$RUNNER_TEMP/screens-build.log" | xcpretty || {
+              grep -E "error:" -A3 "$RUNNER_TEMP/screens-build.log" | head -60 | tee "$SCREENS_DIR/errors.txt"
+              exit 1
+            }
+
+      - name: Start the phone
+        run: |
+          xcrun simctl list devices available
+          xcrun simctl boot "iPhone 16" || true
+          xcrun simctl bootstatus "iPhone 16"
+
       - name: Take the pictures
         timeout-minutes: 60
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -o pipefail
-          TEST_RUNNER_SCREENS_DIR="$SCREENS_DIR" xcodebuild test \
+          TEST_RUNNER_SCREENS_DIR="$SCREENS_DIR" xcodebuild test-without-building \
             -project DesMoinesInsider.xcodeproj \
             -scheme DesMoinesInsiderScreens \
             -configuration Debug \
             -destination "platform=iOS Simulator,name=iPhone 16,OS=latest" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm-cache" \
-            2>&1 | tee "$RUNNER_TEMP/xcodebuild-screens.log" | xcpretty --test || {
-              grep -E "(error:|Test Case.*failed)" "$RUNNER_TEMP/xcodebuild-screens.log" | head -40 | tee "$SCREENS_DIR/errors.txt"
+            2>&1 | tee "$RUNNER_TEMP/screens-test.log" | xcpretty --test || {
+              grep -E "error:|Test Case.*failed" -A3 "$RUNNER_TEMP/screens-test.log" | head -60 | tee "$SCREENS_DIR/errors.txt"
               exit 1
             }
 
