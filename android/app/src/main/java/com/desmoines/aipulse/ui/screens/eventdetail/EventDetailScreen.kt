@@ -103,6 +103,7 @@ import com.desmoines.aipulse.ui.theme.glassSurface
 import com.desmoines.aipulse.util.EventPastState
 import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventSeries
+import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.rememberHapticPerformer
 
@@ -456,6 +457,7 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
     val dayText = EventTimeText.dayText(event, "EEEE, MMMM d, yyyy") ?: return
     val timeText = EventTimeText.timeText(event) ?: return
     val movedFrom = if (isPast) null else EventTimeText.movedFromText(event)
+    val runs = if (isPast) null else EventRunText.detailLabel(event)
 
     Row(
         modifier = Modifier
@@ -464,7 +466,7 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
             .semantics(mergeDescendants = true) {
                 val label = EventTimeText.spokenDateTime(event, "EEEE, MMMM d, yyyy") ?: dayText
                 val urgency = event.status.label ?: if (isPast) null else event.urgencyLabel
-                contentDescription = listOfNotNull(label, movedFrom, urgency).joinToString(". ")
+                contentDescription = listOfNotNull(label, runs, movedFrom, urgency).joinToString(". ")
             },
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -486,6 +488,13 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (runs != null) {
+                Text(
+                    text = runs,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (movedFrom != null) {
                 Text(
                     text = movedFrom,

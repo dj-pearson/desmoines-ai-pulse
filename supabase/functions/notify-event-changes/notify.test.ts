@@ -206,6 +206,30 @@ Deno.test("told it was cancelled, then told it is back on", async () => {
   assert.equal((await w.run(later)).emailsSent, 0);
 });
 
+Deno.test("cancelled, back on, cancelled again: the last word is mailed, once", async () => {
+  const w = world({ events: [event(cancelled)], event_changes: [cancel(1)] });
+  await w.run();
+  const flip = async (event_status: string, hours: number) => {
+    const at = new Date(NOW.getTime() + hours * 3_600_000);
+    const old_status = w.db.tables.events[0].event_status as "cancelled" | "scheduled";
+    Object.assign(w.db.tables.events[0], { event_status });
+    w.db.tables.event_changes.push(
+      change({ old_start: FRI_7PM, old_status, new_start: FRI_7PM, new_status: event_status as "cancelled", changed_at: hoursAgo(1, at) }),
+    );
+    return (await w.run(at)).emailsSent;
+  };
+  assert.equal(await flip("scheduled", 3), 1);
+  assert.equal(await flip("cancelled", 5), 1);
+  assert.match(w.mail[2].text, /Cancelled/);
+  assert.equal((await w.run(new Date(NOW.getTime() + 6 * 3_600_000))).emailsSent, 0);
+  assert.equal(w.db.tables.event_change_notices.length, 2);
+
+  // Back on for the second time inside 12 hours waits, then goes out.
+  assert.equal(await flip("scheduled", 8), 0);
+  assert.equal((await w.run(new Date(NOW.getTime() + 16 * 3_600_000))).emailsSent, 1);
+  assert.match(w.mail[3].text, /Back on/);
+});
+
 Deno.test("an event still changing waits half an hour", async () => {
   const w = world({ event_changes: [change({ changed_at: hoursAgo(0.4) })] });
   assert.equal((await w.run()).emailsSent, 0);

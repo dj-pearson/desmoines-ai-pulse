@@ -91,6 +91,7 @@ import com.desmoines.aipulse.ui.components.BannerStyle
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
 import com.desmoines.aipulse.util.EventCalendarEntry
 import com.desmoines.aipulse.util.EventReminderTiming
+import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.minHitTarget
 import com.desmoines.aipulse.util.rememberHapticPerformer
@@ -504,7 +505,9 @@ private fun FavoriteEventRow(
                     color = if (isPast) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 )
 
-                EventTimeText.dateTimeText(event, "MMM d", "h:mm a", ", ")?.let { dateTime ->
+                val dateLine = EventRunText.cardLabel(event)
+                    ?: EventTimeText.dateTimeText(event, "MMM d", "h:mm a", ", ")
+                dateLine?.let { dateTime ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),

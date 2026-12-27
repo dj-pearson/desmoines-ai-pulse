@@ -1,6 +1,6 @@
 # Automation Jobs — pg_cron Inventory
 
-**Last updated:** 2026-11-21 (WEB-AUTO-019 - restaurant verification jobs)
+**Last updated:** 2026-12-27 (notify-event-changes)
 
 Every scheduled job (pg_cron → edge function or SQL) is listed here. Jobs wrapped
 with `_shared/jobRunner.ts` record each run in `automation_job_runs` and surface
@@ -26,6 +26,7 @@ All times UTC. Schedules are cron expressions (`min hour dom mon dow`).
 | `generate-weekend-guide` | scheduled | fn `generate-weekend-guide` | Build the weekend guide | — |
 | `generate-recurring-event-instances` | `0 8 * * *` | SQL | Materialize recurring event instances | — |
 | `send-event-reminders-hourly` | `0 * * * *` | fn `send-event-reminders` | Email event reminders | — |
+| `notify-event-changes` | `23 * * * *` | fn `notify-event-changes` | Email people whose saved event moved or was called off, once per change. More than 50 changed events in 48 hours fails the run and sends nothing | ✅ |
 | `process-event-reminders-direct` | `0 * * * *` | SQL/fn | Direct reminder processing | — |
 | `send-weekly-digest` | `0 8 * * *` | fn `send-weekly-digest` | Weekly digest email | — |
 | **`assemble-weekly-digest`** | `0 14 * * 2` | fn `assemble-weekly-digest` | **Auto-assemble + schedule the weekly digest (top events / restaurants / newest article); validation-gated. Pause via `feature_flags.weekly_digest_enabled` (WEB-AUTO-008)** | ✅ |

@@ -105,6 +105,44 @@ export async function notifyEventChanges(deps: NotifyDeps): Promise<NotifyResult
   }
 }
 
+/** A show put back on, or moved back, waits this long before the same mail goes out again. */
+const REPEAT_AFTER_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Takes over a notice that was already sent, for news that is true again: told
+ * cancelled, told back on, now cancelled once more. Without it the last mail
+ * says the show is on. The caller only gets here when our latest mail said
+ * something else, so a standing nobody has heard differently about never
+ * repeats. Being called off is repeated at once; the rest waits, so a listing
+ * that flips back and forth can't mail every hour.
+ *
+ * Matching on the old sent_at lets one of two overlapping runs have it.
+ */
+async function reclaim(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  userId: string,
+  event: CurrentEvent,
+  sentAt: ReadonlyMap<string, string>,
+  now: Date,
+): Promise<string | null> {
+  const standing = currentStanding(event);
+  const key = changeKey(standing);
+  const sent = sentAt.get(`${userId}|${event.id}|${key}`);
+  if (!sent) return null;
+  if (standing.status === "scheduled" && now.getTime() - Date.parse(sent) < REPEAT_AFTER_MS) return null;
+  const { data, error } = await supabase
+    .from("event_change_notices")
+    .update({ claimed_at: now.toISOString(), sent_at: null })
+    .eq("user_id", userId)
+    .eq("event_id", event.id)
+    .eq("change_key", key)
+    .eq("sent_at", sent)
+    .select("id");
+  if (error) console.error(`[notify-event-changes] reclaim failed for ${userId}: ${error.message}`);
+  return data?.[0]?.id ?? null;
+}
+
 interface Saved {
   user_id: string;
   event_id: string;
@@ -180,6 +218,7 @@ async function run({ supabase, canSend, send, siteUrl, now }: NotifyDeps): Promi
   }
 
   const told = new Map<string, { change_key: string; sent_at: string }>();
+  const sentAt = new Map<string, string>();
   for (
     const notice of await readByIds<{ user_id: string; event_id: string; change_key: string; sent_at: string | null }>(
       "event_change_notices",
@@ -194,6 +233,7 @@ async function run({ supabase, canSend, send, siteUrl, now }: NotifyDeps): Promi
   ) {
     if (!notice.sent_at) continue;
     const key = `${notice.user_id}|${notice.event_id}`;
+    sentAt.set(`${key}|${notice.change_key}`, notice.sent_at);
     const latest = told.get(key);
     if (!latest || Date.parse(notice.sent_at) > Date.parse(latest.sent_at)) {
       told.set(key, { change_key: notice.change_key, sent_at: notice.sent_at });
@@ -247,7 +287,11 @@ async function run({ supabase, canSend, send, siteUrl, now }: NotifyDeps): Promi
         .insert({ user_id: userId, event_id: item.event.id, change_key: changeKey(currentStanding(item.event)) })
         .select("id")
         .single();
-      if (error?.code === "23505") continue;
+      if (error?.code === "23505") {
+        const again = await reclaim(supabase, userId, item.event, sentAt, now);
+        if (again) claimed.push({ id: again, item });
+        continue;
+      }
       if (error) {
         console.error(`[notify-event-changes] claim failed for ${userId}: ${error.message}`);
         result.sendFailures++;

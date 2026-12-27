@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonArray
 import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventSlug
+import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
@@ -160,7 +161,7 @@ data class Event(
         get() {
             val parts = mutableListOf(title, eventCategory.displayName)
             status.label?.let { parts.add(it) }
-            EventTimeText.dayText(this, "EEEE, MMMM d")?.let { parts.add(it) }
+            (EventRunText.cardLabel(this) ?: EventTimeText.dayText(this, "EEEE, MMMM d"))?.let { parts.add(it) }
             parts.add(if (isFree) "Free event" else priceLabel)
             return parts.joinToString(". ")
         }

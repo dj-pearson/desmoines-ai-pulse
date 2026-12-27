@@ -357,6 +357,7 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
                 <Input
                   id="start_time"
                   type="time"
+                  className="dark:[color-scheme:dark]"
                   {...register("start_time")}
                 />
               </div>
@@ -366,6 +367,7 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
                 <Input
                   id="end_time"
                   type="time"
+                  className="dark:[color-scheme:dark]"
                   {...register("end_time")}
                 />
               </div>

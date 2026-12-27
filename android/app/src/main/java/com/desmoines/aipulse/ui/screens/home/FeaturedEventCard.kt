@@ -2,6 +2,7 @@ package com.desmoines.aipulse.ui.screens.home
 
 import com.desmoines.aipulse.ui.components.EventStatusLabel
 import com.desmoines.aipulse.util.EventPrice
+import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -131,7 +132,7 @@ fun FeaturedEventCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            EventTimeText.dayText(event, "MMM d")?.let { dayText ->
+            (EventRunText.cardLabel(event) ?: EventTimeText.dayText(event, "MMM d"))?.let { dayText ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)

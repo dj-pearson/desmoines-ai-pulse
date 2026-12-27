@@ -2,6 +2,7 @@ package com.desmoines.aipulse.ui.screens.home
 
 import com.desmoines.aipulse.ui.components.EventStatusLabel
 import com.desmoines.aipulse.util.EventPrice
+import com.desmoines.aipulse.util.EventRunText
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.UiFormatLocale
 import androidx.compose.foundation.background
@@ -84,7 +85,7 @@ fun EventCardView(
     val accessibilityLabel = buildString {
         append(event.title)
         event.status.label?.let { append(". $it") }
-        EventTimeText.spokenDateTime(event, "EEEE, MMMM d")?.let {
+        (EventRunText.cardLabel(event) ?: EventTimeText.spokenDateTime(event, "EEEE, MMMM d"))?.let {
             append(". ")
             append(it)
         }
@@ -218,7 +219,9 @@ fun EventCardView(
                 Spacer(modifier = Modifier.height(Dimens.SpacingSm))
 
                 // Date/time row
-                EventTimeText.dateTimeText(event, "EEE, MMM d", "h:mm a", " · ")?.let { dateTime ->
+                val dateLine = EventRunText.cardLabel(event)
+                    ?: EventTimeText.dateTimeText(event, "EEE, MMM d", "h:mm a", " · ")
+                dateLine?.let { dateTime ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clearAndSetSemantics { }

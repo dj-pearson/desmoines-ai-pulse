@@ -180,6 +180,7 @@ Functions for sending notifications and communications.
 |----------|-------------|----------|
 | `publish-article-webhook` | Sends webhooks when articles are published | Webhooks |
 | `send-event-reminders` | Sends customized event reminder emails at scheduled intervals | Amazon SES |
+| `notify-event-changes` | Emails people whose saved event moved, was cancelled or postponed, or is back on, once per change (hourly) | Amazon SES |
 | `send-weekly-digest` | Sends weekly digest emails with top events and content | Amazon SES |
 | `social-media-manager` | Manages social media posting and scheduling | Multi-platform |
 
