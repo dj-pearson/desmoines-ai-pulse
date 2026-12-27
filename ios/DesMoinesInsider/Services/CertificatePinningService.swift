@@ -69,11 +69,15 @@ final class CertificatePinningService: NSObject, URLSessionDelegate {
     /// update it, and confirm at least two pins in this set are present in the
     /// live chain so a single rotation cannot lock every client out.
     private let pinnedSPKIHashes: Set<String> = [
-        // Supabase leaf, CN=supabase.co — verified live 2026-08-24. Rotates ~90d.
+        // Supabase leaf, CN=supabase.co, last seen live 2026-08-24. Rotated since; harmless in a union.
         "ZcJbApTb7wyllleAjHw2vYAskqdT+DhMY9aPDFwAtf4=",
-        // Google Trust Services WE1 intermediate (current Supabase issuer) — verified live 2026-08-24.
+        // Google Trust Services WE6 intermediate (current Supabase issuer), read by the
+        // iOS CI runner on 2026-12-23 and again on 2026-12-27 (issue 514).
+        "LALux7WpkARY21N7EPPZqijs9P2Bo+RQ97hpPADIcnI=",
+        // Google Trust Services WE1 intermediate (issuer until December 2026). Kept so a
+        // switch back cannot fail; remove in a later release, never the one adding WE6.
         "kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=",
-        // GTS Root R4 (current Supabase root) — verified live 2026-08-24. Rotation backup; see note above.
+        // GTS Root R4 (current Supabase root), verified live 2026-12-27. Rotation backup; see note above.
         "mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=",
     ]
 

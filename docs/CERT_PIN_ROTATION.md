@@ -13,12 +13,14 @@ Everything below exists to keep that from happening.
 `pinnedSPKIHashes`. They are SHA-256 hashes of the DER SubjectPublicKeyInfo, not
 of the certificate, so they survive a reissue that keeps the same key pair.
 
-Current set, all three verified against the live host on 2026-08-22:
+Current set. WE6 and the root were in the live chain on 2026-12-27, which meets
+the two-pin floor; the leaf and WE1 rows are earlier keys kept in the union:
 
 | Role | Subject | Rotates |
 |---|---|---|
 | leaf | `CN=supabase.co` | ~90 days (GTS issues short-lived certs) |
-| intermediate | Google Trust Services, `CN=WE1` | years |
+| intermediate | Google Trust Services, `CN=WE6` (since December 2026) | was assumed to be years; WE1 lasted under six months here |
+| intermediate | Google Trust Services, `CN=WE1` (previous) | remove in a later release |
 | root | Google Trust Services LLC, `CN=GTS Root R4` | ~decade |
 
 The root pin is the backup AC3 asks for. It is deliberately broad: any

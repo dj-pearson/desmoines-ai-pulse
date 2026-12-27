@@ -54,11 +54,14 @@ object CertificatePinningService {
      * buys nothing and expires quarterly. Issuer plus root is what survives.
      */
     private val pinnedSPKIHashes = listOf(
-        // Google Trust Services WE1 intermediate (current Supabase issuer).
-        // Present in the live chain, confirmed 2026-08-29.
+        // Google Trust Services WE6 intermediate (current Supabase issuer), read
+        // by the iOS CI runner on 2026-12-23 and 2026-12-27 (issue 514).
+        "sha256/LALux7WpkARY21N7EPPZqijs9P2Bo+RQ97hpPADIcnI=",
+        // Google Trust Services WE1 intermediate (issuer until December 2026).
+        // Kept beside WE6; remove it in a later release, never the same one.
         "sha256/kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=",
         // GTS Root R4 (current Supabase root). Present in the live chain,
-        // confirmed 2026-08-29. Kept as the rotation backup: broader than
+        // confirmed 2026-12-27. Kept as the rotation backup: broader than
         // ideal, but the only pin that survives an issuer change.
         "sha256/mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=",
     )
