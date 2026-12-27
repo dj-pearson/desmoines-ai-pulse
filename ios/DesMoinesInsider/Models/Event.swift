@@ -167,7 +167,10 @@ struct Event: Identifiable, Codable, Hashable {
     }
 
     var displayDescription: String {
-        enhancedDescription ?? aiWriteup ?? originalDescription ?? description ?? ""
+        // A blank column is no description; `??` alone stopped at the first "".
+        [enhancedDescription, aiWriteup, originalDescription, description]
+            .compactMap { $0 }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
     }
 
     var displayLocation: String {

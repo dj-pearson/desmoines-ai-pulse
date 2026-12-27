@@ -95,7 +95,7 @@ actor SpotlightService {
         let items = fresh.compactMap { event -> CSSearchableItem? in
             let attributes = CSSearchableItemAttributeSet(contentType: .content)
             attributes.title = event.title
-            attributes.contentDescription = event.displayDescription
+            attributes.contentDescription = event.plainDescription
             attributes.keywords = [
                 event.category ?? "event",
                 event.venue ?? "",
