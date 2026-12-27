@@ -18,6 +18,7 @@ import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.LocationService
 import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
+import com.desmoines.aipulse.util.ReminderSync
 import com.desmoines.aipulse.util.onReconnect
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
@@ -40,6 +41,7 @@ class EventDetailViewModel @Inject constructor(
     private val billingService: BillingService,
     private val localNotificationService: LocalNotificationService,
     private val networkMonitor: NetworkMonitor,
+    private val reminderSync: ReminderSync,
 ) : ViewModel() {
 
     /** Wall clock, swappable so tests can pin "now" relative to an event. */
@@ -91,6 +93,7 @@ class EventDetailViewModel @Inject constructor(
                     _state.value = EventDetailState.Loaded(event)
                     refreshFavoriteState(event.id)
                     refreshReminderState(event)
+                    launch { checkReminder(event.id, token) }
                     loadRelatedEvents(event.id, event.category)
                 }
                 .onFailure { error ->
@@ -193,6 +196,20 @@ class EventDetailViewModel @Inject constructor(
         val isSet = localNotificationService.isReminderSet(event.id)
         _isReminderSet.value = isSet
         _showReminderButton.value = isReminderButtonVisible(event, isSet, nowMillis())
+    }
+
+    /**
+     * Asks the server about the event behind a set reminder: the row on screen
+     * may be a cached one from before it moved.
+     */
+    private suspend fun checkReminder(eventId: String, token: Int) {
+        val change = reminderSync.check(only = eventId).firstOrNull()
+        if (!eventFetch.isCurrent(token)) return
+        loadedEvent?.let { refreshReminderState(it) }
+        if (change == null) return
+        _reminderMessage.value = change.message
+        // The check stored the row it read, so this shows what the message says.
+        loadEvent(eventId)
     }
 
     /**

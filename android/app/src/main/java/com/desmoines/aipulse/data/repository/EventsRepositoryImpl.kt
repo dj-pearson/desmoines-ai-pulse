@@ -65,6 +65,14 @@ class EventsRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun fetchEventsById(ids: Collection<String>): Map<String, Event?> =
+        remoteDataSource.fetchEventsById(ids).also { answers ->
+            // So the detail a change leads to shows the row the change came from.
+            answers.forEach { (id, event) ->
+                if (event != null) cacheManager.cacheEvents(CacheManager.eventsKey("single", id), listOf(event))
+            }
+        }
+
     override suspend fun fetchFeaturedEvents(limit: Int, forceRefresh: Boolean): Result<List<Event>> {
         val cacheKey = CacheManager.eventsKey("featured", limit)
 

@@ -25,6 +25,12 @@ interface EventsRepository {
     /** Fetch a single event by ID. */
     suspend fun fetchEvent(id: String): Result<Event>
 
+    /**
+     * What the server says now about these ids, never from the cache: the event,
+     * or null when it has none to show. An id missing from the map got no answer.
+     */
+    suspend fun fetchEventsById(ids: Collection<String>): Map<String, Event?>
+
     /** Fetch featured events. [forceRefresh] as in [fetchEvents]. */
     suspend fun fetchFeaturedEvents(limit: Int = 10, forceRefresh: Boolean = false): Result<List<Event>>
 

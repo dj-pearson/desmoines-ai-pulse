@@ -6,6 +6,8 @@ import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.data.repository.EventsRepository
 import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.NetworkMonitor
+import com.desmoines.aipulse.util.ReminderChange
+import com.desmoines.aipulse.util.ReminderSync
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -34,6 +36,7 @@ class EventDetailLoadTest {
     private val connected = MutableStateFlow(true)
     private val notifications = mockk<LocalNotificationService>(relaxed = true)
     private val repository = mockk<EventsRepository>()
+    private val reminderSync = mockk<ReminderSync> { coEvery { check(any()) } returns emptyList() }
     private var answer: suspend () -> Result<Event> = { Result.success(event) }
     private val event = Event(id = "e1", title = "Jazz Night", date = "2026-11-01T19:00:00Z")
 
@@ -52,6 +55,7 @@ class EventDetailLoadTest {
             mockk<AuthRepository> { every { currentUserId } returns null },
             mockk(relaxed = true), notifications,
             mockk<NetworkMonitor> { every { isConnected } returns connected },
+            reminderSync,
         )
         vm.loadEvent("e1")
         advanceUntilIdle()
@@ -124,5 +128,17 @@ class EventDetailLoadTest {
         advanceUntilIdle()
         assertEquals(EventDetailState.Loaded(event), vm.state.value)
         verify(exactly = 0) { notifications.cancelReminder(any()) }
+    }
+
+    @Test
+    fun `a reminder that followed its event says so and shows the new row`() = runTest(dispatcher) {
+        val moved = event.copy(date = "2026-11-02T19:00:00Z")
+        coEvery { reminderSync.check("e1") } coAnswers {
+            answer = { Result.success(moved) }
+            listOf(ReminderChange("e1", "Jazz Night", "Moved to Mon, Nov 2 at 1:00 PM. Reminder updated.", "k"))
+        } andThen emptyList()
+        val vm = loaded()
+        assertEquals(EventDetailState.Loaded(moved), vm.state.value)
+        assertEquals("Moved to Mon, Nov 2 at 1:00 PM. Reminder updated.", vm.reminderMessage.value)
     }
 }

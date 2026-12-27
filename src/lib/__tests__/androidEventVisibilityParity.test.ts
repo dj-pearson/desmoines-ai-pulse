@@ -16,6 +16,7 @@ const FILTERS = `${DIR}/EventFilters.kt`;
 const NOT_LISTS: Record<string, string> = {
   fetchSeriesRows: "past editions are exactly the rows the stale sweep hid",
   fetchEvent: "reads one id, then EventListing.classify decides",
+  fetchEventsById: "reads the ids of set reminders, then EventListing.classify decides",
 };
 
 /** Every function in the source that reads the events table, with its body. */
@@ -31,7 +32,7 @@ function eventReads(src: string): Map<string, string> {
 
 function offenders(src: string): string[] {
   return [...eventReads(src)]
-    .filter(([name, body]) => !(name in NOT_LISTS) && !/\b(upcoming\(now\(\)\)|visible\(\))/.test(body))
+    .filter(([name, body]) => !(name in NOT_LISTS) && !/\b(upcoming\(now\(\)\)|visible\(\)|slugVisibility\(unlisted\))/.test(body))
     .map(([name]) => name);
 }
 

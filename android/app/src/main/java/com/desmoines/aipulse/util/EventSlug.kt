@@ -90,6 +90,18 @@ object EventSlug {
         return sameTitle.singleOrNull()
     }
 
+    /**
+     * The event an old dated link was about, among rows that used to be on its
+     * day (the web's pickMovedEvent, src/lib/movedEvent.ts). The title must be
+     * exactly the link's; two of them on different pages now is a guess, so null.
+     */
+    fun pickMoved(slug: String, candidates: List<Candidate>): Candidate? {
+        val title = parse(slug)?.titleSlug ?: return null
+        val sameTitle = candidates.filter { slugify(it.title) == title }
+        val pages = sameTitle.map { create(it.title, it.eventStartUtc, it.date) }.toSet()
+        return sameTitle.firstOrNull()?.takeIf { pages.size == 1 && slug !in pages }
+    }
+
     /** The Central-Time calendar day of a Postgres or ISO timestamp, or null if it doesn't parse. */
     fun centralDate(raw: String): LocalDate? {
         parseInstant(raw)?.let { return it.atZone(CENTRAL).toLocalDate() }

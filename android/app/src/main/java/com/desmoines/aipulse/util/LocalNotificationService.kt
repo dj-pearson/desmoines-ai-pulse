@@ -1,5 +1,7 @@
 package com.desmoines.aipulse.util
 
+import com.desmoines.aipulse.R
+import androidx.core.app.NotificationCompat
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -53,6 +55,10 @@ class LocalNotificationService @Inject constructor(
 
         internal const val PREFS_NAME = "event_reminders_prefs"
         internal const val KEY_SCHEDULED_IDS = "scheduled_event_ids"
+
+        /** Changes already told to the user, newest last, one per line. */
+        private const val KEY_TOLD_CHANGES = "told_event_changes"
+        private const val MAX_TOLD_CHANGES = 200
 
         /**
          * Parallel store holding the payload needed to re-create each alarm
@@ -306,6 +312,44 @@ class LocalNotificationService @Inject constructor(
             toRemove.forEach { removeReminderRecord(it) }
             AppLogger.general.debug("Pruned ${before - ids.size} expired reminders")
         }
+    }
+
+    // endregion
+
+    // region Event changes
+
+    /** The reminders that are still to fire. A record outlives its alarm, so the id set decides. */
+    internal fun activeReminders(): List<ReminderRecord> {
+        val ids = getScheduledEventIds()
+        return loadReminderRecords().filter { it.eventId in ids }
+    }
+
+    /** False when this change was already told, so it is never told twice. */
+    internal fun rememberChange(key: String): Boolean {
+        val told = prefs.getString(KEY_TOLD_CHANGES, null)?.split('\n').orEmpty()
+        val line = key.replace('\n', ' ')
+        if (line in told) return false
+        prefs.edit().putString(KEY_TOLD_CHANGES, (told + line).takeLast(MAX_TOLD_CHANGES).joinToString("\n")).apply()
+        return true
+    }
+
+    /** Posts a change to a reminded event. False when notifications are off, so the caller shows it itself. */
+    fun postChange(change: ReminderChange): Boolean {
+        if (!PushNotificationService.hasNotificationPermission(context) || !notificationManager.areNotificationsEnabled()) {
+            return false
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(change.title)
+            .setContentText(change.message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(change.message))
+            .setAutoCancel(true)
+            .setContentIntent(NotificationReceiver.openEventIntent(context, change.eventId))
+            .build()
+        // Its own id per event: it must not replace the reminder, and a second
+        // change to one event replaces the first.
+        notificationManager.notify("change:${change.eventId}".hashCode(), notification)
+        return true
     }
 
     // endregion

@@ -33,7 +33,7 @@ data class SwipeItem(
             rawId = event.id,
             itemType = SwipeItemType.EVENT,
             title = event.title,
-            subtitle = event.urgencyLabel ?: prettyCategory(event.category) ?: "Event",
+            subtitle = event.status.label ?: event.urgencyLabel ?: prettyCategory(event.category) ?: "Event",
             locationText = event.displayLocation,
             typeLabel = prettyCategory(event.category) ?: "Event",
             imageUrl = event.imageUrl,

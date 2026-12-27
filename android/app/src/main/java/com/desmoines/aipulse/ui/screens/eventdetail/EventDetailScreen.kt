@@ -1,5 +1,8 @@
 package com.desmoines.aipulse.ui.screens.eventdetail
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.desmoines.aipulse.ui.components.icon
+import com.desmoines.aipulse.ui.components.EventStatusLabel
 import android.content.Intent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -249,8 +252,17 @@ fun EventDetailScreen(
             }
 
             // Date & Time
+            // The notice speaks of "the date below", so it goes above it.
+            val notice = event.status.notice
+            if (notice != null) {
+                Spacer(modifier = Modifier.height(16.dp))
+                EventDetailBanner(icon = event.status.icon, text = notice, isWarning = true)
+            }
             EventDetailDateTime(event = event, isPast = isPast)
-            if (isPast) EventDetailPastBanner()
+            // A show that was called off didn't happen.
+            if (isPast && notice == null) {
+                EventDetailBanner(icon = Icons.Filled.History, text = EventPastState.BANNER_TEXT)
+            }
 
             // Info Section (location, price, distance, description)
             EventDetailInfo(
@@ -443,6 +455,7 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
     // (AND-AUDIT-029); it used to print the 7:31 PM / 3:30 AM placeholder.
     val dayText = EventTimeText.dayText(event, "EEEE, MMMM d, yyyy") ?: return
     val timeText = EventTimeText.timeText(event) ?: return
+    val movedFrom = if (isPast) null else EventTimeText.movedFromText(event)
 
     Row(
         modifier = Modifier
@@ -450,8 +463,8 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .semantics(mergeDescendants = true) {
                 val label = EventTimeText.spokenDateTime(event, "EEEE, MMMM d, yyyy") ?: dayText
-                val urgency = if (isPast) null else event.urgencyLabel
-                contentDescription = if (urgency != null) "$label. $urgency" else label
+                val urgency = event.status.label ?: if (isPast) null else event.urgencyLabel
+                contentDescription = listOfNotNull(label, movedFrom, urgency).joinToString(". ")
             },
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -473,11 +486,20 @@ private fun EventDetailDateTime(event: Event, isPast: Boolean) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (movedFrom != null) {
+                Text(
+                    text = movedFrom,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
 
         // Urgency label — icon + text so urgency is not conveyed by color alone.
         // None once the row is past: a show that ended an hour ago read "Today".
-        event.urgencyLabel?.takeUnless { isPast }?.let { urgency ->
+        EventStatusLabel(event.status)
+        event.urgencyLabel?.takeUnless { isPast || event.status.isCalledOff }?.let { urgency ->
             Surface(
                 shape = RoundedCornerShape(50),
                 color = BrandOrange
@@ -693,18 +715,20 @@ private fun EventDetailInfo(
 }
 
 /**
- * "This event has already happened" under the date for a past row, as iOS
- * shows for an archived row and the web marks with "Past event".
+ * A line about the event as a whole: "This event has already happened", as iOS
+ * shows for an archived row, or that it was cancelled or postponed ([isWarning]).
  */
 @Composable
-private fun EventDetailPastBanner() {
+private fun EventDetailBanner(icon: ImageVector, text: String, isWarning: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val content = if (isWarning) colors.onErrorContainer else colors.onSurfaceVariant
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .semantics(mergeDescendants = true) {},
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = if (isWarning) colors.errorContainer else colors.surfaceVariant,
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -712,16 +736,16 @@ private fun EventDetailPastBanner() {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                imageVector = Icons.Filled.History,
+                imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = content,
                 modifier = Modifier.size(20.dp),
             )
             Text(
-                text = EventPastState.BANNER_TEXT,
+                text = text,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = content,
             )
         }
     }

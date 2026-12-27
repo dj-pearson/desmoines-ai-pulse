@@ -1,5 +1,9 @@
 package com.desmoines.aipulse.data.model
 
+import com.desmoines.aipulse.util.EventStatus
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonArray
 import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventSlug
 import com.desmoines.aipulse.util.EventTimeText
@@ -61,6 +65,10 @@ data class Event(
     /** text[] and jsonb, kept raw and read leniently by EventGoodToKnow. */
     @SerialName("geo_key_facts") val geoKeyFacts: JsonElement? = null,
     @SerialName("geo_faq") val geoFaq: JsonElement? = null,
+    /** "cancelled", "postponed", "scheduled" or null for nobody said; read through [status]. */
+    @SerialName("event_status") val eventStatus: String? = null,
+    /** date[]: the Central days the row was listed on before it moved; read through [previousDays]. */
+    @SerialName("previous_days") val previousDaysRaw: JsonElement? = null,
 ) {
 
     // region Computed Properties
@@ -137,10 +145,21 @@ data class Event(
     val urgencyLabel: String?
         get() = EventTimeText.urgencyLabel(this)
 
+    /** Still on, cancelled or postponed. */
+    val status: EventStatus
+        get() = EventStatus.of(this)
+
+    /** The days this event was listed on before, oldest first. Unreadable entries are skipped. */
+    val previousDays: List<LocalDate>
+        get() = (previousDaysRaw as? JsonArray).orEmpty().mapNotNull { day ->
+            (day as? JsonPrimitive)?.contentOrNull?.let { EventSlug.centralDate(it) }
+        }
+
     /** Full accessibility label for a featured card (title, category, Des Moines date, price). */
     val featuredCardAccessibilityLabel: String
         get() {
             val parts = mutableListOf(title, eventCategory.displayName)
+            status.label?.let { parts.add(it) }
             EventTimeText.dayText(this, "EEEE, MMMM d")?.let { parts.add(it) }
             parts.add(if (isFree) "Free event" else priceLabel)
             return parts.joinToString(". ")

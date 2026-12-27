@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.ui.screens.home
 
+import com.desmoines.aipulse.ui.components.EventStatusLabel
 import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventTimeText
 import androidx.compose.foundation.background
@@ -149,7 +150,9 @@ fun FeaturedEventCard(
                 }
             } ?: Spacer(modifier = Modifier.width(1.dp))
 
-            if (event.isFree) {
+            if (event.status.isCalledOff) {
+                EventStatusLabel(event.status)
+            } else if (event.isFree) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))

@@ -8,6 +8,7 @@ import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.LocationService
 import com.desmoines.aipulse.util.NetworkMonitor
+import com.desmoines.aipulse.util.ReminderSync
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -88,6 +89,7 @@ class EventDetailReminderTest {
             mockk<BillingService>(relaxed = true),
             notifications,
             mockk<NetworkMonitor> { every { isConnected } returns MutableStateFlow(true) },
+            mockk<ReminderSync> { coEvery { check(any()) } returns emptyList() },
         )
         viewModel.nowMillis = { now }
         viewModel.loadEvent(event.id)

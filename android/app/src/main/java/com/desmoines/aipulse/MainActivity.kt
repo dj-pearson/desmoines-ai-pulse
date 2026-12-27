@@ -54,6 +54,7 @@ import com.desmoines.aipulse.util.NetworkMonitor
 import com.desmoines.aipulse.util.OnboardingPreferences
 import com.desmoines.aipulse.util.PasswordRecoveryGate
 import com.desmoines.aipulse.util.PushNotificationService
+import com.desmoines.aipulse.util.ReminderSync
 import com.desmoines.aipulse.util.RootDetector
 import com.desmoines.aipulse.util.ShortcutDispatcher
 import com.desmoines.aipulse.util.VersionCheckService
@@ -98,6 +99,9 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var passwordRecoveryGate: PasswordRecoveryGate
 
+    @Inject
+    lateinit var reminderSync: ReminderSync
+
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         // AND-OVH-024. Must run before super.onCreate: it reads the
@@ -122,6 +126,7 @@ class MainActivity : FragmentActivity() {
 
             override fun onStart(owner: LifecycleOwner) {
                 biometricLockController.onEnteredForeground()
+                lifecycleScope.launch { reminderSync.onForeground() }
             }
         })
 
@@ -307,6 +312,7 @@ class MainActivity : FragmentActivity() {
                             shortcutDispatcher = shortcutDispatcher,
                             authCallbackNotices = authCallbackNotices,
                             passwordRecoveryGate = passwordRecoveryGate,
+                            reminderSync = reminderSync,
                             widthSizeClass = windowSizeClass.widthSizeClass
                         )
                     }

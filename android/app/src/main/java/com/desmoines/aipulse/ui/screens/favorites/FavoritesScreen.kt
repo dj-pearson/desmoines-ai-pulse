@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.ui.screens.favorites
 
+import com.desmoines.aipulse.ui.components.EventStatusLabel
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -453,7 +454,9 @@ private fun FavoriteEventRow(
             .clickable(onClick = onClick)
             .animateContentSize()
             .semantics {
-                contentDescription = "${event.title}${if (isPast) ", past event" else ""}"
+                contentDescription = event.title +
+                    event.status.label?.let { ", ${it.lowercase()}" }.orEmpty() +
+                    if (isPast) ", past event" else ""
                 // TalkBack reaches the row's actions from its actions menu
                 // instead of hunting for the small buttons beside the card.
                 customActions = buildList {
@@ -539,7 +542,9 @@ private fun FavoriteEventRow(
                     )
                 }
 
-                if (isPast) {
+                if (event.status.isCalledOff) {
+                    EventStatusLabel(event.status)
+                } else if (isPast) {
                     Text(
                         text = "Past event",
                         style = MaterialTheme.typography.labelSmall,

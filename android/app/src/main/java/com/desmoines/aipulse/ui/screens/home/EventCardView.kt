@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.ui.screens.home
 
+import com.desmoines.aipulse.ui.components.EventStatusLabel
 import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.UiFormatLocale
@@ -82,6 +83,7 @@ fun EventCardView(
     // Accessibility label
     val accessibilityLabel = buildString {
         append(event.title)
+        event.status.label?.let { append(". $it") }
         EventTimeText.spokenDateTime(event, "EEEE, MMMM d")?.let {
             append(". ")
             append(it)
@@ -89,7 +91,7 @@ fun EventCardView(
         append(". ${event.displayLocation}")
         append(if (event.isFree) ". Free event" else ". ${event.priceLabel}")
         if (event.isFeatured == true) append(". Featured event")
-        event.urgencyLabel?.let { append(". $it") }
+        if (!event.status.isCalledOff) event.urgencyLabel?.let { append(". $it") }
     }
 
     Card(
@@ -328,8 +330,9 @@ fun EventCardView(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Urgency label
-                        event.urgencyLabel?.let { urgency ->
+                        // Called off says more than how soon it was
+                        EventStatusLabel(event.status)
+                        event.urgencyLabel?.takeUnless { event.status.isCalledOff }?.let { urgency ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
