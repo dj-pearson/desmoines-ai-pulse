@@ -58,6 +58,10 @@ struct EventDetailView: View {
                     onToggleReminder: { Task { await toggleReminder() } }
                 )
 
+                EventOtherDates(dates: viewModel.otherDates, isPast: isPastEvent)
+
+                EventDinnerBefore(event: displayEvent, restaurants: viewModel.nearbyRestaurants)
+
                 // The "Insider Tips" paywall block was a client-side switch on
                 // category sold as local secrets; EventDetailGoodToKnow above
                 // shows the real content free (IOS-DD-MONETIZATION-12).
@@ -135,6 +139,7 @@ struct EventDetailView: View {
             )
         }
         .toastOverlay(message: $toast)
+        .reloadOnReconnect(if: viewModel.planningFailed) { await viewModel.loadPlanning() }
         .task {
             // Count the view for trending (IOS-DD-EVENTS-22). Same consent
             // posture as HomeRailOrdering: only an explicit decline stops it.
@@ -156,6 +161,7 @@ struct EventDetailView: View {
             RecentlyViewedService.shared.record(
                 type: "event", id: event.id, title: displayEvent.title, imageUrl: displayEvent.imageUrl
             )
+            await viewModel.loadPlanning()
         }
     }
 

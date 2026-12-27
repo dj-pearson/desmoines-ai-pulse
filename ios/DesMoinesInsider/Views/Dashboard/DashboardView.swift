@@ -91,6 +91,9 @@ struct DashboardView: View {
             case .trip(let t): ItineraryDetailView(trip: t)
             }
         }
+        // Event detail links to other events and restaurants by value.
+        .navigationDestination(for: Event.self) { EventDetailView(event: $0) }
+        .navigationDestination(for: Restaurant.self) { RestaurantDetailView(restaurant: $0) }
         .navigationDestination(for: SavedSearch.self) { SavedSearchResultsView(savedSearch: $0) }
         .sheet(isPresented: $showTripPlanner, onDismiss: { Task { await loadTrips() } }) {
             TripPlannerView(showsCloseButton: true)
