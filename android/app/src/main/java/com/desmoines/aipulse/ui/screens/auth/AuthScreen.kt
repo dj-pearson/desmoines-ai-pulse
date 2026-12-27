@@ -26,24 +26,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -54,30 +46,35 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import com.desmoines.aipulse.ui.components.BrandPrimaryButton
+import com.desmoines.aipulse.ui.components.account.ConsentCheckbox
+import com.desmoines.aipulse.ui.components.account.InlineError
+import com.desmoines.aipulse.ui.components.account.InterestChips
+import com.desmoines.aipulse.ui.components.account.PasswordChecklist
+import com.desmoines.aipulse.ui.components.account.PasswordField
+import com.desmoines.aipulse.util.PasswordRules
+import com.desmoines.aipulse.util.PolicyVersions
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalAutofillManager
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -105,6 +102,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AuthScreen(
     onNavigateBack: () -> Unit,
+    onOpenLink: (url: String) -> Unit,
     viewModel: AuthViewModel = hiltViewModel(),
 ) {
     val isAuthenticated by viewModel.isAuthenticated.collectAsStateWithLifecycle()
@@ -115,7 +113,14 @@ fun AuthScreen(
     val lockoutSeconds by viewModel.lockoutSecondsRemaining.collectAsStateWithLifecycle()
     val recoveryAction by viewModel.recoveryAction.collectAsStateWithLifecycle()
 
-    val snackbarHostState = remember { SnackbarHostState() }
+    val password by viewModel.password.collectAsStateWithLifecycle()
+    val confirmPassword by viewModel.confirmPassword.collectAsStateWithLifecycle()
+    val showConsentErrors by viewModel.showConsentErrors.collectAsStateWithLifecycle()
+    val resetRequestedFor by viewModel.resetRequestedFor.collectAsStateWithLifecycle()
+    val resendSeconds by viewModel.resendSecondsRemaining.collectAsStateWithLifecycle()
+    val resendNotice by viewModel.resendNotice.collectAsStateWithLifecycle()
+
+    val autofillManager = LocalAutofillManager.current
     val focusManager = LocalFocusManager.current
 
     // Tab state: 0 = Sign In, 1 = Sign Up
@@ -124,26 +129,24 @@ fun AuthScreen(
 
     // Form fields
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var confirmPassword by rememberSaveable { mutableStateOf("") }
     var firstName by rememberSaveable { mutableStateOf("") }
     var lastName by rememberSaveable { mutableStateOf("") }
-    var selectedInterests by remember { mutableStateOf(setOf<String>()) }
-    var passwordVisible by rememberSaveable { mutableStateOf(false) }
-    var confirmPasswordVisible by rememberSaveable { mutableStateOf(false) }
+    var selectedInterests by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var isAtLeast13 by rememberSaveable { mutableStateOf(false) }
+    var acceptsTerms by rememberSaveable { mutableStateOf(false) }
+    var marketingEmail by rememberSaveable { mutableStateOf(false) }
+
+    val selectTab = { tab: Int ->
+        selectedTab = tab
+        viewModel.onFormChanged()
+    }
 
     // Navigate back on successful auth
     LaunchedEffect(isAuthenticated) {
         if (isAuthenticated) {
+            // Lets the password manager offer to save what was just used.
+            autofillManager?.commit()
             onNavigateBack()
-        }
-    }
-
-    // Show error in snackbar
-    LaunchedEffect(errorMessage) {
-        errorMessage?.let {
-            snackbarHostState.showSnackbar(it)
-            viewModel.clearError()
         }
     }
 
@@ -161,18 +164,18 @@ fun AuthScreen(
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { paddingValues ->
         // The account exists and waits on the emailed link; the form is done.
         val pendingEmail = pendingConfirmationEmail
         if (pendingEmail != null) {
             ConfirmationPendingContent(
                 email = pendingEmail,
+                resendSeconds = resendSeconds,
+                notice = resendNotice,
+                errorMessage = errorMessage,
                 onResend = { viewModel.resendVerification(pendingEmail) },
                 onBackToSignIn = {
                     viewModel.dismissConfirmationPending()
-                    password = ""
-                    confirmPassword = ""
                     selectedTab = 0
                 },
                 modifier = Modifier.padding(paddingValues),
@@ -214,12 +217,12 @@ fun AuthScreen(
             ) {
                 Tab(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = { selectTab(0) },
                     text = { Text("Sign In") },
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = { selectTab(1) },
                     text = { Text("Sign Up") },
                 )
             }
@@ -242,7 +245,7 @@ fun AuthScreen(
                     ) {
                         OutlinedTextField(
                             value = firstName,
-                            onValueChange = { firstName = it },
+                            onValueChange = { firstName = it; viewModel.onFormChanged() },
                             label = { Text("First Name") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
@@ -252,11 +255,13 @@ fun AuthScreen(
                                 onNext = { focusManager.moveFocus(FocusDirection.Next) },
                             ),
                             shape = RoundedCornerShape(Dimens.CardCornerRadius),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { contentType = ContentType.PersonFirstName },
                         )
                         OutlinedTextField(
                             value = lastName,
-                            onValueChange = { lastName = it },
+                            onValueChange = { lastName = it; viewModel.onFormChanged() },
                             label = { Text("Last Name") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
@@ -266,7 +271,9 @@ fun AuthScreen(
                                 onNext = { focusManager.moveFocus(FocusDirection.Next) },
                             ),
                             shape = RoundedCornerShape(Dimens.CardCornerRadius),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { contentType = ContentType.PersonLastName },
                         )
                     }
                 }
@@ -274,11 +281,11 @@ fun AuthScreen(
                 // Email field
                 OutlinedTextField(
                     value = email,
-                    onValueChange = { email = it },
+                    onValueChange = { email = it; viewModel.onFormChanged() },
                     label = { Text("Email") },
                     singleLine = true,
-                    isError = email.isNotEmpty() && !viewModel.isEmailValid(email),
-                    supportingText = if (email.isNotEmpty() && !viewModel.isEmailValid(email)) {
+                    isError = email.isNotEmpty() && !viewModel.isEmailValid(email.trim()),
+                    supportingText = if (email.isNotEmpty() && !viewModel.isEmailValid(email.trim())) {
                         { Text("Please enter a valid email address") }
                     } else null,
                     keyboardOptions = KeyboardOptions(
@@ -289,112 +296,68 @@ fun AuthScreen(
                         onNext = { focusManager.moveFocus(FocusDirection.Next) },
                     ),
                     shape = RoundedCornerShape(Dimens.CardCornerRadius),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentType = ContentType.Username + ContentType.EmailAddress },
                 )
 
-                // Password field
-                OutlinedTextField(
+                PasswordField(
                     value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Password") },
-                    singleLine = true,
-                    visualTransformation = if (passwordVisible) VisualTransformation.None
-                    else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(
-                                if (passwordVisible) Icons.Filled.VisibilityOff
-                                else Icons.Filled.Visibility,
-                                contentDescription = if (passwordVisible) "Hide password" else "Show password",
-                            )
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = if (isSignUpMode) ImeAction.Next else ImeAction.Done,
-                    ),
+                    onValueChange = viewModel::setPassword,
+                    label = "Password",
+                    contentType = if (isSignUpMode) ContentType.NewPassword else ContentType.Password,
+                    imeAction = if (isSignUpMode) ImeAction.Next else ImeAction.Done,
                     keyboardActions = KeyboardActions(
                         onNext = { focusManager.moveFocus(FocusDirection.Next) },
                         onDone = {
                             focusManager.clearFocus()
-                            if (!isSignUpMode) {
-                                viewModel.signIn(email, password)
-                            }
+                            viewModel.signIn(email, password)
                         },
                     ),
-                    shape = RoundedCornerShape(Dimens.CardCornerRadius),
-                    modifier = Modifier.fillMaxWidth(),
                 )
 
-                // Password strength bar and requirements (sign up only)
-                if (isSignUpMode && password.isNotEmpty()) {
-                    PasswordStrengthBar(strength = viewModel.passwordStrength(password))
-                }
-
-                // Inline password requirements (sign up only, shown when password field focused)
-                if (isSignUpMode && password.isEmpty()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "Password requirements:",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        AuthErrorMapper.passwordRequirements.forEach { req ->
-                            Text(
-                                text = "  \u2022 $req",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            )
-                        }
-                    }
-                }
-
-                // Confirm password (sign up only)
                 if (isSignUpMode) {
-                    OutlinedTextField(
+                    PasswordChecklist(password)
+
+                    PasswordField(
                         value = confirmPassword,
-                        onValueChange = { confirmPassword = it },
-                        label = { Text("Confirm Password") },
-                        singleLine = true,
-                        isError = confirmPassword.isNotEmpty() && !viewModel.passwordsMatch(password, confirmPassword),
-                        supportingText = if (confirmPassword.isNotEmpty() && !viewModel.passwordsMatch(password, confirmPassword)) {
-                            { Text("Passwords do not match") }
-                        } else null,
-                        visualTransformation = if (confirmPasswordVisible) VisualTransformation.None
-                        else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { confirmPasswordVisible = !confirmPasswordVisible }) {
-                                Icon(
-                                    if (confirmPasswordVisible) Icons.Filled.VisibilityOff
-                                    else Icons.Filled.Visibility,
-                                    contentDescription = if (confirmPasswordVisible) "Hide password" else "Show password",
-                                )
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = { focusManager.clearFocus() },
-                        ),
-                        shape = RoundedCornerShape(Dimens.CardCornerRadius),
-                        modifier = Modifier.fillMaxWidth(),
+                        onValueChange = viewModel::setConfirmPassword,
+                        label = "Confirm password",
+                        contentType = ContentType.NewPassword,
+                        imeAction = ImeAction.Done,
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        supportingError = PasswordRules.MISMATCH_MESSAGE
+                            .takeIf { confirmPassword.isNotEmpty() && confirmPassword != password },
                     )
 
-                    // Interests section
-                    InterestsSection(
-                        selectedInterests = selectedInterests,
-                        onToggleInterest = { interest ->
-                            selectedInterests = if (interest in selectedInterests) {
-                                selectedInterests - interest
-                            } else {
-                                selectedInterests + interest
-                            }
+                    Text(
+                        text = "What interests you?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    InterestChips(
+                        selected = selectedInterests,
+                        onToggle = { id ->
+                            selectedInterests =
+                                if (id in selectedInterests) selectedInterests - id else selectedInterests + id
                         },
+                    )
+
+                    TermsAndAgeFields(
+                        isAtLeast13 = isAtLeast13,
+                        onAtLeast13Change = { isAtLeast13 = it },
+                        acceptsTerms = acceptsTerms,
+                        onAcceptsTermsChange = { acceptsTerms = it },
+                        showErrors = showConsentErrors,
+                        ageError = AGE_ERROR,
+                        termsError = TERMS_ERROR,
+                        onOpenLink = onOpenLink,
+                    )
+                    ConsentCheckbox(
+                        checked = marketingEmail,
+                        onCheckedChange = { marketingEmail = it },
+                        label = "Email me about Des Moines events and offers (optional)",
                     )
                 }
 
@@ -425,27 +388,25 @@ fun AuthScreen(
                     }
                 }
 
-                // Recovery action buttons based on error context
-                if (recoveryAction != null && errorMessage != null) {
-                    when (recoveryAction) {
-                        AuthErrorMapper.RecoveryAction.RESEND_VERIFICATION -> {
-                            TextButton(
-                                onClick = { viewModel.resendVerification(email) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Resend Verification Email")
-                            }
-                        }
-                        AuthErrorMapper.RecoveryAction.FORGOT_PASSWORD -> {
-                            TextButton(
-                                onClick = { viewModel.resetPassword(email) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Reset Password")
-                            }
-                        }
-                        else -> {} // Other recovery actions don't need inline buttons
+                // Stays until the form changes, so there is time to read it and
+                // to use the button under it.
+                errorMessage?.let { InlineError(it) }
+                if (errorMessage != null && recoveryAction == AuthErrorMapper.RecoveryAction.FORGOT_PASSWORD) {
+                    TextButton(
+                        onClick = { viewModel.resetPassword(email) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Reset password")
                     }
+                }
+                resetRequestedFor?.let { address ->
+                    Text(
+                        text = "If there's an account for $address, a reset link is on its way.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
             }
 
@@ -456,13 +417,26 @@ fun AuthScreen(
                 onClick = {
                     focusManager.clearFocus()
                     if (isSignUpMode) {
-                        viewModel.signUp(email, password, confirmPassword, firstName, lastName, selectedInterests)
+                        viewModel.signUp(
+                            SignUpForm(
+                                email = email,
+                                password = password,
+                                confirmPassword = confirmPassword,
+                                firstName = firstName,
+                                lastName = lastName,
+                                interests = selectedInterests.toSet(),
+                                isAtLeast13 = isAtLeast13,
+                                acceptsTerms = acceptsTerms,
+                                marketingEmail = marketingEmail,
+                            )
+                        )
                     } else {
                         viewModel.signIn(email, password)
                     }
                 },
                 modifier = Modifier.padding(horizontal = Dimens.SpacingLg),
-                enabled = lockoutSeconds <= 0,
+                enabled = lockoutSeconds <= 0 &&
+                    (!isSignUpMode || PasswordRules.problem(password, confirmPassword) == null),
                 isLoading = isSigningIn || isSigningUp,
                 text = if (isSignUpMode) "Create Account" else "Sign In",
             )
@@ -540,6 +514,9 @@ fun AuthScreen(
 @Composable
 private fun ConfirmationPendingContent(
     email: String,
+    resendSeconds: Int,
+    notice: String?,
+    errorMessage: String?,
     onResend: () -> Unit,
     onBackToSignIn: () -> Unit,
     modifier: Modifier = Modifier,
@@ -568,7 +545,8 @@ private fun ConfirmationPendingContent(
         )
         Spacer(modifier = Modifier.height(Dimens.SpacingSm))
         Text(
-            text = "We sent a confirmation link to $email. Open it, then come back and sign in.",
+            text = "Open the confirmation link we sent to $email, then come back and sign in. " +
+                "Check your spam folder if it isn't in your inbox.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -576,9 +554,22 @@ private fun ConfirmationPendingContent(
         Spacer(modifier = Modifier.height(Dimens.SpacingXl))
         OutlinedButton(
             onClick = onResend,
+            enabled = resendSeconds <= 0,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Resend confirmation email")
+            Text(
+                if (resendSeconds > 0) "Send another link in ${resendSeconds}s"
+                else "Send another link"
+            )
+        }
+        when {
+            errorMessage != null -> InlineError(errorMessage)
+            notice != null -> Text(
+                text = notice,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
         TextButton(onClick = onBackToSignIn) {
             Text("Back to sign in")
@@ -586,98 +577,49 @@ private fun ConfirmationPendingContent(
     }
 }
 
-// MARK: - Password Strength Bar
+// MARK: - Terms and Age
 
-@Composable
-private fun PasswordStrengthBar(
-    strength: AuthViewModel.PasswordStrength,
-    modifier: Modifier = Modifier,
-) {
-    val progress = when (strength) {
-        AuthViewModel.PasswordStrength.NONE -> 0f
-        AuthViewModel.PasswordStrength.WEAK -> 0.33f
-        AuthViewModel.PasswordStrength.MEDIUM -> 0.66f
-        AuthViewModel.PasswordStrength.STRONG -> 1f
-    }
-    val color = when (strength) {
-        AuthViewModel.PasswordStrength.NONE -> Color.Gray
-        AuthViewModel.PasswordStrength.WEAK -> MaterialTheme.colorScheme.error
-        AuthViewModel.PasswordStrength.MEDIUM -> Color(0xFFF97316) // orange
-        AuthViewModel.PasswordStrength.STRONG -> Color(0xFF4CAF50) // green
-    }
-    val label = when (strength) {
-        AuthViewModel.PasswordStrength.NONE -> ""
-        AuthViewModel.PasswordStrength.WEAK -> "Weak"
-        AuthViewModel.PasswordStrength.MEDIUM -> "Medium"
-        AuthViewModel.PasswordStrength.STRONG -> "Strong"
-    }
+private const val AGE_ERROR =
+    "You need to be 13 or older to have an account. If you're a parent setting one up for a child, " +
+        "email privacy@desmoinesinsider.com."
+private const val TERMS_ERROR = "Tick this to create an account."
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Password strength: $label"
-            },
-    ) {
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp)),
-            color = color,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-            strokeCap = StrokeCap.Round,
-        )
-        if (label.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
-                color = color,
-            )
-        }
-    }
-}
-
-// MARK: - Interests Section
-
+/**
+ * The two required boxes, shared by email sign-up and the one-time screen after
+ * a Google or Apple sign-in. The policies open from their own buttons: a link
+ * inside the label would sit inside the checkbox's tap target.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun InterestsSection(
-    selectedInterests: Set<String>,
-    onToggleInterest: (String) -> Unit,
-    modifier: Modifier = Modifier,
+internal fun TermsAndAgeFields(
+    isAtLeast13: Boolean,
+    onAtLeast13Change: (Boolean) -> Unit,
+    acceptsTerms: Boolean,
+    onAcceptsTermsChange: (Boolean) -> Unit,
+    showErrors: Boolean,
+    ageError: String,
+    termsError: String,
+    onOpenLink: (url: String) -> Unit,
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        Text(
-            text = "What interests you?",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Column(modifier = Modifier.fillMaxWidth()) {
+        ConsentCheckbox(
+            checked = isAtLeast13,
+            onCheckedChange = onAtLeast13Change,
+            label = "I'm 13 or older",
+            errorText = ageError.takeIf { showErrors && !isAtLeast13 },
         )
-        Spacer(modifier = Modifier.height(Dimens.SpacingSm))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
-            verticalArrangement = Arrangement.spacedBy(Dimens.SpacingSm),
-        ) {
-            AuthViewModel.availableInterests.forEach { interest ->
-                val isSelected = interest in selectedInterests
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onToggleInterest(interest) },
-                    label = {
-                        Text(
-                            text = interest,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                        selectedLabelColor = MaterialTheme.colorScheme.primary,
-                    ),
-                )
+        ConsentCheckbox(
+            checked = acceptsTerms,
+            onCheckedChange = onAcceptsTermsChange,
+            label = "I agree to the Terms of Service and Privacy Policy",
+            errorText = termsError.takeIf { showErrors && !acceptsTerms },
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Dimens.SpacingSm)) {
+            TextButton(onClick = { onOpenLink(PolicyVersions.termsUrl) }) {
+                Text("Read the Terms")
+            }
+            TextButton(onClick = { onOpenLink(PolicyVersions.privacyUrl) }) {
+                Text("Read the Privacy Policy")
             }
         }
     }

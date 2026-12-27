@@ -3,14 +3,19 @@ package com.desmoines.aipulse.ui.screens.auth
 import com.desmoines.aipulse.data.remote.BillingService
 import com.desmoines.aipulse.data.remote.SignUpOutcome
 import com.desmoines.aipulse.data.repository.AuthRepository
-import com.desmoines.aipulse.ui.screens.auth.AuthViewModel.PasswordStrength
-import com.desmoines.aipulse.util.BiometricAuthService
+import com.desmoines.aipulse.data.remote.SignUpRequest
+import com.desmoines.aipulse.testing.TestSessions
+import com.desmoines.aipulse.util.AuthErrorMapper
+import com.desmoines.aipulse.util.SecondFactorGate
 import com.desmoines.aipulse.util.SessionTimeoutService
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
+import io.github.jan.supabase.auth.status.SessionSource
+import io.github.jan.supabase.auth.status.SessionStatus
+import java.io.IOException
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.emptyFlow
@@ -34,7 +39,6 @@ class AuthViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var authRepository: AuthRepository
-    private lateinit var biometricAuthService: BiometricAuthService
     private lateinit var billingService: BillingService
     private lateinit var sessionTimeoutService: SessionTimeoutService
     private lateinit var viewModel: AuthViewModel
@@ -43,34 +47,20 @@ class AuthViewModelTest {
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         authRepository = mockk(relaxed = true)
-        biometricAuthService = mockk(relaxed = true)
         billingService = mockk(relaxed = true)
         sessionTimeoutService = mockk(relaxed = true)
         every { authRepository.sessionStatus } returns emptyFlow()
         viewModel = AuthViewModel(
             authRepository,
-            biometricAuthService,
             billingService,
             sessionTimeoutService,
+            SecondFactorGate(),
         )
     }
 
     @AfterEach
     fun tearDown() {
         Dispatchers.resetMain()
-    }
-
-    @Test
-    fun `signing out leaves the biometric lock alone`() = runTest {
-        // signOut used to call biometricAuthService.reset(), which deleted the
-        // biometric preference. That was a second path to the same defect
-        // AND-AUDIT-024 fixes in SecureStorage: making deleteUserData() preserve
-        // the key achieves nothing while another caller clears it directly.
-        // Biometric enrolment belongs to the device, not the account.
-        viewModel.signOut()
-        advanceUntilIdle()
-
-        verify(exactly = 0) { biometricAuthService.disable() }
     }
 
     // --- Apple Sign-In (XPLAT-012) ---
@@ -139,76 +129,6 @@ class AuthViewModelTest {
     }
 
     @Nested
-    inner class PasswordStrengthScoring {
-
-        @Test
-        fun `empty password returns NONE`() {
-            assertEquals(PasswordStrength.NONE, viewModel.passwordStrength(""))
-        }
-
-        @Test
-        fun `short lowercase-only password is WEAK`() {
-            // score = 1 (lowercase) -> WEAK
-            assertEquals(PasswordStrength.WEAK, viewModel.passwordStrength("abc"))
-        }
-
-        @Test
-        fun `8 char lowercase is WEAK`() {
-            // score = 2 (length>=8, lowercase) -> WEAK
-            assertEquals(PasswordStrength.WEAK, viewModel.passwordStrength("abcdefgh"))
-        }
-
-        @Test
-        fun `8 char mixed case is MEDIUM`() {
-            // score = 3 (length>=8, uppercase, lowercase) -> MEDIUM
-            assertEquals(PasswordStrength.MEDIUM, viewModel.passwordStrength("Abcdefgh"))
-        }
-
-        @Test
-        fun `8 char mixed case with number is MEDIUM`() {
-            // score = 4 (length>=8, uppercase, lowercase, digit) -> MEDIUM
-            assertEquals(PasswordStrength.MEDIUM, viewModel.passwordStrength("Abcdefg1"))
-        }
-
-        @Test
-        fun `12 char mixed case with number is STRONG`() {
-            // score = 5 (length>=8, length>=12, uppercase, lowercase, digit) -> STRONG
-            assertEquals(PasswordStrength.STRONG, viewModel.passwordStrength("Abcdefghijk1"))
-        }
-
-        @Test
-        fun `12 char all criteria is STRONG`() {
-            // score = 6 (length>=8, length>=12, uppercase, lowercase, digit, special) -> STRONG
-            assertEquals(PasswordStrength.STRONG, viewModel.passwordStrength("Abcdefghij1!"))
-        }
-
-        @Test
-        fun `short with special char and digit is MEDIUM`() {
-            // score = 4 (lowercase, uppercase, digit, special) — no length bonuses -> MEDIUM
-            assertEquals(PasswordStrength.MEDIUM, viewModel.passwordStrength("Ab1!"))
-        }
-    }
-
-    @Nested
-    inner class PasswordMatching {
-
-        @Test
-        fun `matching passwords return true`() {
-            assertTrue(viewModel.passwordsMatch("password123", "password123"))
-        }
-
-        @Test
-        fun `non-matching passwords return false`() {
-            assertFalse(viewModel.passwordsMatch("password123", "password456"))
-        }
-
-        @Test
-        fun `empty passwords match`() {
-            assertTrue(viewModel.passwordsMatch("", ""))
-        }
-    }
-
-    @Nested
     inner class RateLimiting {
 
         @Test
@@ -219,7 +139,7 @@ class AuthViewModelTest {
 
         @Test
         fun `lockout after max failed attempts`() = runTest {
-            coEvery { authRepository.signIn(any(), any()) } returns Result.failure(RuntimeException("Invalid"))
+            coEvery { authRepository.signIn(any(), any()) } returns Result.failure(TestSessions.authError("invalid_credentials"))
 
             // Attempt sign in 5 times (MAX_AUTH_ATTEMPTS = 5)
             // Use advanceTimeBy(1) instead of advanceUntilIdle() to avoid
@@ -234,8 +154,21 @@ class AuthViewModelTest {
         }
 
         @Test
+        fun `five dead connections are not five wrong passwords`() = runTest {
+            coEvery { authRepository.signIn(any(), any()) } returns Result.failure(IOException("no route"))
+
+            repeat(5) {
+                viewModel.signIn("ada@example.com", "Abcdefg1!")
+                advanceTimeBy(1)
+            }
+
+            assertFalse(viewModel.isLockedOut)
+            assertEquals(AuthErrorMapper.NETWORK_MESSAGE, viewModel.errorMessage.value)
+        }
+
+        @Test
         fun `sign in blocked when locked out`() = runTest {
-            coEvery { authRepository.signIn(any(), any()) } returns Result.failure(RuntimeException("Invalid"))
+            coEvery { authRepository.signIn(any(), any()) } returns Result.failure(TestSessions.authError("invalid_credentials"))
 
             // Trigger lockout
             repeat(5) {
@@ -265,18 +198,33 @@ class AuthViewModelTest {
     @Nested
     inner class SignUpOutcomes {
 
-        private fun signUp() = viewModel.signUp(
-            email = "new@example.com",
+        private val form = SignUpForm(
+            email = " new@example.com ",
             password = "Abcdefg1!",
             confirmPassword = "Abcdefg1!",
             firstName = "Ada",
-            lastName = "",
-            selectedInterests = setOf("Music"),
+            interests = setOf("Music"),
+            isAtLeast13 = true,
+            acceptsTerms = true,
         )
+
+        private fun signUp() = viewModel.signUp(form)
+
+        @Test
+        fun `an unticked required box stops sign-up and says which`() = runTest {
+            viewModel.signUp(form.copy(isAtLeast13 = false))
+            advanceUntilIdle()
+            assertTrue(viewModel.showConsentErrors.value)
+
+            viewModel.signUp(form.copy(password = "Password1", confirmPassword = "Password1"))
+            advanceUntilIdle()
+            assertEquals("Add a symbol, like ! or -.", viewModel.errorMessage.value)
+            coVerify(exactly = 0) { authRepository.signUp(any()) }
+        }
 
         @Test
         fun `confirmation required shows the check-your-email state, not an error`() = runTest {
-            coEvery { authRepository.signUp(any(), any(), any(), any(), any()) } returns
+            coEvery { authRepository.signUp(any()) } returns
                 Result.success(SignUpOutcome.ConfirmationRequired("new@example.com"))
 
             signUp()
@@ -285,13 +233,15 @@ class AuthViewModelTest {
             assertEquals("new@example.com", viewModel.pendingConfirmationEmail.value)
             assertNull(viewModel.errorMessage.value)
             coVerify {
-                authRepository.signUp("new@example.com", "Abcdefg1!", "Ada", null, listOf("Music"))
+                authRepository.signUp(
+                    SignUpRequest("new@example.com", "Abcdefg1!", "Ada", null, listOf("music"), marketingEmail = false),
+                )
             }
         }
 
         @Test
         fun `signed in leaves no pending confirmation and no error`() = runTest {
-            coEvery { authRepository.signUp(any(), any(), any(), any(), any()) } returns
+            coEvery { authRepository.signUp(any()) } returns
                 Result.success(SignUpOutcome.SignedIn)
 
             signUp()
@@ -303,22 +253,22 @@ class AuthViewModelTest {
 
         @Test
         fun `a failed sign-up shows an error and no pending state`() = runTest {
-            coEvery { authRepository.signUp(any(), any(), any(), any(), any()) } returns
-                Result.failure(RuntimeException("User already registered"))
+            coEvery { authRepository.signUp(any()) } returns
+                Result.failure(TestSessions.authError("user_already_exists"))
 
             signUp()
             advanceUntilIdle()
 
             assertNull(viewModel.pendingConfirmationEmail.value)
             assertEquals(
-                "An account with this email already exists. Try signing in instead.",
+                "That address is already registered. Sign in instead, or reset your password if you have forgotten it.",
                 viewModel.errorMessage.value,
             )
         }
 
         @Test
         fun `back to sign in clears the pending state`() = runTest {
-            coEvery { authRepository.signUp(any(), any(), any(), any(), any()) } returns
+            coEvery { authRepository.signUp(any()) } returns
                 Result.success(SignUpOutcome.ConfirmationRequired("new@example.com"))
             signUp()
             advanceUntilIdle()
@@ -338,7 +288,70 @@ class AuthViewModelTest {
 
         coVerify(exactly = 1) { authRepository.resendSignUpConfirmation("new@example.com") }
         coVerify(exactly = 0) { authRepository.resetPassword(any()) }
-        assertEquals("Verification email resent. Check your inbox.", viewModel.errorMessage.value)
+        assertEquals("We sent another link to new@example.com.", viewModel.resendNotice.value)
+        assertNull(viewModel.errorMessage.value)
+    }
+
+    @Test
+    fun `an unconfirmed address opens the resend panel, and it stays`() = runTest {
+        coEvery { authRepository.signIn(any(), any()) } returns
+            Result.failure(TestSessions.authError("email_not_confirmed"))
+        coEvery { authRepository.resendSignUpConfirmation(any()) } returns Result.success(Unit)
+
+        viewModel.signIn(" new@example.com ", "Abcdefg1!")
+        advanceUntilIdle()
+        assertEquals("new@example.com", viewModel.pendingConfirmationEmail.value)
+
+        viewModel.resendVerification("new@example.com")
+        advanceTimeBy(1)
+        assertEquals(AuthViewModel.RESEND_COOLDOWN_SECONDS, viewModel.resendSecondsRemaining.value)
+        viewModel.resendVerification("new@example.com")
+        advanceTimeBy(1)
+        coVerify(exactly = 1) { authRepository.resendSignUpConfirmation(any()) }
+
+        advanceUntilIdle()
+        assertEquals(0, viewModel.resendSecondsRemaining.value)
+        assertEquals("new@example.com", viewModel.pendingConfirmationEmail.value)
+    }
+
+    @Test
+    fun `a reset request is trimmed and stays on screen until the form changes`() = runTest {
+        coEvery { authRepository.resetPassword(any()) } returns Result.success(Unit)
+
+        viewModel.resetPassword(" ada@example.com ")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { authRepository.resetPassword("ada@example.com") }
+        assertEquals("ada@example.com", viewModel.resetRequestedFor.value)
+        viewModel.setPassword("x")
+        assertNull(viewModel.resetRequestedFor.value)
+    }
+
+    @Test
+    fun `the password is dropped once it has signed someone in`() = runTest {
+        coEvery { authRepository.signIn(any(), any()) } returns Result.success(Unit)
+        viewModel.setPassword("Abcdefg1!")
+        viewModel.signIn(" ada@example.com ", viewModel.password.value)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { authRepository.signIn("ada@example.com", "Abcdefg1!") }
+        assertEquals("", viewModel.password.value)
+    }
+
+    @Test
+    fun `no profile, admin or billing call while the two-step code is owed`() = runTest {
+        every { authRepository.sessionStatus } returns flowOf(
+            SessionStatus.Authenticated(
+                TestSessions.session(aal = "aal1", factors = listOf(TestSessions.factor())), SessionSource.Storage,
+            ),
+        )
+        val held = AuthViewModel(authRepository, billingService, sessionTimeoutService, SecondFactorGate())
+        advanceUntilIdle()
+
+        assertFalse(held.isAuthenticated.value)
+        coVerify(exactly = 0) { authRepository.fetchProfile(any()) }
+        coVerify(exactly = 0) { authRepository.checkAdminRole(any()) }
+        coVerify(exactly = 0) { billingService.refreshBackendTier() }
     }
 
     @Test

@@ -339,11 +339,11 @@ internal fun NavGraphBuilder.addTabDestinations(
         val profileSubscriptionViewModel: SubscriptionViewModel = hiltViewModel()
         val isAuthenticated by viewModel.isAuthenticated.collectAsStateWithLifecycle()
         val profile by viewModel.profile.collectAsStateWithLifecycle()
-        val firstName by viewModel.firstName.collectAsStateWithLifecycle()
-        val lastName by viewModel.lastName.collectAsStateWithLifecycle()
-        val phone by viewModel.phone.collectAsStateWithLifecycle()
-        val location by viewModel.location.collectAsStateWithLifecycle()
-        val selectedInterests by viewModel.selectedInterests.collectAsStateWithLifecycle()
+        val email by viewModel.email.collectAsStateWithLifecycle()
+        val draft by viewModel.draft.collectAsStateWithLifecycle()
+        val loadState by viewModel.loadState.collectAsStateWithLifecycle()
+        val isDirty by viewModel.isDirty.collectAsStateWithLifecycle()
+        val deletionFailure by viewModel.deletionFailure.collectAsStateWithLifecycle()
         val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
         val isDeleting by viewModel.isDeleting.collectAsStateWithLifecycle()
         val showSaveSuccess by viewModel.showSaveSuccess.collectAsStateWithLifecycle()
@@ -355,14 +355,14 @@ internal fun NavGraphBuilder.addTabDestinations(
 
         ProfileScreen(
             isAuthenticated = isAuthenticated,
-            displayName = viewModel.displayName,
-            initials = viewModel.initials,
-            email = profile?.email ?: "",
-            firstName = firstName,
-            lastName = lastName,
-            phone = phone,
-            location = location,
-            selectedInterests = selectedInterests,
+            displayName = profile?.displayName ?: "Your profile",
+            initials = profile?.initials ?: "?",
+            email = email,
+            loadState = loadState,
+            draft = draft,
+            canSave = loadState.canSave && isDirty,
+            deletionFailure = deletionFailure,
+            onDismissDeletionFailure = { viewModel.dismissDeletionFailure() },
             currentTier = profileSubState.currentTier,
             isSaving = isSaving,
             isDeleting = isDeleting,
@@ -381,6 +381,7 @@ internal fun NavGraphBuilder.addTabDestinations(
             onLocationChanged = { viewModel.setLocation(it) },
             onToggleInterest = { viewModel.toggleInterest(it) },
             onSaveProfile = { viewModel.saveProfile() },
+            onRetryLoad = { viewModel.loadProfile() },
             onSignOut = { viewModel.signOut() },
             onRequestDelete = { viewModel.requestDeleteConfirmation() },
             onConfirmDelete = { viewModel.deleteAccount() },

@@ -4,15 +4,19 @@ import com.desmoines.aipulse.util.AppLogger
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.desmoines.aipulse.data.model.UserProfile
-import com.desmoines.aipulse.data.model.UserRole
 import com.desmoines.aipulse.data.remote.BillingService
 import com.desmoines.aipulse.data.remote.SignUpOutcome
+import com.desmoines.aipulse.data.remote.SignUpRequest
 import com.desmoines.aipulse.data.repository.AuthRepository
+import com.desmoines.aipulse.util.AuthAction
 import com.desmoines.aipulse.util.AuthErrorMapper
-import com.desmoines.aipulse.util.BiometricAuthService
 import com.desmoines.aipulse.util.Config
+import com.desmoines.aipulse.util.InterestCatalog
+import com.desmoines.aipulse.util.PasswordRules
+import com.desmoines.aipulse.util.SecondFactorGate
 import com.desmoines.aipulse.util.SessionTimeoutService
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.jan.supabase.auth.SignOutScope
 import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
 /**
  * ViewModel for authentication flows (sign in, sign up, profile management).
  * Mirrors iOS AuthViewModel.swift with identical validation, rate limiting, and state management.
@@ -28,14 +33,12 @@ import javax.inject.Inject
 @HiltViewModel
 class AuthViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val biometricAuthService: BiometricAuthService,
     private val billingService: BillingService,
     private val sessionTimeoutService: SessionTimeoutService,
+    private val secondFactorGate: SecondFactorGate,
 ) : ViewModel() {
 
     // MARK: - Auth State
-
-    private val _currentUser = MutableStateFlow<io.github.jan.supabase.auth.user.UserInfo?>(null)
 
     private val _currentProfile = MutableStateFlow<UserProfile?>(null)
     val currentProfile: StateFlow<UserProfile?> = _currentProfile.asStateFlow()
@@ -67,6 +70,53 @@ class AuthViewModel @Inject constructor(
     private val _pendingConfirmationEmail = MutableStateFlow<String?>(null)
     val pendingConfirmationEmail: StateFlow<String?> = _pendingConfirmationEmail.asStateFlow()
 
+    /** Seconds until another confirmation email can be asked for. */
+    private val _resendSecondsRemaining = MutableStateFlow(0)
+    val resendSecondsRemaining: StateFlow<Int> = _resendSecondsRemaining.asStateFlow()
+    private var resendJob: Job? = null
+
+    /** Said under the resend button once another link has gone out. */
+    private val _resendNotice = MutableStateFlow<String?>(null)
+    val resendNotice: StateFlow<String?> = _resendNotice.asStateFlow()
+
+    /** The address a reset was asked for. Stays up until the form changes. */
+    private val _resetRequestedFor = MutableStateFlow<String?>(null)
+    val resetRequestedFor: StateFlow<String?> = _resetRequestedFor.asStateFlow()
+
+    /** Sign-up was tried with a required box unticked. */
+    private val _showConsentErrors = MutableStateFlow(false)
+    val showConsentErrors: StateFlow<Boolean> = _showConsentErrors.asStateFlow()
+
+    // Held here rather than in saved instance state, which Android writes to
+    // disk. Both are dropped as soon as they have been used.
+    private val _password = MutableStateFlow("")
+    val password: StateFlow<String> = _password.asStateFlow()
+
+    private val _confirmPassword = MutableStateFlow("")
+    val confirmPassword: StateFlow<String> = _confirmPassword.asStateFlow()
+
+    fun setPassword(value: String) {
+        _password.value = value
+        onFormChanged()
+    }
+
+    fun setConfirmPassword(value: String) {
+        _confirmPassword.value = value
+        onFormChanged()
+    }
+
+    private fun clearPasswords() {
+        _password.value = ""
+        _confirmPassword.value = ""
+    }
+
+    /** Any edit retires what the last attempt said. */
+    fun onFormChanged() {
+        _errorMessage.value = null
+        _recoveryAction.value = null
+        _resetRequestedFor.value = null
+    }
+
     private val _recoveryAction = MutableStateFlow<AuthErrorMapper.RecoveryAction?>(null)
     val recoveryAction: StateFlow<AuthErrorMapper.RecoveryAction?> = _recoveryAction.asStateFlow()
 
@@ -79,12 +129,6 @@ class AuthViewModel @Inject constructor(
     private var lockoutJob: Job? = null
 
     val isLockedOut: Boolean get() = _lockoutSecondsRemaining.value > 0
-
-    // MARK: - Password Strength
-
-    enum class PasswordStrength {
-        NONE, WEAK, MEDIUM, STRONG
-    }
 
     init {
         startAuthListener()
@@ -102,6 +146,15 @@ class AuthViewModel @Inject constructor(
             sessionFlow.collect { status ->
                 when (status) {
                     is SessionStatus.Authenticated -> {
+                        if (secondFactorGate.isOwed(status.session)) {
+                            // MainActivity asks for the code. Until it is in,
+                            // this isn't a sign-in: no profile, admin check or
+                            // billing read. The aal2 session that follows
+                            // arrives here as its own status.
+                            _isAuthenticated.value = false
+                            _isLoading.value = false
+                            return@collect
+                        }
                         val userId = status.session.user?.id
                         _isAuthenticated.value = true
                         if (userId != null) {
@@ -115,7 +168,6 @@ class AuthViewModel @Inject constructor(
                         _isLoading.value = false
                     }
                     is SessionStatus.NotAuthenticated -> {
-                        _currentUser.value = null
                         _currentProfile.value = null
                         _isAuthenticated.value = false
                         _isAdmin.value = false
@@ -140,9 +192,13 @@ class AuthViewModel @Inject constructor(
     }
 
     private suspend fun fetchProfileAndCheckAdmin(userId: String) {
-        authRepository.fetchProfile(userId).onSuccess { profile ->
-            _currentProfile.value = profile
-        }
+        authRepository.fetchProfile(userId)
+            .onSuccess { profile -> _currentProfile.value = profile }
+            .onFailure {
+                // Keep the last profile through a failed refresh, but never
+                // another account's.
+                if (_currentProfile.value?.userId != userId) _currentProfile.value = null
+            }
         authRepository.checkAdminRole(userId).onSuccess { isAdmin ->
             _isAdmin.value = isAdmin
             if (isAdmin) startOrExpireAdminSession()
@@ -162,7 +218,7 @@ class AuthViewModel @Inject constructor(
     private suspend fun startOrExpireAdminSession() {
         if (!sessionTimeoutService.isSessionValid()) {
             AppLogger.auth.info("Admin session already expired while the app was closed; signing out")
-            authRepository.signOut()
+            authRepository.signOut(SignOutScope.LOCAL)
             return
         }
         sessionTimeoutService.startTracking()
@@ -176,20 +232,15 @@ class AuthViewModel @Inject constructor(
         return email.matches(Regex(pattern))
     }
 
-    fun passwordStrength(password: String): PasswordStrength = strengthOf(password)
-
-    fun passwordsMatch(password: String, confirmPassword: String): Boolean {
-        return confirmPassword.isEmpty() || password == confirmPassword
-    }
-
     // MARK: - Sign In
 
     fun signIn(email: String, password: String) {
-        if (email.isEmpty() || password.isEmpty()) {
+        val address = email.trim()
+        if (address.isEmpty() || password.isEmpty()) {
             setError("Please enter your email and password.")
             return
         }
-        if (!isEmailValid(email)) {
+        if (!isEmailValid(address)) {
             setError("Please enter a valid email address.")
             return
         }
@@ -202,16 +253,22 @@ class AuthViewModel @Inject constructor(
         _errorMessage.value = null
 
         viewModelScope.launch {
-            authRepository.signIn(email, password)
+            authRepository.signIn(address, password)
                 .onSuccess {
                     failedAttemptTimestamps.clear()
                     _recoveryAction.value = null
+                    clearPasswords()
                 }
                 .onFailure { error ->
-                    recordFailedAttempt()
-                    val mapped = AuthErrorMapper.map(error)
-                    _recoveryAction.value = mapped.recoveryAction
-                    setError(mapped.message)
+                    // Only a wrong password is an attempt at guessing one. A
+                    // dead connection used to count too, and five of those
+                    // told an offline person "Too many attempts".
+                    if (AuthErrorMapper.isInvalidCredentials(error)) recordFailedAttempt()
+                    if (AuthErrorMapper.isEmailNotConfirmed(error)) {
+                        _pendingConfirmationEmail.value = address
+                    } else {
+                        show(error, AuthAction.SIGN_IN)
+                    }
                 }
             _isSigningIn.value = false
         }
@@ -219,61 +276,52 @@ class AuthViewModel @Inject constructor(
 
     // MARK: - Sign Up
 
-    fun signUp(
-        email: String,
-        password: String,
-        confirmPassword: String,
-        firstName: String,
-        lastName: String,
-        selectedInterests: Set<String>,
-    ) {
-        if (email.isEmpty() || password.isEmpty()) {
-            setError("Please enter your email and password.")
+    fun signUp(form: SignUpForm) {
+        val address = form.email.trim()
+        val problem = when {
+            address.isEmpty() -> "Please enter your email address."
+            !isEmailValid(address) -> "Please enter a valid email address."
+            else -> PasswordRules.problem(form.password, form.confirmPassword)
+        }
+        // Both checks run, so one tap shows everything that needs fixing.
+        val consentGiven = form.isAtLeast13 && form.acceptsTerms
+        _showConsentErrors.value = !consentGiven
+        if (problem != null) {
+            setError(problem)
             return
         }
-        if (!isEmailValid(email)) {
-            setError("Please enter a valid email address.")
-            return
-        }
-        if (password.length < 8) {
-            setError("Password must be at least 8 characters.")
-            return
-        }
-        if (passwordStrength(password) == PasswordStrength.WEAK) {
-            setError("Password is too weak. Include uppercase, lowercase, and numbers.")
-            return
-        }
-        if (!passwordsMatch(password, confirmPassword)) {
-            setError("Passwords do not match.")
-            return
-        }
+        if (!consentGiven) return
 
         _isSigningUp.value = true
         _errorMessage.value = null
 
         viewModelScope.launch {
             authRepository.signUp(
-                email = email,
-                password = password,
-                firstName = firstName.ifEmpty { null },
-                lastName = lastName.ifEmpty { null },
-                interests = if (selectedInterests.isEmpty()) null else selectedInterests.toList(),
+                SignUpRequest(
+                    email = address,
+                    password = form.password,
+                    firstName = form.firstName.trim().ifEmpty { null },
+                    lastName = form.lastName.trim().ifEmpty { null },
+                    interests = InterestCatalog.normalize(form.interests.toList()).ifEmpty { null },
+                    marketingEmail = form.marketingEmail,
+                )
             )
                 .onSuccess { outcome ->
                     _recoveryAction.value = null
+                    clearPasswords()
                     when (outcome) {
                         // The session listener sees the new session and the
                         // screen navigates away; nothing to show here.
                         SignUpOutcome.SignedIn -> _pendingConfirmationEmail.value = null
-                        is SignUpOutcome.ConfirmationRequired ->
+                        is SignUpOutcome.ConfirmationRequired -> {
                             _pendingConfirmationEmail.value = outcome.email
+                            // A link just went out, and the server refuses
+                            // another within the minute.
+                            startResendCooldown()
+                        }
                     }
                 }
-                .onFailure { error ->
-                    val mapped = AuthErrorMapper.map(error)
-                    _recoveryAction.value = mapped.recoveryAction
-                    setError(mapped.message)
-                }
+                .onFailure { error -> show(error, AuthAction.SIGN_UP) }
             _isSigningUp.value = false
         }
     }
@@ -284,9 +332,7 @@ class AuthViewModel @Inject constructor(
         viewModelScope.launch {
             _isSigningIn.value = true
             authRepository.signInWithGoogle(idToken)
-                .onFailure { error ->
-                    setError(error.message ?: "Google sign in failed.")
-                }
+                .onFailure { error -> show(error, AuthAction.GOOGLE_SIGN_IN) }
             _isSigningIn.value = false
         }
     }
@@ -315,117 +361,56 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    // MARK: - Sign Out
-
-    fun signOut() {
-        viewModelScope.launch {
-            authRepository.signOut()
-                .onFailure { error ->
-                    setError(error.message ?: "Sign out failed.")
-                }
-        }
-    }
-
-    // MARK: - Biometric Auth
-
-    /**
-     * Whether biometric auth is available and can be enabled.
-     */
-    val isBiometricAvailable: Boolean
-        get() = biometricAuthService.isAvailable
-
-    /**
-     * Whether biometric auth is currently enabled by the user.
-     */
-    val isBiometricEnabled: Boolean
-        get() = biometricAuthService.isEnabled
-
-    /**
-     * Enable biometric auth. Should be called after a successful biometric prompt.
-     */
-    fun enableBiometric() {
-        biometricAuthService.enable()
-    }
-
-    /**
-     * Disable biometric auth.
-     */
-    fun disableBiometric() {
-        biometricAuthService.disable()
-    }
-
     // MARK: - Reset Password
 
     fun resetPassword(email: String) {
-        if (email.isEmpty()) {
-            setError("Please enter your email address.")
+        val address = email.trim()
+        if (address.isEmpty() || !isEmailValid(address)) {
+            setError("Enter your email address above, then tap Forgot password.")
             return
         }
 
         viewModelScope.launch {
-            authRepository.resetPassword(email)
+            authRepository.resetPassword(address)
                 .onSuccess {
-                    setError("Password reset email sent. Check your inbox.")
+                    onFormChanged()
+                    _resetRequestedFor.value = address
                 }
-                .onFailure { error ->
-                    setError(error.message ?: "Failed to send reset email.")
-                }
+                .onFailure { error -> show(error, AuthAction.RESET_PASSWORD) }
         }
     }
 
     // MARK: - Resend Verification
 
     fun resendVerification(email: String) {
-        if (email.isEmpty()) {
-            setError("Please enter your email address.")
-            return
-        }
+        val address = email.trim()
+        if (address.isEmpty() || _resendSecondsRemaining.value > 0) return
+        _errorMessage.value = null
+        _resendNotice.value = null
+        startResendCooldown()
         viewModelScope.launch {
-            authRepository.resendSignUpConfirmation(email)
-                .onSuccess {
-                    setError("Verification email resent. Check your inbox.")
-                    _recoveryAction.value = null
-                }
+            authRepository.resendSignUpConfirmation(address)
+                .onSuccess { _resendNotice.value = "We sent another link to $address." }
                 .onFailure { error ->
-                    val mapped = AuthErrorMapper.map(error)
-                    setError(mapped.message)
+                    show(error, AuthAction.RESEND_CONFIRMATION)
+                    // Nothing was sent, so there is nothing to wait for unless
+                    // the server said to wait.
+                    if (_recoveryAction.value != AuthErrorMapper.RecoveryAction.WAIT_AND_RETRY) {
+                        resendJob?.cancel()
+                        _resendSecondsRemaining.value = 0
+                    }
                 }
         }
     }
 
-    // MARK: - Profile Update
-
-    fun updateProfile(
-        firstName: String?,
-        lastName: String?,
-        phone: String?,
-        location: String?,
-        interests: List<String>?,
-    ) {
-        val userId = authRepository.currentUserId ?: return
-
-        viewModelScope.launch {
-            // Ensure profile exists before updating
-            if (_currentProfile.value == null) {
-                authRepository.createProfile(
-                    userId = userId,
-                    email = "",
-                    firstName = firstName,
-                    lastName = lastName,
-                    interests = interests,
-                )
+    private fun startResendCooldown() {
+        resendJob?.cancel()
+        _resendSecondsRemaining.value = RESEND_COOLDOWN_SECONDS
+        resendJob = viewModelScope.launch {
+            while (_resendSecondsRemaining.value > 0) {
+                delay(1000)
+                _resendSecondsRemaining.value -= 1
             }
-
-            authRepository.updateProfile(userId, firstName, lastName, phone, location, interests)
-                .onSuccess {
-                    // Refresh profile
-                    authRepository.fetchProfile(userId).onSuccess { profile ->
-                        _currentProfile.value = profile
-                    }
-                }
-                .onFailure { error ->
-                    setError(error.message ?: "Failed to update profile.")
-                }
         }
     }
 
@@ -438,10 +423,19 @@ class AuthViewModel @Inject constructor(
     /** Leave the check-your-email state, back to the sign-in form. */
     fun dismissConfirmationPending() {
         _pendingConfirmationEmail.value = null
+        _resendNotice.value = null
+        onFormChanged()
     }
 
     private fun setError(message: String) {
         _errorMessage.value = message
+        _recoveryAction.value = null
+    }
+
+    private fun show(error: Throwable, action: AuthAction) {
+        val mapped = AuthErrorMapper.map(error, action)
+        _errorMessage.value = mapped.message
+        _recoveryAction.value = mapped.recoveryAction
     }
 
     // MARK: - Rate Limiting
@@ -476,27 +470,21 @@ class AuthViewModel @Inject constructor(
         const val APPLE_SIGN_IN_FAILED_MESSAGE =
             "Couldn't open Sign in with Apple. Check that a web browser is installed, then try again."
 
-        /** Shared with SetNewPasswordViewModel so both forms score alike. */
-        fun strengthOf(password: String): PasswordStrength {
-            if (password.isEmpty()) return PasswordStrength.NONE
-            var score = 0
-            if (password.length >= 8) score++
-            if (password.length >= 12) score++
-            if (password.contains(Regex("[A-Z]"))) score++
-            if (password.contains(Regex("[a-z]"))) score++
-            if (password.contains(Regex("[0-9]"))) score++
-            if (password.contains(Regex("[^A-Za-z0-9]"))) score++
-
-            return when {
-                score <= 2 -> PasswordStrength.WEAK
-                score <= 4 -> PasswordStrength.MEDIUM
-                else -> PasswordStrength.STRONG
-            }
-        }
-
-        val availableInterests = listOf(
-            "Food", "Music", "Sports", "Arts",
-            "Nightlife", "Outdoor", "Family", "Business",
-        )
+        const val RESEND_COOLDOWN_SECONDS = 60
     }
+}
+
+/** The sign-up form as it stands when the button is tapped. */
+data class SignUpForm(
+    val email: String,
+    val password: String,
+    val confirmPassword: String,
+    val firstName: String = "",
+    val lastName: String = "",
+    val interests: Set<String> = emptySet(),
+    val isAtLeast13: Boolean = false,
+    val acceptsTerms: Boolean = false,
+    val marketingEmail: Boolean = false,
+) {
+    override fun toString(): String = "SignUpForm"
 }

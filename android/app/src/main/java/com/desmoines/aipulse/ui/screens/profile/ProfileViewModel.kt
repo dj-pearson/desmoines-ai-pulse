@@ -1,22 +1,30 @@
 package com.desmoines.aipulse.ui.screens.profile
 
-import com.desmoines.aipulse.util.AppLogger
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.desmoines.aipulse.data.model.UserProfile
-import com.desmoines.aipulse.data.remote.SupabaseClientProvider
+import com.desmoines.aipulse.data.remote.AccountFunctions
+import com.desmoines.aipulse.data.remote.FunctionResponse
+import com.desmoines.aipulse.data.remote.SignUpOutcome
 import com.desmoines.aipulse.data.repository.AuthRepository
-import com.desmoines.aipulse.ui.screens.auth.AuthViewModel
 import com.desmoines.aipulse.util.AnalyticsService
+import com.desmoines.aipulse.util.AppLogger
+import com.desmoines.aipulse.util.AuthAction
+import com.desmoines.aipulse.util.AuthErrorMapper
 import com.desmoines.aipulse.util.ConsentService
 import com.desmoines.aipulse.util.OnboardingPreferences
+import com.desmoines.aipulse.util.SafeErrorText
+import com.desmoines.aipulse.util.SecondFactorGate
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.jan.supabase.auth.status.SessionStatus
-import io.github.jan.supabase.functions.functions
-import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -25,6 +33,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import javax.inject.Inject
+
 /**
  * ViewModel for Profile screen. Mirrors iOS ProfileViewModel.swift.
  * Manages profile editing, saving, deletion, and sign out.
@@ -35,6 +44,8 @@ class ProfileViewModel @Inject constructor(
     private val onboardingPreferences: OnboardingPreferences,
     private val consentService: ConsentService,
     private val analyticsService: AnalyticsService,
+    private val accountFunctions: AccountFunctions,
+    private val secondFactorGate: SecondFactorGate,
 ) : ViewModel() {
 
     // MARK: - Privacy / Consent (ANDP-067)
@@ -43,72 +54,7 @@ class ProfileViewModel @Inject constructor(
     val locationConsent: StateFlow<Boolean> = consentService.locationConsent
     val analyticsConsent: StateFlow<Boolean> = consentService.analyticsConsent
 
-    /**
-     * The email opt-in, held here rather than read straight off ConsentService
-     * (WEB-LEGAL-012 AC4).
-     *
-     * The toggle used to be backed only by SecureStorage, which stopped nothing:
-     * every sender gates on profiles.communication_preferences, and no Android
-     * build has ever written it. It also DEFAULTED TO OFF, because
-     * loadBoolean returns false for a key that was never set, while the server
-     * treats a missing key as consent. So the screen told a signed-in user they
-     * had opted out while the mail kept arriving - the worst state a consent
-     * control can be in, and not a state the user can escape by toggling.
-     *
-     * Starts true for the same reason absence means opted in on the server. The
-     * real value replaces it as soon as the profile loads.
-     */
-    private val _emailConsent = MutableStateFlow(true)
-    val emailConsent: StateFlow<Boolean> = _emailConsent.asStateFlow()
-
-    /** Set when the opt-out could not be persisted, so the UI can say so. */
-    private val _emailConsentError = MutableStateFlow<String?>(null)
-    val emailConsentError: StateFlow<String?> = _emailConsentError.asStateFlow()
-
     fun setLocationConsent(enabled: Boolean) = consentService.setLocationConsent(enabled)
-
-    /**
-     * Write the email preference through to the server, and roll the toggle back
-     * if that fails.
-     *
-     * Rolling back matters more here than it would for a UI preference. A
-     * consent control that shows the state the user asked for while the server
-     * still holds the old one is indistinguishable from one that worked, and the
-     * only evidence is mail the user has already told us to stop.
-     *
-     * Signed out, this stays local: there is no profile row to write, and no
-     * sender has an address to reach.
-     */
-    fun setEmailConsent(enabled: Boolean) {
-        val previous = _emailConsent.value
-        _emailConsent.value = enabled
-        consentService.setEmailConsent(enabled)
-        _emailConsentError.value = null
-
-        val userId = authRepository.currentUserId ?: return
-        viewModelScope.launch {
-            authRepository.setEmailMarketingAllowed(userId, enabled).onFailure {
-                _emailConsent.value = previous
-                consentService.setEmailConsent(previous)
-                _emailConsentError.value = "Could not save your email preference. Check your connection and try again."
-            }
-        }
-    }
-
-    /**
-     * Seed the toggle from the server. Called on profile load, because the
-     * stored value is the only one that governs whether mail is sent.
-     */
-    private fun refreshEmailConsent(userId: String) {
-        viewModelScope.launch {
-            authRepository.isEmailMarketingAllowed(userId).onSuccess { allowed ->
-                _emailConsent.value = allowed
-                consentService.setEmailConsent(allowed)
-            }
-        }
-    }
-
-    fun clearEmailConsentError() { _emailConsentError.value = null }
 
     /**
      * "Personalized suggestions" (XPLAT-016): whether For You may rank events
@@ -164,23 +110,26 @@ class ProfileViewModel @Inject constructor(
 
     // MARK: - Profile Fields
 
-    private val _firstName = MutableStateFlow("")
-    val firstName: StateFlow<String> = _firstName.asStateFlow()
+    /** What the form shows. */
+    private val _draft = MutableStateFlow(ProfileDraft())
+    val draft: StateFlow<ProfileDraft> = _draft.asStateFlow()
 
-    private val _lastName = MutableStateFlow("")
-    val lastName: StateFlow<String> = _lastName.asStateFlow()
+    /** The last values known to be on the server; a save writes only what differs from it. */
+    private val _saved = MutableStateFlow(ProfileDraft())
+
+    private val _loadState = MutableStateFlow<ProfileLoadState>(ProfileLoadState.Loading)
+    val loadState: StateFlow<ProfileLoadState> = _loadState.asStateFlow()
 
     private val _email = MutableStateFlow("")
     val email: StateFlow<String> = _email.asStateFlow()
 
-    private val _phone = MutableStateFlow("")
-    val phone: StateFlow<String> = _phone.asStateFlow()
+    /** Whether the form holds edits the server doesn't have. */
+    val isDirty: StateFlow<Boolean> = combine(_draft, _saved) { draft, saved -> draft.patchFrom(saved).isNotEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    private val _location = MutableStateFlow("")
-    val location: StateFlow<String> = _location.asStateFlow()
-
-    private val _selectedInterests = MutableStateFlow<Set<String>>(emptySet())
-    val selectedInterests: StateFlow<Set<String>> = _selectedInterests.asStateFlow()
+    /** The account the fields belong to. Null when signed out. */
+    private var fieldsUserId: String? = null
+    private var sessionEmail: String? = null
 
     // MARK: - State
 
@@ -192,6 +141,10 @@ class ProfileViewModel @Inject constructor(
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    /** Why the last deletion was refused; shown in its own dialog. */
+    private val _deletionFailure = MutableStateFlow<AccountDeletionFailure?>(null)
+    val deletionFailure: StateFlow<AccountDeletionFailure?> = _deletionFailure.asStateFlow()
 
     private val _isDeleting = MutableStateFlow(false)
     val isDeleting: StateFlow<Boolean> = _isDeleting.asStateFlow()
@@ -226,12 +179,20 @@ class ProfileViewModel @Inject constructor(
             sessionFlow.collect { status ->
                 when (status) {
                     is SessionStatus.Authenticated -> {
-                        _isAuthenticated.value = true
-                        loadProfile()
+                        if (secondFactorGate.isOwed(status.session)) {
+                            // The password alone isn't a sign-in for this
+                            // account, so nothing of it is read yet.
+                            _isAuthenticated.value = false
+                            resetFields(userId = null)
+                        } else {
+                            _isAuthenticated.value = true
+                            sessionEmail = status.session.user?.email
+                            loadProfile()
+                        }
                     }
                     is SessionStatus.NotAuthenticated -> {
                         _isAuthenticated.value = false
-                        _profile.value = null
+                        resetFields(userId = null)
                     }
                     else -> {}
                 }
@@ -241,73 +202,121 @@ class ProfileViewModel @Inject constructor(
 
     // MARK: - Load Profile
 
+    /**
+     * Empty every field. Runs on sign-out and whenever the account changes, so
+     * one person's phone number is never in the form when the next one saves.
+     */
+    private fun resetFields(userId: String?) {
+        fieldsUserId = userId
+        _profile.value = null
+        _draft.value = ProfileDraft()
+        _saved.value = ProfileDraft()
+        _email.value = ""
+        _loadState.value = ProfileLoadState.Loading
+        _personalization.value = false
+        if (userId == null) sessionEmail = null
+    }
+
+    /** Read the profile, or read it again. Unsaved edits survive a refresh. */
     fun loadProfile() {
         val userId = authRepository.currentUserId ?: return
+        if (fieldsUserId != userId) resetFields(userId)
 
-        refreshEmailConsent(userId)
         refreshPersonalization(userId)
 
+        // A refresh over a form that already loaded shows no spinner.
+        if (_loadState.value == ProfileLoadState.Failed) _loadState.value = ProfileLoadState.Loading
+
         viewModelScope.launch {
-            authRepository.fetchProfile(userId).onSuccess { profile ->
-                _profile.value = profile
-                if (profile != null) {
-                    _firstName.value = profile.firstName ?: ""
-                    _lastName.value = profile.lastName ?: ""
-                    _email.value = profile.email ?: ""
-                    _phone.value = profile.phone ?: ""
-                    _location.value = profile.location ?: ""
-                    _selectedInterests.value = (profile.interests ?: emptyList()).toSet()
+            val result = authRepository.fetchProfile(userId)
+            // The account changed while this was in flight.
+            if (fieldsUserId != userId) return@launch
+            result
+                .onSuccess { profile ->
+                    if (profile != null) {
+                        applyStored(profile)
+                    } else {
+                        _profile.value = null
+                        _email.value = sessionEmail.orEmpty()
+                        _loadState.value = ProfileLoadState.Missing
+                    }
                 }
-            }
+                .onFailure {
+                    // A failed refresh leaves what was already loaded alone.
+                    if (!_loadState.value.canSave) _loadState.value = ProfileLoadState.Failed
+                }
         }
+    }
+
+    private fun applyStored(profile: UserProfile) {
+        val fresh = ProfileDraft.from(profile)
+        _draft.value = _draft.value.rebase(before = _saved.value, fresh = fresh)
+        _saved.value = fresh
+        _profile.value = profile
+        _email.value = profile.email ?: sessionEmail.orEmpty()
+        _loadState.value = ProfileLoadState.Loaded
     }
 
     // MARK: - Field Setters
 
-    fun setFirstName(value: String) { _firstName.value = value }
-    fun setLastName(value: String) { _lastName.value = value }
-    fun setPhone(value: String) { _phone.value = value }
-    fun setLocation(value: String) { _location.value = value }
+    fun setFirstName(value: String) = _draft.update { it.copy(firstName = value) }
+    fun setLastName(value: String) = _draft.update { it.copy(lastName = value) }
+    fun setPhone(value: String) = _draft.update { it.copy(phone = value) }
+    fun setLocation(value: String) = _draft.update { it.copy(location = value) }
 
-    fun toggleInterest(interest: String) {
-        val current = _selectedInterests.value.toMutableSet()
-        if (current.contains(interest)) {
-            current.remove(interest)
-        } else {
-            current.add(interest)
-        }
-        _selectedInterests.value = current
+    fun toggleInterest(id: String) = _draft.update {
+        it.copy(interests = if (id in it.interests) it.interests - id else it.interests + id)
     }
 
     // MARK: - Save Profile
 
+    /**
+     * Write the changed fields. Does nothing unless the profile loaded (or is
+     * known not to exist): a form that never loaded is blank, and saving it
+     * used to blank the row on every platform.
+     */
     fun saveProfile() {
         val userId = authRepository.currentUserId ?: return
+        if (userId != fieldsUserId || !_loadState.value.canSave || _isSaving.value) return
+        val submitted = _draft.value
+        val patch = submitted.patchFrom(_saved.value)
+        if (patch.isEmpty()) return
 
         _isSaving.value = true
         _errorMessage.value = null
 
         viewModelScope.launch {
-            authRepository.updateProfile(
-                userId = userId,
-                firstName = _firstName.value.ifEmpty { null },
-                lastName = _lastName.value.ifEmpty { null },
-                phone = _phone.value.ifEmpty { null },
-                location = _location.value.ifEmpty { null },
-                interests = if (_selectedInterests.value.isEmpty()) null else _selectedInterests.value.toList(),
-            ).onSuccess {
-                _showSaveSuccess.value = true
-                // Refresh profile
-                authRepository.fetchProfile(userId).onSuccess { profile ->
-                    _profile.value = profile
-                }
-            }.onFailure { error ->
-                _errorMessage.value = error.message ?: "Failed to save profile."
+            val created = if (_loadState.value == ProfileLoadState.Missing) createMissingRow(userId) else Result.success(Unit)
+            val result = created.fold(
+                onSuccess = { authRepository.updateProfile(userId, patch) },
+                onFailure = { Result.failure(it) },
+            )
+            if (fieldsUserId == userId) {
+                result
+                    .onSuccess { stored ->
+                        // What was submitted is now the baseline, so anything
+                        // typed during the save still counts as unsaved.
+                        _saved.value = submitted
+                        applyStored(stored)
+                        _showSaveSuccess.value = true
+                    }
+                    .onFailure { _errorMessage.value = AuthErrorMapper.message(it, AuthAction.SAVE_PROFILE) }
             }
-
             _isSaving.value = false
         }
     }
+
+    private suspend fun createMissingRow(userId: String): Result<Unit> =
+        authRepository.createProfile(
+            userId = userId,
+            email = sessionEmail.orEmpty(),
+            firstName = null,
+            lastName = null,
+            interests = null,
+        ).let { result ->
+            // Another client created it since the load. The patch still applies.
+            if (result.exceptionOrNull()?.let(SignUpOutcome::isUniqueViolation) == true) Result.success(Unit) else result
+        }
 
     // MARK: - Delete Account
 
@@ -321,49 +330,55 @@ class ProfileViewModel @Inject constructor(
 
     fun deleteAccount() {
         _isDeleting.value = true
-        _errorMessage.value = null
+        _deletionFailure.value = null
         _showDeleteConfirmation.value = false
 
         viewModelScope.launch {
             try {
-                val client = SupabaseClientProvider.client
-                    ?: throw Exception("Supabase is not configured.")
-
                 // XPLAT-001: this used to POST an empty body, which the
                 // delete-user-account function has rejected with a 400 since the
                 // two-step confirmation flow (SEC-025) landed. Nothing was ever
                 // deleted and Apple/Google both require in-app deletion to work.
-                val requested = client.functions(
-                    "delete-user-account",
-                    body = buildJsonObject { put("action", "request") },
-                ).bodyAsText()
-                val token = Json.parseToJsonElement(requested)
-                    .jsonObject["confirmation_token"]?.jsonPrimitive?.contentOrNull
-
+                val requested = accountFunctions.invoke(
+                    DELETE_FUNCTION,
+                    buildJsonObject { put("action", "request") },
+                )
+                val token = if (requested.isSuccess) confirmationToken(requested.body) else null
                 if (token.isNullOrEmpty()) {
-                    throw Exception(
-                        "The server did not return a confirmation token. " +
-                            "Please try again or contact privacy@desmoinesinsider.com."
+                    refuseDeletion(requested)
+                } else {
+                    val confirmed = accountFunctions.invoke(
+                        DELETE_FUNCTION,
+                        buildJsonObject {
+                            put("action", "confirm")
+                            put("confirmation_token", token)
+                        },
                     )
+                    if (confirmed.isSuccess) finishDeletion(confirmed.body) else refuseDeletion(confirmed)
                 }
-
-                val confirmed = client.functions(
-                    "delete-user-account",
-                    body = buildJsonObject {
-                        put("action", "confirm")
-                        put("confirmation_token", token)
-                    },
-                ).bodyAsText()
-
-                finishDeletion(confirmed)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (e: Exception) {
-                AppLogger.ui.error("Failed to delete account", e)
-                _errorMessage.value = e.message ?: "Failed to delete account."
+                AppLogger.ui.error("Failed to delete account: ${SafeErrorText.describe(e)}")
+                _deletionFailure.value =
+                    AccountDeletionFailure(AuthErrorMapper.message(e, AuthAction.DELETE_ACCOUNT))
             }
 
             _isDeleting.value = false
         }
     }
+
+    private fun confirmationToken(body: String): String? =
+        runCatching {
+            Json.parseToJsonElement(body).jsonObject["confirmation_token"]?.jsonPrimitive?.contentOrNull
+        }.getOrNull()
+
+    private fun refuseDeletion(response: FunctionResponse) {
+        AppLogger.ui.error("delete-user-account answered ${response.status}")
+        _deletionFailure.value = AccountDeletionFailure.classify(response)
+    }
+
+    fun dismissDeletionFailure() { _deletionFailure.value = null }
 
     /**
      * Acts on the `confirm` response (AND-OVH-010).
@@ -377,10 +392,7 @@ class ProfileViewModel @Inject constructor(
     internal suspend fun finishDeletion(confirmedBody: String) {
         val result = AccountDeletionResponse.parse(confirmedBody)
         if (!result.succeeded) {
-            throw Exception(
-                "Your account was not deleted. " +
-                    "Please try again or contact privacy@desmoinesinsider.com."
-            )
+            throw IllegalStateException("delete-user-account answered 2xx without success")
         }
         val notice = result.notice
         if (notice != null) {
@@ -427,15 +439,15 @@ class ProfileViewModel @Inject constructor(
 
         viewModelScope.launch {
             try {
-                val client = SupabaseClientProvider.client
-                    ?: throw Exception("Supabase is not configured.")
-                // functions() returns the response rather than throwing on
-                // non-2xx, so the status is classified here, not in a catch.
-                val response = client.functions("export-user-data")
-                handleExportResponse(response.status.value, response.bodyAsText())
+                // functions() throws on a non-2xx; AccountFunctions turns that
+                // back into a status and body so every answer is classified.
+                val response = accountFunctions.invoke("export-user-data")
+                handleExportResponse(response.status, response.body)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (e: Exception) {
-                AppLogger.ui.error("Failed to export account data", e)
-                _errorMessage.value = "Could not export your data. Check your connection and try again."
+                AppLogger.ui.error("Failed to export account data: ${SafeErrorText.describe(e)}")
+                _errorMessage.value = AuthErrorMapper.message(e, AuthAction.EXPORT_DATA)
             }
             _isExporting.value = false
         }
@@ -487,7 +499,7 @@ class ProfileViewModel @Inject constructor(
     fun signOut() {
         viewModelScope.launch {
             authRepository.signOut().onFailure { error ->
-                _errorMessage.value = error.message ?: "Sign out failed."
+                _errorMessage.value = AuthErrorMapper.message(error, AuthAction.SIGN_OUT)
             }
         }
     }
@@ -511,6 +523,6 @@ class ProfileViewModel @Inject constructor(
     }
 
     companion object {
-        val availableInterests = AuthViewModel.availableInterests
+        private const val DELETE_FUNCTION = "delete-user-account"
     }
 }

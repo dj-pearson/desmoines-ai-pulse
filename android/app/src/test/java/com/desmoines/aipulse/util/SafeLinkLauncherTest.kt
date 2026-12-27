@@ -1,5 +1,10 @@
 package com.desmoines.aipulse.util
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -33,5 +38,16 @@ class SafeLinkLauncherTest {
         assertFalse(SafeLinkLauncher.isSafeWebUrl("https://")) // scheme but no host
         assertFalse(SafeLinkLauncher.isSafeWebUrl("example.com")) // no scheme
         assertFalse(SafeLinkLauncher.isSafeWebUrl("https:///path")) // empty host
+    }
+
+    // Contact Support used to call startActivity itself and crash here.
+    @Test
+    fun `a mailto intent with no mail app answers false instead of throwing`() {
+        val noMailApp = mockk<Context>()
+        every { noMailApp.startActivity(any()) } throws ActivityNotFoundException()
+        assertFalse(SafeLinkLauncher.start(noMailApp, Intent(Intent.ACTION_SENDTO)))
+
+        val withMailApp = mockk<Context>(relaxed = true)
+        assertTrue(SafeLinkLauncher.start(withMailApp, Intent(Intent.ACTION_SENDTO)))
     }
 }

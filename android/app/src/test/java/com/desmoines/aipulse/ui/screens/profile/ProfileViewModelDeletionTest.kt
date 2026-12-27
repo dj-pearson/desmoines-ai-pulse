@@ -1,9 +1,12 @@
 package com.desmoines.aipulse.ui.screens.profile
 
+import com.desmoines.aipulse.data.remote.AccountFunctions
+import com.desmoines.aipulse.data.remote.FunctionResponse
 import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.util.AnalyticsService
 import com.desmoines.aipulse.util.ConsentService
 import com.desmoines.aipulse.util.OnboardingPreferences
+import com.desmoines.aipulse.util.SecondFactorGate
 import com.desmoines.aipulse.util.PlaySubscriptionLinks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -36,6 +39,7 @@ class ProfileViewModelDeletionTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var authRepository: AuthRepository
+    private val accountFunctions = mockk<AccountFunctions>()
 
     // The exact shape delete-user-account returns (index.ts, cancelBillingBeforeErasure.ts).
     private val withPlay = """
@@ -67,6 +71,8 @@ class ProfileViewModelDeletionTest {
             mockk<OnboardingPreferences>(relaxed = true),
             consentService,
             mockk<AnalyticsService>(relaxed = true),
+            accountFunctions,
+            SecondFactorGate(),
         )
     }
 
@@ -166,6 +172,21 @@ class ProfileViewModelDeletionTest {
 
         assertTrue(outcome.isFailure)
         assertNull(viewModel.storeSubscriptionNotice.value)
+        coVerify(exactly = 0) { authRepository.signOut() }
+    }
+
+    @Test
+    fun `a refused deletion shows the server's reason and keeps the session`() = runTest(testDispatcher) {
+        coEvery { accountFunctions.invoke(any(), any()) } returnsMany listOf(
+            FunctionResponse(200, """{"confirmation_token":"t"}"""),
+            FunctionResponse(409, """{"error":"Stripe said no","code":"BILLING_TEARDOWN_FAILED"}"""),
+        )
+        val viewModel = vm()
+        viewModel.deleteAccount()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.deletionFailure.value!!.offersManageSubscription)
+        assertFalse(viewModel.isDeleting.value)
         coVerify(exactly = 0) { authRepository.signOut() }
     }
 }

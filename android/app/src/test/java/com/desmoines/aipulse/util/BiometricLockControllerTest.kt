@@ -1,5 +1,8 @@
 package com.desmoines.aipulse.util
 
+import com.desmoines.aipulse.testing.TestSessions
+import io.github.jan.supabase.auth.status.SessionSource
+import io.github.jan.supabase.auth.status.SessionStatus
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -140,6 +143,32 @@ class BiometricLockControllerTest {
 
         c.onUnlocked()
         assertNull(c.lastFailure.value)
+    }
+
+    @Test
+    fun `only the end of the session releases the lock`() {
+        every { biometric.isEnabled } returns true
+        every { biometric.canUnlock } returns true
+        val c = controller()
+        c.lockOnLaunch()
+
+        val open = SessionStatus.Authenticated(TestSessions.session(), SessionSource.Storage)
+        c.onSessionStatus(SessionStatus.Initializing)
+        c.onSessionStatus(open)
+        assertTrue(c.isLocked.value)
+
+        c.onSessionStatus(SessionStatus.NotAuthenticated(isSignOut = true))
+        assertFalse(c.isLocked.value)
+
+        // Nothing to protect, and no way to turn the lock off, until sign-in.
+        c.onEnteredBackground(now = 0)
+        c.onEnteredForeground(now = 1)
+        assertFalse(c.isLocked.value)
+
+        c.onSessionStatus(open)
+        c.onEnteredBackground(now = 0)
+        c.onEnteredForeground(now = 1)
+        assertTrue(c.isLocked.value)
     }
 
     @Test

@@ -3,6 +3,9 @@ package com.desmoines.aipulse.data.repository
 import com.desmoines.aipulse.data.model.Recommendation
 import com.desmoines.aipulse.data.remote.ForYouRemoteDataSource
 import com.desmoines.aipulse.util.suspendRunCatching
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import javax.inject.Inject
@@ -21,6 +24,11 @@ data class ForYouResult(
  * otherwise. Mirrors iOS ForYouService. Free feature — no gating.
  */
 interface ForYouRepository {
+    /** Emits when the signals behind the rail changed, so an open Home reloads it. */
+    val refreshRequests: SharedFlow<Unit>
+
+    fun requestRefresh()
+
     /** [userId] null (signed out) always yields the trending feed. */
     suspend fun fetchForYou(
         userId: String?,
@@ -39,6 +47,13 @@ interface ForYouRepository {
 class ForYouRepositoryImpl @Inject constructor(
     private val remote: ForYouRemoteDataSource,
 ) : ForYouRepository {
+
+    private val _refreshRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val refreshRequests: SharedFlow<Unit> = _refreshRequests.asSharedFlow()
+
+    override fun requestRefresh() {
+        _refreshRequests.tryEmit(Unit)
+    }
 
     override suspend fun fetchForYou(
         userId: String?,

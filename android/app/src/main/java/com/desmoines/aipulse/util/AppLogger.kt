@@ -53,33 +53,40 @@ object AppLogger {
     class CategoryLogger(private val category: String) {
         private val tag = "DMI/$category"
 
+        // A RestException's message is the failed request, bearer token and
+        // all, and Log prints the message of every throwable it is given.
+        private fun safeTrace(throwable: Throwable): String =
+            SafeErrorText.redact(throwable.stackTraceToString())
+
         fun debug(message: String) {
-            Log.d(tag, message)
+            Log.d(tag, SafeErrorText.redact(message))
         }
 
         fun info(message: String) {
-            Log.i(tag, message)
+            Log.i(tag, SafeErrorText.redact(message))
         }
 
         fun warning(message: String, throwable: Throwable? = null) {
-            if (throwable != null) {
-                Log.w(tag, message, throwable)
-            } else {
-                Log.w(tag, message)
+            val safe = SafeErrorText.redact(message)
+            when {
+                throwable == null -> Log.w(tag, safe)
+                SafeErrorText.carriesRequest(throwable) -> Log.w(tag, "$safe\n${safeTrace(throwable)}")
+                else -> Log.w(tag, safe, throwable)
             }
         }
 
         fun error(message: String, throwable: Throwable? = null) {
-            if (throwable != null) {
-                Log.e(tag, message, throwable)
-            } else {
-                Log.e(tag, message)
+            val safe = SafeErrorText.redact(message)
+            when {
+                throwable == null -> Log.e(tag, safe)
+                SafeErrorText.carriesRequest(throwable) -> Log.e(tag, "$safe\n${safeTrace(throwable)}")
+                else -> Log.e(tag, safe, throwable)
             }
             // Reporting must never be able to break the caller. A logging call
             // that threw because the crash reporter was unhappy would turn an
             // error someone handled into a crash they did not.
             errorSink?.let { sink ->
-                runCatching { sink.report(category, message, throwable) }
+                runCatching { sink.report(category, safe, throwable) }
             }
         }
     }

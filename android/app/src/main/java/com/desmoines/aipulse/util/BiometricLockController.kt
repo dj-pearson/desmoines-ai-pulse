@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.util
 
+import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,7 +79,30 @@ class BiometricLockController @Inject constructor(
      * failure AC3 is about.
      */
     private val canLock: Boolean
-        get() = biometricAuthService.isEnabled && biometricAuthService.canUnlock
+        get() = !isSignedOut && biometricAuthService.isEnabled && biometricAuthService.canUnlock
+
+    /**
+     * Known to be signed out. Unknown (cold start, before the session loads)
+     * counts as signed in, so the lock is up before anything is drawn.
+     */
+    private var isSignedOut = false
+
+    /**
+     * The only way past the lock without authenticating. It protects the
+     * session, so it comes down when supabase-kt says there isn't one, and not
+     * when somebody asked to sign out: a sign-out that failed used to drop the
+     * lock on an account that was still open.
+     */
+    fun onSessionStatus(status: SessionStatus) {
+        when (status) {
+            is SessionStatus.Authenticated -> isSignedOut = false
+            is SessionStatus.NotAuthenticated -> {
+                isSignedOut = true
+                releaseForSignOut()
+            }
+            else -> Unit
+        }
+    }
 
     /** Cold start. Locks before any content composes, unlike the old gate. */
     fun lockOnLaunch() {
@@ -112,8 +136,9 @@ class BiometricLockController @Inject constructor(
      *
      * Only for the sign-out escape (AC3): there is nothing left to protect once
      * the session is gone, and leaving the lock up would strand the user on it.
+     * Reached through [onSessionStatus].
      */
-    fun releaseForSignOut() {
+    internal fun releaseForSignOut() {
         _isLocked.value = false
         _lastFailure.value = null
         backgroundedAt = null

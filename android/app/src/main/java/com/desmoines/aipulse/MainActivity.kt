@@ -1,5 +1,15 @@
 package com.desmoines.aipulse
 
+import android.view.WindowManager
+import androidx.hilt.navigation.compose.hiltViewModel
+import io.github.jan.supabase.auth.SignOutScope
+import io.github.jan.supabase.auth.status.SessionStatus
+import com.desmoines.aipulse.ui.screens.auth.FinishSetupScreen
+import com.desmoines.aipulse.ui.screens.auth.FinishSetupViewModel
+import com.desmoines.aipulse.ui.screens.auth.TwoStepScreen
+import com.desmoines.aipulse.ui.screens.auth.TwoStepViewModel
+import com.desmoines.aipulse.util.AuthAction
+import com.desmoines.aipulse.util.AuthErrorMapper
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Intent
 import android.net.Uri
@@ -132,6 +142,19 @@ class MainActivity : FragmentActivity() {
         // rotation and replayed an auth callback whose code was already spent.
         if (savedInstanceState == null) {
             handleDeepLinkIntent(intent)
+        }
+
+        // The lock protects the session, so it follows the session.
+        authRepository.sessionStatus?.let { sessionStatus ->
+            lifecycleScope.launch { sessionStatus.collect(biometricLockController::onSessionStatus) }
+        }
+
+        // Someone who locks the app doesn't want it readable in Recents either.
+        lifecycleScope.launch {
+            biometricAuthService.enabledState.collect { enabled ->
+                if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
         }
 
         setContent {
@@ -274,8 +297,19 @@ class MainActivity : FragmentActivity() {
                 // it does not re-fire while the same lock is still standing after
                 // a cancelled attempt.
                 LaunchedEffect(isBiometricLocked) {
-                    if (isBiometricLocked) promptUnlock()
+                    if (!isBiometricLocked) return@LaunchedEffect
+                    // Signed out there is nothing to unlock: the lock comes down
+                    // by itself once the stored session has been looked for.
+                    authRepository.sessionStatus?.first { it !is SessionStatus.Initializing }
+                    if (biometricLockController.isLocked.value) promptUnlock()
                 }
+
+                // Both hold the whole app, so they sit outside MainScreen: its
+                // navigation, deep links and Back don't exist while they are up.
+                val twoStepViewModel: TwoStepViewModel = hiltViewModel()
+                val twoStep by twoStepViewModel.state.collectAsStateWithLifecycle()
+                val finishSetupViewModel: FinishSetupViewModel = hiltViewModel()
+                val finishSetup by finishSetupViewModel.state.collectAsStateWithLifecycle()
 
                 // Biometric lock overlay. Drawn instead of the app, not over
                 // it, so nothing behind it is composed or readable.
@@ -284,11 +318,29 @@ class MainActivity : FragmentActivity() {
                         onUnlock = { promptUnlock() },
                         onSignOut = {
                             lifecycleScope.launch {
-                                authRepository.signOut()
-                                biometricLockController.releaseForSignOut()
+                                // The lock comes down when the session is
+                                // gone (onSessionStatus), not before.
+                                authRepository.signOut(SignOutScope.LOCAL).onFailure { error ->
+                                    biometricLockController.onUnlockFailed(
+                                        AuthErrorMapper.message(error, AuthAction.SIGN_OUT),
+                                    )
+                                }
                             }
                         },
                         failureMessage = biometricFailure,
+                    )
+                } else if (twoStep.isOwed) {
+                    TwoStepScreen(
+                        state = twoStep,
+                        onCodeChange = twoStepViewModel::setCode,
+                        onSubmit = twoStepViewModel::submit,
+                        onUseDifferentAccount = twoStepViewModel::useDifferentAccount,
+                    )
+                } else if (finishSetup.isNeeded) {
+                    FinishSetupScreen(
+                        state = finishSetup,
+                        onContinue = finishSetupViewModel::finish,
+                        onSignOut = finishSetupViewModel::signOut,
                     )
                 } else if (!isCheckingOnboarding) {
                     if (showOnboarding) {

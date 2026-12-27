@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.ui.screens.profile
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -20,14 +21,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
@@ -37,6 +36,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarRate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,20 +46,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.desmoines.aipulse.BuildConfig
 import com.desmoines.aipulse.data.model.SubscriptionTier
@@ -82,6 +85,8 @@ fun SettingsScreen(
     manageSubscriptionUrl: String? = null,
     isDeleting: Boolean = false,
     showDeleteConfirmation: Boolean = false,
+    deletionFailure: AccountDeletionFailure? = null,
+    onDismissDeletionFailure: () -> Unit = {},
     errorMessage: String? = null,
     storeSubscriptionNotice: StoreSubscriptionNotice? = null,
     onAcknowledgeStoreSubscriptionNotice: () -> Unit = {},
@@ -93,21 +98,23 @@ fun SettingsScreen(
     onExportPickerShown: () -> Unit = {},
     onExportFinished: (DataExportSaveResult) -> Unit = {},
     onDismissExportNotice: () -> Unit = {},
-    // Biometric auth
-    isBiometricAvailable: Boolean = false,
-    isBiometricEnabled: Boolean = false,
-    onToggleBiometric: (Boolean) -> Unit = {},
     // Consent / Privacy
     locationConsent: Boolean = false,
-    emailConsent: Boolean = true,
-    emailConsentError: String? = null,
+    emailPreferences: EmailPreferencesState = EmailPreferencesState(),
     analyticsConsent: Boolean = false,
     personalization: Boolean = false,
     personalizationError: String? = null,
     onToggleLocationConsent: (Boolean) -> Unit = {},
-    onToggleEmailConsent: (Boolean) -> Unit = {},
+    onToggleWeeklyEmail: (Boolean) -> Unit = {},
+    onRetryWeeklyEmail: () -> Unit = {},
+    onToggleAccountEmail: (Boolean) -> Unit = {},
+    onRetryAccountEmail: () -> Unit = {},
     onTogglePersonalization: (Boolean) -> Unit = {},
     onToggleAnalyticsConsent: (Boolean) -> Unit = {},
+    /** Whether this backend can say what shapes For You (TasteSignalsState.showsLink). */
+    showTasteSignals: Boolean = false,
+    onNavigateToTasteSignals: () -> Unit = {},
+    onNavigateToAccountSecurity: () -> Unit = {},
     // Navigation
     onNavigateBack: () -> Unit = {},
     onNavigateToSubscription: () -> Unit = {},
@@ -147,6 +154,18 @@ fun SettingsScreen(
         }
     }
 
+    // No app on this device can send mail.
+    var showSupportFallback by rememberSaveable { mutableStateOf(false) }
+    if (showSupportFallback) {
+        SupportFallbackDialog(
+            onOpenContactForm = {
+                showSupportFallback = false
+                onNavigateToWebView("${Config.SITE_URL}/contact")
+            },
+            onDismiss = { showSupportFallback = false },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -175,6 +194,13 @@ fun SettingsScreen(
                     subtitle = currentTier.displayName,
                     showChevron = true,
                     onClick = onNavigateToSubscription,
+                )
+
+                SettingsRow(
+                    icon = Icons.Default.Security,
+                    title = "Account security",
+                    showChevron = true,
+                    onClick = onNavigateToAccountSecurity,
                 )
 
                 manageSubscriptionUrl?.let { url ->
@@ -224,50 +250,36 @@ fun SettingsScreen(
 
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 
-            // Security section
-            if (isAuthenticated && isBiometricAvailable) {
-                SectionHeader("Security")
-
-                SettingsToggleRow(
-                    icon = Icons.Default.Fingerprint,
-                    title = "Biometric Unlock",
-                    subtitle = if (isBiometricEnabled) "Enabled" else "Disabled",
-                    checked = isBiometricEnabled,
-                    onCheckedChange = onToggleBiometric,
-                )
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-            }
-
             // Privacy & Data (consent toggles)
             SectionHeader("Privacy & Data")
 
+            // The assistant is the only thing that reads this switch
+            // (AskPulseRepository), so that is what it says.
             SettingsToggleRow(
                 icon = Icons.Default.PrivacyTip,
                 title = "Location Data",
-                subtitle = "Allow location-based recommendations",
+                subtitle = "Send your approximate location with questions to the assistant",
                 checked = locationConsent,
                 onCheckedChange = onToggleLocationConsent,
             )
 
-            SettingsToggleRow(
-                icon = Icons.Default.Email,
-                title = "Email Communications",
-                subtitle = "Receive event updates and newsletters",
-                checked = emailConsent,
-                onCheckedChange = onToggleEmailConsent,
-            )
-
-            // WEB-LEGAL-012. The toggle rolls back when the write fails, so
-            // without this the row simply snaps back with no explanation - which
-            // reads as the app ignoring the tap. A consent control is the last
-            // place to fail silently.
-            if (emailConsentError != null) {
-                Text(
-                    text = emailConsentError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(start = 52.dp, end = 16.dp, bottom = 8.dp),
+            // Both live on the account, so signed out there is nothing to set.
+            if (isAuthenticated) {
+                EmailSwitchRow(
+                    title = "Weekly picks email",
+                    footer = "The Sunday email with this week's best events. Also controllable on the website.",
+                    preference = emailPreferences.weekly,
+                    onCheckedChange = onToggleWeeklyEmail,
+                    onRetry = onRetryWeeklyEmail,
+                )
+                EmailSwitchRow(
+                    title = "Account and activity emails",
+                    footer = "Getting-started tips after you join, notes when you hit a milestone, and a nudge " +
+                        "if you haven't visited in a while. Security and password emails always send. " +
+                        "Also controllable on the website.",
+                    preference = emailPreferences.account,
+                    onCheckedChange = onToggleAccountEmail,
+                    onRetry = onRetryAccountEmail,
                 )
             }
 
@@ -283,12 +295,14 @@ fun SettingsScreen(
                     onCheckedChange = onTogglePersonalization,
                 )
 
-                if (personalizationError != null) {
-                    Text(
-                        text = personalizationError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(start = 52.dp, end = 16.dp, bottom = 8.dp),
+                if (personalizationError != null) SettingsRowError(personalizationError)
+
+                if (showTasteSignals) {
+                    SettingsRow(
+                        icon = Icons.Default.Tune,
+                        title = "What shapes your picks",
+                        showChevron = true,
+                        onClick = onNavigateToTasteSignals,
                     )
                 }
             }
@@ -321,7 +335,7 @@ fun SettingsScreen(
                 icon = Icons.Default.Language,
                 title = "Website",
                 onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Config.SITE_URL)))
+                    if (!SafeLinkLauncher.openUrl(context, Config.SITE_URL)) onNavigateToWebView(Config.SITE_URL)
                 },
             )
 
@@ -329,9 +343,8 @@ fun SettingsScreen(
                 icon = Icons.Default.Email,
                 title = "Contact Support",
                 onClick = {
-                    context.startActivity(
-                        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Config.SUPPORT_EMAIL}"))
-                    )
+                    val mail = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Config.SUPPORT_EMAIL}"))
+                    if (!SafeLinkLauncher.start(context, mail)) showSupportFallback = true
                 },
             )
 
@@ -497,6 +510,13 @@ fun SettingsScreen(
         )
     }
 
+    deletionFailure?.let { failure ->
+        DeletionFailureDialog(
+            failure = failure,
+            onDismiss = onDismissDeletionFailure,
+        )
+    }
+
     // Error dialog
     if (errorMessage != null) {
         AlertDialog(
@@ -512,99 +532,6 @@ fun SettingsScreen(
     }
 }
 
-@Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-    )
-}
-
-@Composable
-private fun SettingsRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String? = null,
-    showChevron: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Spacer(modifier = Modifier.weight(1f))
-        if (subtitle != null) {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-        }
-        if (showChevron) {
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsToggleRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String? = null,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-        )
-    }
-}
-
 /** Writes the export to the file the user picked. False on any I/O failure. */
 private fun writeDataExport(context: Context, uri: Uri, json: String): Boolean = runCatching {
     val stream = context.contentResolver.openOutputStream(uri, "wt") ?: return@runCatching false
@@ -616,20 +543,41 @@ private fun openNotificationSettings(context: Context) {
     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
     }
-    context.startActivity(intent)
+    SafeLinkLauncher.start(context, intent)
 }
 
 private fun openPlayStore(context: Context) {
-    try {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}"))
-        )
-    } catch (_: Exception) {
-        context.startActivity(
-            Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse("https://play.google.com/store/apps/details?id=${context.packageName}")
-            )
-        )
+    val store = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}"))
+    if (!SafeLinkLauncher.start(context, store)) {
+        SafeLinkLauncher.openUrl(context, "https://play.google.com/store/apps/details?id=${context.packageName}")
     }
+}
+
+@Composable
+private fun SupportFallbackDialog(onOpenContactForm: () -> Unit, onDismiss: () -> Unit) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("No email app found") },
+        text = {
+            Column {
+                Text("Use the contact form, or write to us from another device:")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(Config.SUPPORT_EMAIL, modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                clipboard.setClipEntry(
+                                    ClipEntry(ClipData.newPlainText("Support email", Config.SUPPORT_EMAIL))
+                                )
+                            }
+                        },
+                    ) { Text("Copy") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onOpenContactForm) { Text("Open contact form") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }

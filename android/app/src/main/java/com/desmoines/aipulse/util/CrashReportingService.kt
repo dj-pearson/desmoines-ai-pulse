@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.util
 
+import io.github.jan.supabase.exceptions.RestException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -88,10 +89,14 @@ class CrashReportingService(
                 timestamp = clock(),
                 fatal = fatal,
                 type = throwable::class.java.name,
-                message = throwable.message ?: "",
-                stackTrace = throwable.stackTraceToString(),
+                // These records are uploaded. A RestException's message holds the
+                // request's headers, so it is described rather than quoted, and
+                // the trace, which quotes it again, is redacted.
+                message = if (throwable is RestException) SafeErrorText.describe(throwable)
+                else SafeErrorText.redact(throwable.message ?: ""),
+                stackTrace = SafeErrorText.redact(throwable.stackTraceToString()),
                 userId = userId,
-                context = context,
+                context = context.mapValues { SafeErrorText.redact(it.value) },
             )
             val file = File(crashDir, "crash_${clock()}_${counter++}.json")
             file.writeText(json.encodeToString(CrashRecord.serializer(), record))

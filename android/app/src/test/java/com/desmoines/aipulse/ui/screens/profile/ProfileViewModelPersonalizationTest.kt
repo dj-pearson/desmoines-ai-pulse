@@ -4,6 +4,7 @@ import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.util.AnalyticsService
 import com.desmoines.aipulse.util.ConsentService
 import com.desmoines.aipulse.util.OnboardingPreferences
+import com.desmoines.aipulse.util.SecondFactorGate
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -54,7 +55,6 @@ class ProfileViewModelPersonalizationTest {
         every { authRepository.sessionStatus } returns null
         // Result is a value class; a relaxed mock cannot produce one.
         coEvery { authRepository.fetchProfile(any()) } returns Result.success(null)
-        coEvery { authRepository.isEmailMarketingAllowed(any()) } returns Result.success(true)
         coEvery { authRepository.isPersonalizationEnabled(any()) } returns Result.success(false)
         coEvery { authRepository.setPersonalizationEnabled(any(), any()) } returns Result.success(Unit)
     }
@@ -62,7 +62,7 @@ class ProfileViewModelPersonalizationTest {
     @AfterEach
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun vm() = ProfileViewModel(authRepository, onboardingPreferences, consentService, analyticsService)
+    private fun vm() = ProfileViewModel(authRepository, onboardingPreferences, consentService, analyticsService, mockk(), SecondFactorGate())
 
     @Test
     fun `starts off, because the key is opt-in`() {

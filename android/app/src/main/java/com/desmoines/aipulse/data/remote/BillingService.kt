@@ -1,5 +1,7 @@
 package com.desmoines.aipulse.data.remote
 
+import com.desmoines.aipulse.util.SecondFactorGate
+import io.github.jan.supabase.auth.user.UserSession
 import com.desmoines.aipulse.util.AppLogger
 import android.app.Activity
 import android.content.Context
@@ -61,13 +63,15 @@ class BillingService internal constructor(
      * TestDispatcher; production always gets IO.
      */
     private val dispatcher: CoroutineDispatcher,
+    private val secondFactorGate: SecondFactorGate,
 ) : PurchasesUpdatedListener {
 
     @Inject
     constructor(
         @ApplicationContext context: Context,
         supabaseClient: SupabaseClient?,
-    ) : this(context, supabaseClient, Dispatchers.IO)
+        secondFactorGate: SecondFactorGate,
+    ) : this(context, supabaseClient, Dispatchers.IO, secondFactorGate)
 
     // Was Dispatchers.Main. Every launch below does network or disk work --
     // receipt validation, Supabase queries, Play queries -- and declaring Main
@@ -595,6 +599,14 @@ class BillingService internal constructor(
     }
 
     /**
+     * The session, or null while it still owes the two-step code. A session in
+     * that state has only proved the password, so billing treats it as signed
+     * out; AuthViewModel calls [refreshBackendTier] again once the code is in.
+     */
+    private fun sessionPastSecondFactor(client: SupabaseClient): UserSession? =
+        client.auth.currentSessionOrNull()?.takeUnless(secondFactorGate::isOwed)
+
+    /**
      * Sends the purchase to the backend for verification.
      * Retries up to 3 times with exponential backoff (1s, 2s, 4s) on transient errors.
      * On validation failure, logs a warning but does NOT revoke local entitlements (grace period).
@@ -606,7 +618,7 @@ class BillingService internal constructor(
         val client = supabaseClient ?: return
 
         val userId: String = try {
-            client.auth.currentSessionOrNull()?.user?.id ?: run {
+            sessionPastSecondFactor(client)?.user?.id ?: run {
                 AppLogger.billing.warning("Cannot sync entitlement — no authenticated session")
                 return
             }
@@ -719,7 +731,7 @@ class BillingService internal constructor(
         val client = supabaseClient ?: return
 
         val userId: String = try {
-            client.auth.currentSessionOrNull()?.user?.id ?: run {
+            sessionPastSecondFactor(client)?.user?.id ?: run {
                 _backendTier.value = SubscriptionTier.FREE
                 _crossPlatformSubscriptions.value = emptyList()
                 recomputeCurrentTier()

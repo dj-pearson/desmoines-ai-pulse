@@ -333,6 +333,15 @@ tasks.withType<Test> {
     inputs.file(layout.projectDirectory.file("../../tests/fixtures/restaurant-hours-cases.json"))
         .withPropertyName("restaurantHoursFixture")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // PolicyVersionsTest and InterestCatalogTest compare the app's copies with
+    // the web's.
+    inputs.files(
+        layout.projectDirectory.file("../../src/lib/policyVersions.ts"),
+        layout.projectDirectory.file("../../src/lib/interests.ts"),
+    )
+        .withPropertyName("webParityInputs")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // AND-AUDIT-014: make a suite that ran nothing fail.
