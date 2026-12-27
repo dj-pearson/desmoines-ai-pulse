@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import cases from "../../../tests/fixtures/restaurant-hours-trust-cases.json";
 import { cardStatusLine, holidayHoursSentence, holidayName, hoursTrustLine } from "@/lib/hoursTrust";
 import type { RestaurantOpenResult } from "@/lib/restaurantStatus";
@@ -15,6 +15,13 @@ const result = (over: Partial<RestaurantOpenResult>): RestaurantOpenResult => ({
 const CLOSED = result({ status: "closed", isOpen: false, closesAt: null, nextOpensAt: "11 AM", nextOpensInMinutes: 60 });
 const NEW_YEAR = new Date("2027-01-01T18:00:00Z");
 const ORDINARY = new Date("2026-12-28T18:00:00Z");
+
+// Every call passes its own clock; pinning today proves none falls back to it.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(ORDINARY);
+});
+afterEach(() => vi.useRealTimers());
 
 describe("holidayName, by Central date", () => {
   it.each(cases.holidays)("$at is $name", ({ at, name }) => {

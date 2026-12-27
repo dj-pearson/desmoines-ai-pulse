@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The restaurant page's "Tonight nearby" read only events dated inside today's
@@ -111,6 +111,11 @@ describe("fetchTonightNearRestaurantRows", () => {
  * each, filled all four slots on a Saturday (web audit 2026-12-27).
  */
 describe("a run entered more than once", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(SATURDAY);
+  });
+  afterEach(() => vi.useRealTimers());
   // 6:30 PM CDT. Mondays 8/31, 9/7, 9/14 and 9/21, doors 7 PM CDT (00:00Z next day).
   const SATURDAY = new Date("2026-09-26T23:30:00Z");
   const MONDAY = new Date("2026-09-28T23:30:00Z");

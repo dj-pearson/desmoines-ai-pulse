@@ -1,5 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { RestaurantStatus } from "@/components/RestaurantStatus";
 import { resolveOpenStatus } from "@/lib/restaurantHours";
 
@@ -12,9 +12,14 @@ const HOURS = {
 };
 const show = (iso: string) => {
   const now = new Date(iso);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(now);
   render(<RestaurantStatus hours={null} hoursJson={HOURS} openStatus={resolveOpenStatus(HOURS, null, now)} now={now} />);
 };
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 it("puts the source and date under the hours", () => {
   show("2026-12-28T18:00:00Z");
