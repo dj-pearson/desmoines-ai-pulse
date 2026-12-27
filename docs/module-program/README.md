@@ -75,8 +75,8 @@ node scripts/app-screens.mjs <branch> <ios|android> <new folder>
 ```
 
 It starts the `screens` job on that branch, waits, and unpacks the pictures. The
-branch has to be pushed and has to contain that job. Read the images with the
-Read tool; do not score UI, accessibility or performance of an app module
+branch has to be pushed and has to contain that job. Allow about 25
+minutes for Android and TIME_IOS for iOS. Read the images with the Read tool; do not score UI, accessibility or performance of an app module
 without them.
 
 - `home_light.jpg`, `home_dark.jpg`, `home_large-text.jpg`: one per screen in
@@ -87,6 +87,9 @@ without them.
 - `notes.txt`: a screen that could not be reached or never showed its content.
   That does fail the run, and the pictures still arrive.
 - `requests.log`: what the app asked for. A 404 line is a missing fixture.
+
+iOS runs one simulator per appearance, so its text files carry the appearance in
+their names (`notes_dark.txt`).
 
 The rows are invented and come from `scripts/app-screens/rows.mjs`, served by
 `fixture-server.mjs` on the runner. Both apps are built against that address, so

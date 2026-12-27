@@ -6,14 +6,14 @@
  *
  * Starts the `screens` job of ios-ci.yml or android-ci.yml on that branch, waits
  * for it, and unpacks what it made: one image per screen and appearance
- * (home_dark.jpg, home-2_dark.jpg one screenful further down), accessibility.txt
- * with the platform's own audit, and notes.txt when a screen could not be
- * reached. --run skips the start and fetches a run that already exists.
+ * (home_dark.jpg, home-2_dark.jpg one screenful further down), accessibility*.txt
+ * with the platform's own audit, and notes*.txt when a screen could not be
+ * reached. iOS has one of each text file per appearance. --run skips the start and fetches a run that already exists.
  *
  * REST only. GraphQL, `gh run` and `gh pr` are refused in a cloud session.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const REPO = 'repos/dj-pearson/desmoines-ai-pulse';
@@ -62,7 +62,7 @@ async function start() {
     await sleep(8);
     for (const run of (await read(runs)).workflow_runs.filter((r) => !before.has(r.id))) {
       const { jobs } = await read(`${REPO}/actions/runs/${run.id}/jobs`);
-      if (jobs.some((job) => job.name === 'Screens' && job.conclusion !== 'skipped')) return run.id;
+      if (jobs.some((job) => job.name.startsWith('Screens') && job.conclusion !== 'skipped')) return run.id;
     }
   }
   throw new Error(`Started ${workflow} on ${branch}, but no screens run appeared. Does that branch have the screens job?`);
@@ -79,18 +79,30 @@ while (run.status !== 'completed') {
 console.log(`${run.conclusion} at ${run.head_sha.slice(0, 8)}, ${Math.round((Date.parse(run.updated_at) - Date.parse(run.run_started_at)) / 60_000)} minutes`);
 
 const { artifacts } = await read(`${REPO}/actions/runs/${id}/artifacts`);
-const artifact = artifacts.find((a) => a.name === `${platform}-screens`);
-if (!artifact) {
+// Android makes one set. iOS makes one per appearance, each on its own runner.
+const sets = artifacts.filter((a) => a.name.startsWith(`${platform}-screens`));
+if (!sets.length) {
   console.error('The run made no pictures. Read its log at the address above.');
   process.exit(1);
 }
-mkdirSync(out, { recursive: true });
-const zip = join(out, 'screens.zip');
-writeFileSync(zip, gh(`${REPO}/actions/artifacts/${artifact.id}/zip`));
-execFileSync('unzip', ['-q', zip, '-d', out]);
-rmSync(zip);
+for (const { id: artifact, name } of sets) {
+  const mode = name.slice(`${platform}-screens`.length).replace('-', '_');
+  const part = join(out, name);
+  mkdirSync(part, { recursive: true });
+  const zip = join(part, 'screens.zip');
+  writeFileSync(zip, gh(`${REPO}/actions/artifacts/${artifact}/zip`));
+  execFileSync('unzip', ['-q', zip, '-d', part]);
+  rmSync(zip);
+  // Pictures carry their appearance in the name; the text files do not.
+  for (const file of readdirSync(part)) {
+    renameSync(join(part, file), join(out, file.endsWith('.jpg') ? file : file.replace(/(\.\w+)$/, `${mode}$1`)));
+  }
+  rmSync(part, { recursive: true });
+}
 
 console.log(`${readdirSync(out).filter((f) => f.endsWith('.jpg')).length} pictures in ${out}`);
-if (existsSync(join(out, 'notes.txt'))) console.log(readFileSync(join(out, 'notes.txt'), 'utf8'));
+for (const file of readdirSync(out).filter((f) => f.startsWith('notes'))) {
+  console.log(readFileSync(join(out, file), 'utf8'));
+}
 // A failed run still has pictures; the exit code says not to trust the set as complete.
 process.exit(run.conclusion === 'success' ? 0 : 1);

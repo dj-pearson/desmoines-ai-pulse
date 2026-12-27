@@ -498,10 +498,15 @@ jobs:
   # the screens have rows in them and the app needs no fixture code. The images,
   # the accessibility audit and the server's log are one artifact.
   screens:
-    name: Screens
+    name: Screens (${{ matrix.mode }})
     if: github.event_name == 'workflow_dispatch' && inputs.screens
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 60
+    # One runner each: in turn, the three take close to an hour.
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [light, dark, large-text]
     env:
       SCREENS_DIR: ${{ github.workspace }}/screens
 
@@ -566,11 +571,13 @@ jobs:
           xcrun simctl bootstatus "iPhone 16"
 
       - name: Take the pictures
-        timeout-minutes: 60
+        timeout-minutes: 45
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           set -o pipefail
-          TEST_RUNNER_SCREENS_DIR="$SCREENS_DIR" xcodebuild test-without-building \
+          export TEST_RUNNER_SCREENS_DIR="$SCREENS_DIR"
+          export TEST_RUNNER_SCREENS_MODE="${{ matrix.mode }}"
+          xcodebuild test-without-building \
             -project DesMoinesInsider.xcodeproj \
             -scheme DesMoinesInsiderScreens \
             -configuration Debug \
@@ -586,6 +593,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-screens
+          name: ios-screens-${{ matrix.mode }}
           path: screens/
           retention-days: 14

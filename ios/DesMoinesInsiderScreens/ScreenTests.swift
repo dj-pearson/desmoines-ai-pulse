@@ -43,6 +43,12 @@ final class ScreenTests: XCTestCase {
     private var app: XCUIApplication!
     private var storeKit: SKTestSession?
     private var mode = Mode.light
+
+    /// CI gives each appearance its own simulator, or a run takes an hour.
+    private let modes: [Mode] = {
+        let only = ProcessInfo.processInfo.environment["SCREENS_MODE"].flatMap(Mode.init(rawValue:))
+        return only.map { [$0] } ?? Mode.allCases
+    }()
     private var missing: [String] = []
 
     private let output: URL = {
@@ -69,7 +75,7 @@ final class ScreenTests: XCTestCase {
 
     /// Named to run first: signing in lasts for the rest of the install.
     func test1SignedOut() {
-        for mode in Mode.allCases {
+        for mode in modes {
             // --uitesting skips the stored session, and --uiTestScreen opens the
             // paywall without spending a free save three times to get there.
             launch(mode, ["--uitesting", "--uiTestScreen", "paywall"])
@@ -85,7 +91,7 @@ final class ScreenTests: XCTestCase {
     func test2SignedIn() {
         launch(.light)
         signIn()
-        for mode in Mode.allCases {
+        for mode in modes {
             launch(mode)
             capture("home", showing: "Ways to explore", Fixture.eventTitle, pages: 4)
 
@@ -133,7 +139,7 @@ final class ScreenTests: XCTestCase {
             launch(mode)
             open("profile")
             capture("profile", showing: "Casey", pages: 2)
-            tap("Settings")
+            openSettings()
             capture("settings", showing: "Appearance", pages: 2)
         }
     }
@@ -180,17 +186,47 @@ final class ScreenTests: XCTestCase {
         // A row under the floating tab bar calls itself hittable, and the tap
         // goes to the tab bar. Rows further down may not exist until scrolled to.
         let floor = app.frame.maxY - 120
-        for _ in 0..<12 {
-            if button.exists, button.isHittable, button.frame.maxY < floor {
+        for _ in 0..<30 {
+            let near = button.exists && button.frame.minY < app.frame.maxY
+            if near, button.isHittable, button.frame.maxY < floor {
                 button.tap()
                 sleep(1)
                 return
             }
-            app.swipeUp()
+            // Small steps once it is in sight: at the largest text size a row is
+            // a third of the screen, and a full swipe carries it off the top.
+            if near {
+                drag(from: 0.6, to: 0.45)
+            } else {
+                app.swipeUp()
+            }
             // A tap on a list that is still gliding only stops it.
             sleep(1)
         }
         note("[\(mode.rawValue)] No button \"\(label)\" to tap.")
+    }
+
+    /// Settings is a sheet over Profile. Which touch opened it is written down,
+    /// so a row that ignores people can be told from a test that missed it.
+    private func openSettings() {
+        tap("Settings")
+        let sheet = app.navigationBars["Settings"]
+        if sheet.waitForExistence(timeout: 5) { return }
+        note("[\(mode.rawValue)] Settings did not open on the first tap.")
+        saveImage("settings-not-open")
+        let row = app.staticTexts["Settings"].firstMatch
+        for _ in 0..<2 where row.exists {
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            if sheet.waitForExistence(timeout: 5) {
+                return note("[\(mode.rawValue)] It opened on a touch at the middle of its text.")
+            }
+        }
+        note("[\(mode.rawValue)] It did not open on two more touches either.")
+    }
+
+    private func drag(from: CGFloat, to: CGFloat) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
     }
 
     private func signIn() {
