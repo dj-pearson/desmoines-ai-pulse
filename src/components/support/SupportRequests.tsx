@@ -27,8 +27,13 @@ const SENDER_NAME: Record<string, string> = {
   admin: "Des Moines Insider",
 };
 
-function Thread({ request }: { request: SupportRequest }) {
-  const [draft, setDraft] = useState("");
+interface ThreadProps {
+  request: SupportRequest;
+  draft: string;
+  setDraft: (text: string) => void;
+}
+
+function Thread({ request, draft, setDraft }: ThreadProps) {
   // Rating a request can reopen it, which would take the comment box away
   // while somebody is using it.
   const [ratedHere, setRatedHere] = useState(false);
@@ -37,11 +42,15 @@ function Thread({ request }: { request: SupportRequest }) {
   const messageId = useRef<string | null>(null);
   const replyId = useId();
   const finished = isFinished(request);
+  // The database counts code points. Over the limit the text is kept and Send
+  // waits: maxLength would cut the end off a paste and say nothing.
+  const length = [...draft.trim()].length;
+  const tooLong = length > MAX_REPLY_LENGTH;
 
   const send = (e: FormEvent) => {
     e.preventDefault();
     const body = draft.trim();
-    if (!body || reply.isPending) return;
+    if (!body || tooLong || reply.isPending) return;
     // The text stays until it is saved, so a failed send loses nothing.
     messageId.current ??= crypto.randomUUID();
     reply.mutate(
@@ -87,16 +96,23 @@ function Thread({ request }: { request: SupportRequest }) {
             messageId.current = null;
             setDraft(e.target.value);
           }}
-          maxLength={MAX_REPLY_LENGTH}
+          readOnly={reply.isPending}
+          aria-invalid={tooLong || undefined}
+          aria-describedby={length > MAX_REPLY_LENGTH - 200 ? `${replyId}-count` : undefined}
           rows={3}
         />
+        {length > MAX_REPLY_LENGTH - 200 && (
+          <p id={`${replyId}-count`} className={cn("text-sm", tooLong ? "text-destructive" : "text-muted-foreground")}>
+            {length} of {MAX_REPLY_LENGTH} characters.{tooLong && " Shorten it to send."}
+          </p>
+        )}
         {reply.isError && (
           <Alert variant="destructive">
             <AlertTriangle className="h-4 w-4" aria-hidden="true" />
             <AlertDescription>Your reply didn't send. It's still here, so you can try again.</AlertDescription>
           </Alert>
         )}
-        <Button type="submit" className="min-h-11" disabled={reply.isPending || !draft.trim()}>
+        <Button type="submit" className="min-h-11" disabled={reply.isPending || tooLong || !draft.trim()}>
           {reply.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
           {reply.isPending ? "Sending..." : reply.isError ? "Try again" : "Send reply"}
         </Button>
@@ -119,6 +135,8 @@ export function SupportRequests() {
   const linkedId = useRef(openId);
   const linkedRow = useRef<HTMLLIElement>(null);
   const headingId = useId();
+  // Kept here, so closing a request doesn't throw away what was typed in it.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const found = requests?.some((r) => r.id === openId) ?? false;
 
   // Only for the ticket the link named; opening another row must not scroll.
@@ -207,7 +225,11 @@ export function SupportRequests() {
                     </button>
                     {open && (
                       <div id={`request-${request.id}`}>
-                        <Thread request={request} />
+                        <Thread
+                          request={request}
+                          draft={drafts[request.id] ?? ""}
+                          setDraft={(text) => setDrafts((all) => ({ ...all, [request.id]: text }))}
+                        />
                       </div>
                     )}
                   </li>

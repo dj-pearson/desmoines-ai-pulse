@@ -182,6 +182,28 @@ describe("SupportRequests", () => {
     expect(db.attempts[1].id).not.toBe(db.attempts[0].id);
   });
 
+  it("keeps a half-written reply when its request is closed and opened again", async () => {
+    db.tickets = [ticket("a")];
+    show("/support?ticket=a");
+    await userEvent.type(await screen.findByLabelText("Your reply"), "Half a tho");
+    const row = screen.getByRole("button", { name: /Question a/ });
+    await userEvent.click(row);
+    expect(screen.queryByLabelText("Your reply")).toBeNull();
+    await userEvent.click(row);
+    expect(screen.getByLabelText("Your reply")).toHaveValue("Half a tho");
+  });
+
+  it("holds a reply over the limit instead of cutting it", async () => {
+    db.tickets = [ticket("a")];
+    show("/support?ticket=a");
+    const box = await screen.findByLabelText("Your reply");
+    await userEvent.click(box);
+    await userEvent.paste("x".repeat(4001));
+    expect(box).toHaveValue("x".repeat(4001));
+    expect(screen.getByText("4001 of 4000 characters. Shorten it to send.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send reply" })).toBeDisabled();
+  });
+
   it("offers a rating on a resolved, unrated request and keeps the comment box after the score", async () => {
     invoke.mockResolvedValue({ data: { ok: true, score: 4 }, error: null });
     db.tickets = [ticket("a", { status: "resolved" })];

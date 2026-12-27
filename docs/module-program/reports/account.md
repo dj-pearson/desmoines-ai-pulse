@@ -1,115 +1,114 @@
 # Sign-in, profile, privacy, support (account)
 
-Review date: 2026-12-27. Base `8c7f4b1`. Verdicts: web open, iOS open, Android open.
+Review date: 2026-12-27, second review. Base `92e072a`. Verdicts: web blocked, iOS open,
+Android open.
 
 ## What was wrong
 
-A second sign-in step could be skipped on the web by reloading or switching tabs, and
-the admin functions never asked for it. The apps had no code prompt at all. On both
-apps a profile that failed to load showed an empty form, and saving that form erased
-the stored name, phone, location and interests.
+The first round closed the two-step bypass in the web app and the shared admin check, and
+left it open in the database: a stolen admin password with no code still read and wrote
+every admin table through the REST API. Five edge functions had the same gap. Nobody could
+see which devices were signed in. The accessibility button sat on the support chat box and
+on "Email me a reset link" on phones.
 
-Support never reached anyone: an admin's reply was saved and not sent, and no screen
-showed it. People who signed up with Google or Apple and declined marketing email were
-still mailed, because only the log recorded the "no". The iPhone app sent coordinates
-to the assistant and to a weather service with its Location Data switch off. Android
-error messages could print the bearer token. Password rules in both apps left out the
-symbol the server requires, and neither recorded age or terms.
+iPhone had no Google sign-in, so a Google account needed a password reset to get in. Neither
+app showed support requests or replies. iOS threw away what was typed during a save. Android
+showed Personalized Suggestions as Off when it couldn't read the setting, put raw request
+errors on screen in several view models, and read the lockout countdown aloud every second.
 
 ## What changed
 
-Web and backend. A session that owes a code counts as signed out everywhere, including
-after a reset link. `requireAdminOrApiKey` and `assign-role` refuse it. Every support
-reply is emailed, and `/support` lists a person's requests with replies, a reply box
-and a rating. The data export comes from the full server function, in pages, and names
-anything missing. Lockout is per email and connection (5 tries) or per network (30).
-"What shapes your picks" lists each signal behind For You and removes it; the list and
-the ranking read one SQL function.
+Web and backend. `is_admin()` and the other role helpers say no while the caller has a
+verified factor and the session hasn't passed it. 92 policies and 4 functions that looked the
+role up themselves go through the same check, and so do the five edge functions. The security
+checkup lists signed-in devices, each with a sign-out. The accessibility button is off form
+pages on phones, with an entry in the menu and on `/auth`. `/contact` fills in the name from
+the profile. `config.toml` asks for the emailed password code to be checked.
 
-iOS and Android. Saves send only changed fields, and a failed load blocks saving. Both
-have the two-step prompt, Account Security, the shared password checklist, terms and
-age, sign-out that works offline, plain error text, and the picks screen. iOS explains
-expired email links and honours the location switch for the assistant and Surprise Me.
-Android has a working biometric lock and separate weekly and activity email switches.
+iOS. Google sign-in in the system sheet, "Your Requests" with threads, replies and a rating,
+and a profile form that keeps what is typed while it saves. Errors have fixed wording.
+
+Android. "Your requests" with the same contract, an unread suggestions switch that says it
+couldn't load, fixed wording for every request error with a test that guards it, and one
+announcement when the lockout starts and one when it ends. Trip planning's paywall and quota
+refusals now reach the screen; before, the SDK threw first and they were lost.
 
 Fixed during review:
 
-- Android's "Finish setting up" logged a declined email but didn't store it where the
-  senders look, the same fault the web had. It is stored first now, with two tests.
-- White text on the red fill was 3.6:1 in light mode (Delete my account, the lockout
-  toast). It is 5.8:1. The token is shared, so red buttons are darker site-wide.
-- On a phone, `/contact` put three cards of addresses above the form.
-
-The plan's first web item (missing script files served as HTML) was dropped. Commit
-`127ea79` on `develop` already fixes it, and this branch merges with `develop` cleanly.
+- A support reply whose answer got lost could be posted twice from web and iOS. Both now
+  reuse the message id for a retry, as Android did.
+- On the web, closing a request threw away a half-written reply, and a paste over 4,000
+  characters was cut without a word. The draft is kept and the length is stated.
+- The device list could run to 100 rows, since sessions that were never logged out stay. It
+  shows five and the rest on request.
+- The admin migration would have let every session through if row security hid the factors
+  table from its role. It stops with an error instead.
+- `support-csat-submit` has three clients once the branches are joined, and the contract test
+  failed until it had an entry.
+- The selected tab on `/auth` hung below its bar.
 
 ## Scores
 
 | | Web | iOS | Android |
 |---|---|---|---|
 | Correctness | 4 | 4 | 4 |
-| UI/UX | 3 | 3 | 3 |
+| UI/UX | 4 | 3 | 3 |
 | Accessibility | 4 | 3 | 3 |
 | Performance | 4 | 3 | 3 |
 | Security and privacy | 3 | 3 | 3 |
-| Resilience | 4 | 4 | 3 |
+| Resilience | 4 | 4 | 4 |
 | Tests | 4 | 4 | 4 |
-| Differentiation | 3 | 3 | 3 |
+| Differentiation | 4 | 3 | 3 |
 
-Web. UI is 3 because the floating accessibility button covers the start of the chat
-box and of "Email me a reset link" at 390px. Security is 3 because the database still
-accepts an admin who owes a code. Differentiation is 3 because sessions can be ended
-but not listed, which the benchmark calls table stakes; the picks list is ahead of it.
+Web. Security is 3 for two things the web code can't settle. The emailed password code is
+checked only once an auth setting is on (issue 520). Export and account deletion still accept
+a session that owes its code, because app builds in the wild can't ask for one (issue 518).
+Differentiation is 4: every table stake is met and the picks list is ahead of the rivals.
 
-iOS. UI, accessibility and performance are 3 because nobody has seen a screen.
-Security is 3 for the location promise in the privacy policy and the password code
-described below. Differentiation is 3: no Google sign-in, and no support replies.
+iOS. UI, accessibility and performance are 3 because no one has seen or measured a screen.
+Security is 3 for the map and the privacy policy disagreeing (issue 519) and for issue 520.
+Differentiation is 3 because signed-in devices can be ended together but not listed.
 
-Android. UI, accessibility and performance are 3 for the same reason. Security is 3
-for the password code and because other screens still print raw errors. Resilience is 3
-because a failed read shows Personalized Suggestions as Off. Support replies are
-missing here too.
+Android. The same reasons for UI, accessibility, performance and differentiation. Security is
+3 for issue 520 and because the map sends an unrounded position to the nearby queries.
 
 ## Checks run
 
-- Web: 4,536 vitest tests passed on the integrated tree, then the affected suites again
-  after the review fixes. `npm run validate` exits 0. 104 Playwright tests passed and
-  2 were skipped. Nine screens were rendered at 390 and 1280px in both themes; axe
-  found no WCAG A or AA violations after the red fill fix, and nothing overflowed.
-- Backend: Deno suites for support, throttle, two-step, export, consent and picks pass.
-  The support and picks migrations were applied twice to a local Postgres 16. Forged
-  senders, internal notes and other people's tickets were refused. Removing Music took
-  its average score from 71 to 3, and one new like brought it to 40.
-- Android: compiles, 931 unit tests pass. iOS: syntax check passes, nothing more.
+- Web: 4,407 vitest tests passed on the final code. `npm run validate` exited 0 before the
+  last two small fixes (reply drafts, tab bar); eslint and the type ratchet were rerun after
+  them. Playwright on a production build with fixture data: 112 passed, 2 skipped, then the
+  sign-in, menu and settings specs again (18 passed). Settings, contact, support and `/auth`
+  were rendered at 390 and 1280px in both themes, the menu and the accessibility panel at
+  390px. axe found no WCAG A or AA violations and nothing overflowed.
+- Backend: the Deno lane passed 237 of 238; the one failure was the missing contract entry,
+  which passes now. The second-step suite runs the real migrations in PGlite and was rerun
+  after the migration edit. Function types, auth, schema and migration checks exit 0. A scan
+  of the migration files found no other policy that reads a role without the check.
+- Android: compiles, 961 unit tests pass. iOS: syntax check passes, nothing more.
 
 ## Unverified
 
-- iOS compile, tests, every screen, dark mode, VoiceOver.
+- iOS compile and tests, Google sign-in against the live auth server, every screen, dark
+  mode, VoiceOver. `ios-ci.yml` has to prove the first two.
 - Android instrumented tests, lint, every screen on a device, TalkBack.
-- Reset links, codes, reauthentication and "sign out other devices" against the live
-  auth server, on any platform.
-- The three migrations and the changed functions in production. Apply the migrations
-  before the site deploys.
-- The consent backfill migration was read, and parsed, but not run by the reviewer.
+- The migrations against the hosted database, including whether its migration role may read
+  and delete `auth.sessions`. Apply `20261228082010` before `20261228082110` and read its
+  WARNING output: it names any policy that exists only in production.
 
 ## What is left
 
-1. P1, backend: `is_admin()` and role checks inside functions must require the second
-   step. Today a stolen admin password still reads admin tables through the API.
-2. P1, iOS: Google sign-in through the web flow (XPLAT-003).
-3. P2, all: confirm "Secure password change" is on in the auth settings. If it is off,
-   the emailed code is not checked. Even when on, the server skips it for sessions
-   under 24 hours old.
-4. P2, iOS and Android: show support requests and replies in the app.
-5. P2, iOS: the map uses location whenever iOS allows; the privacy policy says the
-   in-app switch must also be on. One of them has to change, and the owner picks.
-6. P2, web: keep the accessibility button off form controls on phones.
-7. P2, web: list signed-in sessions.
-8. P2, Android: show an unknown personalization setting as unknown.
-9. P2, Android: raw errors in event, trip, group and list screens (other modules).
-10. P3: iOS profile typing during a save is overwritten and its save error is raw;
-    Android's lockout countdown is announced every second.
+1. P2, iOS and Android: list signed-in devices with a sign-out for each. The two database
+   functions exist and the web uses them.
+2. P2, iOS and Android: see the screens. Run both CI workflows, then take screenshots in both
+   themes and at the largest text size, and fix what they show.
+3. P2, Android: round the map's position before it is sent, as iOS does.
+4. P2, iOS: apply the owner's answer to issue 519.
+5. P3, iOS and Android: ask a new question from the app. Contact Support opens email, and an
+   email never appears in "Your requests".
 
-Waiting on the owner: the Cloudflare purge (issue 517). Requiring the code for export
-and deletion waits for the app releases that can ask for it (issue 518). Treating a
-missing email preference as "no" is a separate decision under WEB-LEGAL-012.
+An admin with two-step on loses admin access in any app build with no code prompt. No shipped
+build performs an admin action.
+
+Waiting on the owner: 517 (Cloudflare purge), 519 and 520. Issue 518 waits for app releases.
+Whether a missing email preference means "no" is still undecided under WEB-LEGAL-012 and has
+no owner issue.

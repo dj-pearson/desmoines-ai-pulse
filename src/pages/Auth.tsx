@@ -478,7 +478,7 @@ export default function Auth() {
         <CardContent>
           <Tabs value={tab} onValueChange={(value) => { setTab(value as AuthTab); setView("form"); }}>
             {showTabs && (
-              <TabsList className="grid w-full grid-cols-2">
+              <TabsList className="grid h-auto w-full grid-cols-2">
                 <TabsTrigger value="signin">Sign in</TabsTrigger>
                 <TabsTrigger value="signup">Create account</TabsTrigger>
               </TabsList>
