@@ -74,10 +74,7 @@ actor EventsService {
         }
 
         // Date range
-        if let start = query.dateStart {
-            let startStr = DateParser.toISO( start)
-            request = request.gte("date", value: startStr)
-        }
+        // The end is a plain filter; the start is an or-group (see orGroups).
         if let end = query.dateEnd {
             let endStr = DateParser.toISO( end)
             request = request.lt("date", value: endStr)
@@ -91,36 +88,7 @@ actor EventsService {
         // Every or-group goes out as ONE `or=` param. Two separate `or=` params
         // (cities, then free) is what this used to send; combineOrGroups nests
         // them the way the web does (eventsHubQuery.ts).
-        var orGroups = [Self.notOverFilter(now: Date())]
-
-        // Area filter (IOS-DD-EVENTS-07): the web's exact city / bbox clauses.
-        // A value that is not a known area (an older saved filter) keeps the old
-        // substring match, quoted so a comma or paren cannot break the tree.
-        if let cities = query.cities, !cities.isEmpty {
-            let clauses = cities.sorted().map { value -> String in
-                if let area = LocationArea(rawValue: value) { return area.filterClause }
-                let pattern = Self.ilikeContains(value)
-                return "city.ilike.\(pattern),location.ilike.\(pattern)"
-            }
-            orGroups.append(clauses.joined(separator: ","))
-        }
-
-        // Free events only - the web's definition (IOS-DD-EVENTS-06). A null
-        // price is "not listed", not free.
-        if query.freeOnly {
-            orGroups.append(Self.freePriceFilter)
-        }
-
-        // Kids and family: the web's /events/kids or-group (IOS-AUDIT-005).
-        if query.kidsOnly {
-            orGroups.append(Self.kidsEventsFilter)
-        }
-
-        // Date night: the web's /events/date-night or-group (IOS-AUDIT-008).
-        if query.dateNightOnly {
-            orGroups.append(Self.dateNightEventsFilter)
-        }
-
+        let orGroups = Self.orGroups(for: query, now: Date())
         if let combined = Self.combineOrGroups(orGroups) {
             request = request.or(combined)
         }
@@ -175,6 +143,57 @@ actor EventsService {
     }
 
     // MARK: - Filter strings (IOS-DD-EVENTS-02 / 06 / 07)
+
+    /// Every or-group a query needs, in the order they are sent.
+    static func orGroups(for query: EventsQuery, now: Date) -> [String] {
+        var orGroups = [Self.notOverFilter(now: now)]
+
+        // Already under way counts as "in the window". This was a plain
+        // `date >= start`, which PostgREST ANDs with the groups, so the
+        // end_date arm of notOverFilter could never bring back day two of a
+        // festival. A run that has since ended is still dropped by that filter.
+        if let start = query.dateStart {
+            orGroups.append(Self.ongoingStartFilter(from: start))
+        }
+
+        // Area filter (IOS-DD-EVENTS-07): the web's exact city / bbox clauses.
+        // A value that is not a known area (an older saved filter) keeps the old
+        // substring match, quoted so a comma or paren cannot break the tree.
+        if let cities = query.cities, !cities.isEmpty {
+            let clauses = cities.sorted().map { value -> String in
+                if let area = LocationArea(rawValue: value) { return area.filterClause }
+                let pattern = Self.ilikeContains(value)
+                return "city.ilike.\(pattern),location.ilike.\(pattern)"
+            }
+            orGroups.append(clauses.joined(separator: ","))
+        }
+
+        // Free events only - the web's definition (IOS-DD-EVENTS-06). A null
+        // price is "not listed", not free.
+        if query.freeOnly {
+            orGroups.append(Self.freePriceFilter)
+        }
+
+        // Kids and family: the web's /events/kids or-group (IOS-AUDIT-005).
+        if query.kidsOnly {
+            orGroups.append(Self.kidsEventsFilter)
+        }
+
+        // Date night: the web's /events/date-night or-group (IOS-AUDIT-008).
+        if query.dateNightOnly {
+            orGroups.append(Self.dateNightEventsFilter)
+        }
+
+        return orGroups
+    }
+
+    /// Starts at or after `start`, or started before it and has not ended by
+    /// then. The web's ongoingStartFilter (src/hooks/useEventLanding.ts).
+    /// Unquoted, like `notOverFilter`: the values are ISO timestamps.
+    static func ongoingStartFilter(from start: Date) -> String {
+        let iso = DateParser.toISO(start)
+        return "date.gte.\(iso),and(date.lt.\(iso),end_date.gte.\(iso))"
+    }
 
     /// A timed event that started this long ago may still be on.
     static let recentStartGrace: TimeInterval = 2 * 3600
