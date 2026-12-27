@@ -35,9 +35,9 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
     ) { backStackEntry ->
         val eventId = backStackEntry.arguments?.getString("eventId") ?: return@composable
         val viewModel: EventDetailViewModel = hiltViewModel()
-        val event by viewModel.event.collectAsStateWithLifecycle()
+        val state by viewModel.state.collectAsStateWithLifecycle()
+        val isConnected by viewModel.isConnected.collectAsStateWithLifecycle()
         val relatedEvents by viewModel.relatedEvents.collectAsStateWithLifecycle()
-        val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
         val isFavorited by viewModel.isFavorited.collectAsStateWithLifecycle()
         val calendarAdded by viewModel.calendarAdded.collectAsStateWithLifecycle()
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -69,9 +69,8 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
         }
 
         EventDetailScreen(
-            event = event,
+            state = state,
             relatedEvents = relatedEvents,
-            isLoading = isLoading,
             isFavorited = isFavorited,
             calendarAdded = calendarAdded,
             distanceText = viewModel.formattedDistance(),
@@ -116,6 +115,20 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
             onNavigateToAuth = { navController.navigate(Route.Auth.route) },
             // AND-AUDIT-043: an annual event points at its series screen.
             onOpenSeries = { slug -> navController.navigate(Route.EventSeries.createRoute(slug)) },
+            isConnected = isConnected,
+            onRetry = { viewModel.retry() },
+            onBrowseEvents = {
+                if (!navController.popBackStack(Route.Home.route, inclusive = false)) {
+                    navController.navigate(Route.Home.route) { launchSingleTop = true }
+                }
+            },
+            // The in-app WebView: a view intent on our own domain is an App
+            // Link and would come straight back to this screen.
+            onOpenOnWeb = {
+                viewModel.webUrl()?.let { url ->
+                    navController.navigate(Route.WebView.createRoute(url)) { launchSingleTop = true }
+                }
+            },
             isReminderSet = isReminderSet,
             showReminderButton = showReminderButton,
             reminderMessage = reminderMessage,

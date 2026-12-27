@@ -7,12 +7,14 @@ import com.desmoines.aipulse.data.repository.EventsRepository
 import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.LocationService
+import com.desmoines.aipulse.util.NetworkMonitor
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -85,6 +87,7 @@ class EventDetailReminderTest {
             authRepository,
             mockk<BillingService>(relaxed = true),
             notifications,
+            mockk<NetworkMonitor> { every { isConnected } returns MutableStateFlow(true) },
         )
         viewModel.nowMillis = { now }
         viewModel.loadEvent(event.id)

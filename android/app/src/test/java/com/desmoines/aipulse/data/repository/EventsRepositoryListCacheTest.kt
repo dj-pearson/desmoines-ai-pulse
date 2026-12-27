@@ -4,6 +4,7 @@ import com.desmoines.aipulse.data.local.CacheManager
 import com.desmoines.aipulse.data.local.FakeCacheMetadataDao
 import com.desmoines.aipulse.data.local.FakeEventDao
 import com.desmoines.aipulse.data.model.Event
+import com.desmoines.aipulse.data.remote.EntityNotFoundException
 import com.desmoines.aipulse.data.remote.EventsQuery
 import com.desmoines.aipulse.data.remote.EventsRemoteDataSource
 import com.desmoines.aipulse.data.remote.EventsResponse
@@ -116,5 +117,16 @@ class EventsRepositoryListCacheTest {
 
         assertEquals(listOf("c", "a", "d", "b"), stale.events.map { it.id })
         assertTrue(stale.hasMore)
+    }
+
+    @Test
+    fun `an event the server says is gone does not come back from the stale cache`() = runTest {
+        cacheTheList()
+        metadataDao.expireAll()
+        coEvery { remote.fetchEvent("a") } throws java.io.IOException("offline")
+        assertEquals("a", repository.fetchEvent("a").getOrThrow().id)
+
+        coEvery { remote.fetchEvent("a") } throws EntityNotFoundException("hidden")
+        assertTrue(repository.fetchEvent("a").exceptionOrNull() is EntityNotFoundException)
     }
 }

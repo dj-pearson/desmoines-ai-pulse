@@ -4,6 +4,7 @@ import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.data.local.CacheManager
 import com.desmoines.aipulse.data.local.CachedEventsPage
 import com.desmoines.aipulse.data.model.Event
+import com.desmoines.aipulse.data.remote.EntityNotFoundException
 import com.desmoines.aipulse.data.remote.EventsQuery
 import com.desmoines.aipulse.data.remote.EventsRemoteDataSource
 import com.desmoines.aipulse.data.remote.EventsResponse
@@ -57,6 +58,8 @@ class EventsRepositoryImpl @Inject constructor(
                 cacheManager.cacheEvents(CacheManager.eventsKey("single", id), listOf(event))
             }
         }.recoverCatching { error ->
+            // An answer, not an outage: a row an admin hid must not come back from the cache.
+            if (error is EntityNotFoundException) throw error
             AppLogger.network.error("fetchEvent($id) failed, trying stale cache: ${error.message}", error)
             cacheManager.getCachedEvent(id, allowStale = true) ?: throw error
         }

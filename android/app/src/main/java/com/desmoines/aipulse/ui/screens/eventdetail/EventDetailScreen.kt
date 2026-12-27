@@ -1,9 +1,5 @@
 package com.desmoines.aipulse.ui.screens.eventdetail
 
-import com.desmoines.aipulse.util.EventPastState
-import com.desmoines.aipulse.util.EventSeries
-import com.desmoines.aipulse.util.EventPrice
-import com.desmoines.aipulse.util.EventTimeText
 import android.content.Intent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -46,6 +42,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -76,8 +73,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,16 +86,21 @@ import androidx.compose.ui.unit.dp
 import com.desmoines.aipulse.data.model.Event
 import com.desmoines.aipulse.ui.components.CachedAsyncImage
 import com.desmoines.aipulse.ui.components.CategoryBadge
-import com.desmoines.aipulse.ui.components.reviews.ReviewsSection
+import com.desmoines.aipulse.ui.components.EmptyStateView
 import com.desmoines.aipulse.ui.components.FullScreenImageViewer
 import com.desmoines.aipulse.ui.components.HeartBurst
 import com.desmoines.aipulse.ui.components.LoadingView
-import com.desmoines.aipulse.ui.theme.GlassIntensity
-import com.desmoines.aipulse.ui.theme.PremiumTokens
-import com.desmoines.aipulse.ui.theme.glassSurface
+import com.desmoines.aipulse.ui.components.reviews.ReviewsSection
 import com.desmoines.aipulse.ui.theme.BrandOrange
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
+import com.desmoines.aipulse.ui.theme.GlassIntensity
+import com.desmoines.aipulse.ui.theme.PremiumTokens
 import com.desmoines.aipulse.ui.theme.StatusSuccess
+import com.desmoines.aipulse.ui.theme.glassSurface
+import com.desmoines.aipulse.util.EventPastState
+import com.desmoines.aipulse.util.EventPrice
+import com.desmoines.aipulse.util.EventSeries
+import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.rememberHapticPerformer
 
 /**
@@ -105,9 +110,8 @@ import com.desmoines.aipulse.util.rememberHapticPerformer
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EventDetailScreen(
-    event: Event?,
+    state: EventDetailState,
     relatedEvents: List<Event>,
-    isLoading: Boolean,
     isFavorited: Boolean,
     calendarAdded: Boolean,
     distanceText: String? = null,
@@ -128,7 +132,12 @@ fun EventDetailScreen(
     onReminderMessageShown: () -> Unit = {},
     /** Opens the native series screen by slug (AND-AUDIT-043). */
     onOpenSeries: (String) -> Unit = {},
+    isConnected: Boolean = true,
+    onRetry: () -> Unit = {},
+    onBrowseEvents: () -> Unit = {},
+    onOpenOnWeb: () -> Unit = {},
 ) {
+    val event = (state as? EventDetailState.Loaded)?.event
     var showImageViewer by remember { mutableStateOf(false) }
     val haptic = rememberHapticPerformer()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -138,16 +147,6 @@ fun EventDetailScreen(
             snackbarHostState.showSnackbar(it)
             onReminderMessageShown()
         }
-    }
-
-    if (isLoading && event == null) {
-        LoadingView(message = "Loading event...")
-        return
-    }
-
-    if (event == null) {
-        LoadingView(message = "Event not found")
-        return
     }
 
     Scaffold(
@@ -164,32 +163,34 @@ fun EventDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = {
-                        haptic.medium()
-                        onShare()
-                    }) {
-                        Icon(
-                            imageVector = Icons.Filled.Share,
-                            contentDescription = "Share event"
-                        )
-                    }
-                    var favoriteBurst by remember { mutableIntStateOf(0) }
-                    LaunchedEffect(isFavorited) {
-                        if (isFavorited) favoriteBurst++
-                    }
-                    HeartBurst(
-                        triggerKey = favoriteBurst,
-                        modifier = Modifier.size(48.dp),
-                    ) {
+                    if (event != null) {
                         IconButton(onClick = {
                             haptic.medium()
-                            onToggleFavorite()
+                            onShare()
                         }) {
                             Icon(
-                                imageVector = if (isFavorited) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                contentDescription = if (isFavorited) "Remove from saved" else "Save event",
-                                tint = if (isFavorited) Color.Red else MaterialTheme.colorScheme.onSurface
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = "Share event"
                             )
+                        }
+                        var favoriteBurst by remember { mutableIntStateOf(0) }
+                        LaunchedEffect(isFavorited) {
+                            if (isFavorited) favoriteBurst++
+                        }
+                        HeartBurst(
+                            triggerKey = favoriteBurst,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            IconButton(onClick = {
+                                haptic.medium()
+                                onToggleFavorite()
+                            }) {
+                                Icon(
+                                    imageVector = if (isFavorited) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = if (isFavorited) "Remove from saved" else "Save event",
+                                    tint = if (isFavorited) Color.Red else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 },
@@ -199,9 +200,29 @@ fun EventDetailScreen(
             )
         }
     ) { paddingValues ->
+        if (event == null) {
+            // One node for all three, so TalkBack hears each change of state.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+            ) {
+                EventDetailUnavailable(
+                    state = state,
+                    isConnected = isConnected,
+                    onRetry = onRetry,
+                    onBrowseEvents = onBrowseEvents,
+                    onOpenOnWeb = onOpenOnWeb,
+                )
+            }
+            return@Scaffold
+        }
+
         // Past rows reach detail from series past years, Saved's Past section
         // and old links; they are not upcoming (AND-AUDIT-044).
         val isPast = remember(event) { EventPastState.isPast(event) }
+        var titleIsCut by remember(event.title) { mutableStateOf(false) }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -211,8 +232,21 @@ fun EventDetailScreen(
             // Hero Image Header
             EventDetailHeader(
                 event = event,
-                onImageTap = { showImageViewer = true }
+                onImageTap = { showImageViewer = true },
+                onTitleLayout = { cut -> titleIsCut = cut }
             )
+            if (titleIsCut) {
+                Text(
+                    text = event.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    // TalkBack already reads the whole title from the hero.
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 16.dp)
+                        .clearAndSetSemantics { }
+                )
+            }
 
             // Date & Time
             EventDetailDateTime(event = event, isPast = isPast)
@@ -264,11 +298,45 @@ fun EventDetailScreen(
     }
 
     // Full-screen image viewer
-    if (showImageViewer) {
+    if (showImageViewer && event != null) {
         FullScreenImageViewer(
             imageUrl = event.imageUrl,
             onDismiss = { showImageViewer = false }
         )
+    }
+}
+
+/** Loading, not found or failed, each under the bar with its back button. */
+@Composable
+private fun EventDetailUnavailable(
+    state: EventDetailState,
+    isConnected: Boolean,
+    onRetry: () -> Unit,
+    onBrowseEvents: () -> Unit,
+    onOpenOnWeb: () -> Unit,
+) {
+    when (state) {
+        EventDetailState.NotFound -> EmptyStateView(
+            icon = Icons.Filled.CalendarMonth,
+            title = "This event is no longer available",
+            message = "It may have been removed, or the link may be wrong.",
+            actionTitle = "Browse events",
+            onAction = onBrowseEvents,
+            secondaryActionTitle = "Open on the website",
+            onSecondaryAction = onOpenOnWeb,
+        )
+        EventDetailState.Failed -> EmptyStateView(
+            icon = if (isConnected) Icons.Filled.CalendarMonth else Icons.Filled.WifiOff,
+            title = "Couldn't load this event",
+            message = if (isConnected) {
+                "Something went wrong. Please try again."
+            } else {
+                "You're offline. The event will load when your connection is back."
+            },
+            actionTitle = "Try again",
+            onAction = onRetry,
+        )
+        else -> LoadingView(message = "Loading event...")
     }
 }
 
@@ -277,7 +345,8 @@ fun EventDetailScreen(
 @Composable
 private fun EventDetailHeader(
     event: Event,
-    onImageTap: () -> Unit
+    onImageTap: () -> Unit,
+    onTitleLayout: (isCut: Boolean) -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -356,7 +425,9 @@ private fun EventDetailHeader(
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
                 maxLines = 3,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { onTitleLayout(it.hasVisualOverflow) },
+                modifier = Modifier.semantics { heading() }
             )
         }
     }
@@ -900,9 +971,8 @@ private fun RelatedEventCard(
 private fun EventDetailScreenPreview() {
     DesMoinesInsiderTheme {
         EventDetailScreen(
-            event = Event.preview,
+            state = EventDetailState.Loaded(Event.preview),
             relatedEvents = Event.previewList,
-            isLoading = false,
             isFavorited = false,
             calendarAdded = false,
             showReminderButton = true,
@@ -924,9 +994,8 @@ private fun EventDetailScreenPreview() {
 private fun EventDetailScreenFreeUserPreview() {
     DesMoinesInsiderTheme {
         EventDetailScreen(
-            event = Event.preview,
+            state = EventDetailState.Loaded(Event.preview),
             relatedEvents = emptyList(),
-            isLoading = false,
             isFavorited = true,
             calendarAdded = false,
             onNavigateBack = {},

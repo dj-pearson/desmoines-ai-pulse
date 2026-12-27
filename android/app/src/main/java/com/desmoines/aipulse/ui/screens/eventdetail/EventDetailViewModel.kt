@@ -1,28 +1,30 @@
 package com.desmoines.aipulse.ui.screens.eventdetail
 
-import android.content.ContentValues
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.desmoines.aipulse.data.model.Event
-import com.desmoines.aipulse.data.model.SubscriptionTier
 import com.desmoines.aipulse.data.remote.BillingService
+import com.desmoines.aipulse.data.remote.EntityNotFoundException
 import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.data.repository.EventsRepository
 import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.util.EventCalendarIntent
 import com.desmoines.aipulse.util.EventReminderTiming
 import com.desmoines.aipulse.util.EventShareText
+import com.desmoines.aipulse.util.FetchGeneration
 import com.desmoines.aipulse.util.LocalNotificationService
 import com.desmoines.aipulse.util.LocationService
+import com.desmoines.aipulse.util.NetworkMonitor
+import com.desmoines.aipulse.util.RECONNECT_DEBOUNCE_MS
+import com.desmoines.aipulse.util.onReconnect
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.time.ZoneOffset
 import javax.inject.Inject
 
 /**
@@ -37,22 +39,21 @@ class EventDetailViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val billingService: BillingService,
     private val localNotificationService: LocalNotificationService,
+    private val networkMonitor: NetworkMonitor,
 ) : ViewModel() {
 
     /** Wall clock, swappable so tests can pin "now" relative to an event. */
     internal var nowMillis: () -> Long = { System.currentTimeMillis() }
 
-    private val _event = MutableStateFlow<Event?>(null)
-    val event: StateFlow<Event?> = _event.asStateFlow()
+    private val _state = MutableStateFlow<EventDetailState>(EventDetailState.Loading)
+    val state: StateFlow<EventDetailState> = _state.asStateFlow()
+
+    private val loadedEvent: Event? get() = (_state.value as? EventDetailState.Loaded)?.event
+
+    val isConnected: StateFlow<Boolean> get() = networkMonitor.isConnected
 
     private val _relatedEvents = MutableStateFlow<List<Event>>(emptyList())
     val relatedEvents: StateFlow<List<Event>> = _relatedEvents.asStateFlow()
-
-    private val _isLoading = MutableStateFlow(false)
-    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
-
-    private val _errorMessage = MutableStateFlow<String?>(null)
-    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     private val _calendarAdded = MutableStateFlow(false)
     val calendarAdded: StateFlow<Boolean> = _calendarAdded.asStateFlow()
@@ -62,25 +63,54 @@ class EventDetailViewModel @Inject constructor(
 
     // MARK: - Load Event
 
-    fun loadEvent(id: String) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            _errorMessage.value = null
+    private var requestedId: String? = null
 
-            eventsRepository.fetchEvent(id)
+    // A slow first request must not replace a newer one's answer.
+    private val eventFetch = FetchGeneration()
+
+    init {
+        viewModelScope.launch {
+            networkMonitor.isConnected.onReconnect().collect {
+                delay(RECONNECT_DEBOUNCE_MS)
+                if (_state.value == EventDetailState.Failed && networkMonitor.isConnected.value) retry()
+            }
+        }
+    }
+
+    fun loadEvent(id: String) {
+        requestedId = id
+        val token = eventFetch.bump()
+        // An event already on screen stays there while it is read again.
+        if (loadedEvent == null) _state.value = EventDetailState.Loading
+
+        viewModelScope.launch {
+            val result = eventsRepository.fetchEvent(id)
+            if (!eventFetch.isCurrent(token)) return@launch
+            result
                 .onSuccess { event ->
-                    _event.value = event
+                    _state.value = EventDetailState.Loaded(event)
                     refreshFavoriteState(event.id)
                     refreshReminderState(event)
                     loadRelatedEvents(event.id, event.category)
                 }
                 .onFailure { error ->
-                    _errorMessage.value = error.message
+                    if (error is EntityNotFoundException) {
+                        _state.value = EventDetailState.NotFound
+                        // Confirmed gone. A failed request never gets here.
+                        localNotificationService.cancelReminder(id)
+                    } else if (loadedEvent == null) {
+                        _state.value = EventDetailState.Failed
+                    }
                 }
-
-            _isLoading.value = false
         }
     }
+
+    fun retry() {
+        requestedId?.let { loadEvent(it) }
+    }
+
+    /** The event's page on the site, which can open a link the app can't. */
+    fun webUrl(): String? = requestedId?.let { EventShareText.url(it) }
 
     private suspend fun loadRelatedEvents(eventId: String, category: String?) {
         if (category == null) return
@@ -118,7 +148,7 @@ class EventDetailViewModel @Inject constructor(
     }
 
     fun toggleFavorite() {
-        val eventId = _event.value?.id ?: return
+        val eventId = loadedEvent?.id ?: return
         val userId = authRepository.currentUserId
         if (userId == null) {
             _favoriteError.value = "Sign in to save events."
@@ -173,7 +203,7 @@ class EventDetailViewModel @Inject constructor(
      * user says no, so nothing is scheduled that could never be shown.
      */
     fun toggleReminder() {
-        val event = _event.value ?: return
+        val event = loadedEvent ?: return
         val startMillis = event.parsedDate?.toInstant()?.toEpochMilli() ?: return
         // A time-TBA row fires at 9am on its day, not an hour before a
         // placeholder time (AND-AUDIT-029).
@@ -233,7 +263,7 @@ class EventDetailViewModel @Inject constructor(
      * Returns null if location unavailable or event has no coordinates.
      */
     fun formattedDistance(): String? {
-        val coord = _event.value?.coordinate ?: return null
+        val coord = loadedEvent?.coordinate ?: return null
         return locationService.formattedDistance(coord.latitude, coord.longitude)
     }
 
@@ -245,7 +275,7 @@ class EventDetailViewModel @Inject constructor(
      * uses (AND-AUDIT-027); the intent is shared with the Saved tab through
      * [EventCalendarIntent] (AND-AUDIT-028).
      */
-    fun createCalendarIntent(): Intent? = _event.value?.let { EventCalendarIntent.build(it) }
+    fun createCalendarIntent(): Intent? = loadedEvent?.let { EventCalendarIntent.build(it) }
 
     fun setCalendarAdded() {
         _calendarAdded.value = true
@@ -260,12 +290,12 @@ class EventDetailViewModel @Inject constructor(
 
     /** Built by [EventShareText], which the Saved tab shares too (AND-AUDIT-033). */
     val shareText: String
-        get() = _event.value?.let { EventShareText.text(it) } ?: ""
+        get() = loadedEvent?.let { EventShareText.text(it) } ?: ""
 
     // MARK: - Directions
 
     fun createDirectionsIntent(): Intent? {
-        val coord = _event.value?.coordinate ?: return null
+        val coord = loadedEvent?.coordinate ?: return null
         val uri = Uri.parse("google.navigation:q=${coord.latitude},${coord.longitude}")
         return Intent(Intent.ACTION_VIEW, uri).apply {
             setPackage("com.google.android.apps.maps")
@@ -273,7 +303,7 @@ class EventDetailViewModel @Inject constructor(
     }
 
     fun createDirectionsFallbackIntent(): Intent? {
-        val coord = _event.value?.coordinate ?: return null
+        val coord = loadedEvent?.coordinate ?: return null
         val uri = Uri.parse("geo:${coord.latitude},${coord.longitude}?q=${coord.latitude},${coord.longitude}")
         return Intent(Intent.ACTION_VIEW, uri)
     }
