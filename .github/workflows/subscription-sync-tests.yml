@@ -901,6 +901,12 @@ jobs:
       # proposes only unlisted, unblocked places; the opening scraper still
       # recognises a row whose location enrichment rewrote to a street address.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-discovery.test.ts
+      # WEB-SEC-101. Only an admin writes menus from a client, and a dish search
+      # matches whole words, dates its prices and skips closed places.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/menu-writes-and-dish-search.test.ts
+      # The public restaurant API leaves out merged and closed rows and pages on a
+      # unique key.
+      - run: deno test --allow-read supabase/functions/_tests/api-restaurants-query.test.ts
       # A failed Place Details call is reported as failed, never as enriched, and
       # the geocoder does not put a Des Moines address in another state.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/bulk-update-failed-details.test.ts

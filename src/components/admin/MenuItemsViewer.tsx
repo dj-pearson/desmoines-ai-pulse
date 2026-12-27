@@ -63,6 +63,17 @@ function sourceLabel(type: string) {
   return map[type] ?? type;
 }
 
+/**
+ * Row-level security answers a write it refuses with no error and no rows, so
+ * a refused delete used to say "Item removed" (WEB-SEC-101). Each write below
+ * asks for the ids it touched and this turns "none" into an error.
+ */
+function assertRowChanged(rows: readonly { id: string }[] | null) {
+  if (!rows || rows.length === 0) {
+    throw new Error("nothing changed. Reload the page; if it is still here, your account may not have admin access.");
+  }
+}
+
 export function MenuItemsViewer({
   restaurantId,
   restaurantName,
@@ -81,11 +92,13 @@ export function MenuItemsViewer({
 
   const deleteItem = useMutation({
     mutationFn: async (itemId: string) => {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("restaurant_menu_items")
         .delete()
-        .eq("id", itemId);
+        .eq("id", itemId)
+        .select("id");
       if (error) throw error;
+      assertRowChanged(data);
     },
     onSuccess: () => {
       toast.success("Item removed");
@@ -97,11 +110,13 @@ export function MenuItemsViewer({
 
   const deleteMenu = useMutation({
     mutationFn: async (menuId: string) => {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("restaurant_menus")
         .delete()
-        .eq("id", menuId);
+        .eq("id", menuId)
+        .select("id");
       if (error) throw error;
+      assertRowChanged(data);
     },
     onSuccess: () => {
       toast.success("Menu version deleted");
@@ -114,11 +129,13 @@ export function MenuItemsViewer({
 
   const setCurrentVersion = useMutation({
     mutationFn: async (menuId: string) => {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("restaurant_menus")
         .update({ is_current: true })
-        .eq("id", menuId);
+        .eq("id", menuId)
+        .select("id");
       if (error) throw error;
+      assertRowChanged(data);
     },
     onSuccess: () => {
       toast.success("Version restored as current menu");
