@@ -472,6 +472,38 @@ actor EventsService {
         return survivor
     }
 
+    // MARK: - Reminder check
+
+    /// What the server says about each of these events now, for the reminders
+    /// that point at them. Read without the visibility filters, a hundred ids
+    /// at a time, and merges are followed to their survivor. Throws on a
+    /// failed request: "no answer" must never read as "gone".
+    func fetchReminderStates(ids: [String]) async throws -> [String: ReminderEventState] {
+        var rows: [String: EventListingRow] = [:]
+        var asked: Set<String> = []
+        var wanted = Set(ids)
+        for _ in 0...EventListing.maxMergeHops where !wanted.isEmpty {
+            asked.formUnion(wanted)
+            for chunk in FavoritesService.chunks(wanted.sorted(), size: 100) {
+                let page: [EventListingRow] = try await withRetry { [self] in
+                    let client = try db()
+                    return try await client
+                        .from("events")
+                        .select()
+                        .in("id", values: chunk)
+                        .execute()
+                        .value
+                }
+                for row in page { rows[row.listing.id] = row }
+            }
+            wanted = Set(rows.values.compactMap { row -> String? in
+                if case .merged(let survivor) = row.listing.verdict { return survivor }
+                return nil
+            }).subtracting(asked)
+        }
+        return Dictionary(uniqueKeysWithValues: Set(ids).map { ($0, ReminderEventState.resolve($0, in: rows)) })
+    }
+
     // MARK: - Fetch by or-group (IOS-PARITY-006 content hubs, IOS-DD-BROWSE-22)
 
     /// Upcoming visible events matching a hub's or-group (`ContentHub.eventOrGroup`),

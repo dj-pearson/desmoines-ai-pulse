@@ -113,6 +113,11 @@ struct FavoritesView: View {
             .navigationDestination(for: Article.self) { article in
                 ArticleDetailView(article: article)
             }
+            .onChange(of: viewModel.reminderNotice) { _, notice in
+                guard let notice else { return }
+                toast = .info(notice, icon: "bell")
+                viewModel.reminderNotice = nil
+            }
     }
 
     private func lifecycle<Content: View>(_ content: Content) -> some View {

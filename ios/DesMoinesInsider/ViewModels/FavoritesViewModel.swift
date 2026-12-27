@@ -30,6 +30,9 @@ final class FavoritesViewModel {
     private(set) var unavailableEventIds: Set<String> = []
     private(set) var unavailableRestaurantIds: Set<String> = []
 
+    /// One line for reminders the last load moved or removed; shown as a toast.
+    var reminderNotice: String?
+
     /// Ids each load asked for, so reconcile knows what is new versus what
     /// the server did not return.
     private var requestedEventIds: Set<String> = []
@@ -136,6 +139,12 @@ final class FavoritesViewModel {
         loadError = failures.first
         hasLoadedOnce = true
         updatePastCount()
+
+        if case .success(let rows) = e {
+            let changes = await LocalNotificationService.shared.reconcileReminders(with: rows)
+            guard token == generation else { return }
+            reminderNotice = ReminderChange.summary(changes)
+        }
     }
 
     func refresh() async {
@@ -152,6 +161,7 @@ final class FavoritesViewModel {
         hasLoadedOnce = false
         loadError = nil
         transientError = nil
+        reminderNotice = nil
         events = []
         favoriteRestaurants = []
         favoriteAttractions = []

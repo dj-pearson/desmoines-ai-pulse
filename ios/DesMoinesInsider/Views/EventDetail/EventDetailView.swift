@@ -143,11 +143,7 @@ struct EventDetailView: View {
                 }
             }
             await viewModel.loadEvent(event)
-            // A reminder for an event that no longer exists would fire for
-            // nothing (IOS-DD-EVENTS-02).
-            if viewModel.isUnavailable {
-                notifications.cancelReminder(for: event.id)
-            }
+            await checkReminder()
             // IOS-PARITY-007 — feed the Dashboard "Jump back in" rail.
             RecentlyViewedService.shared.record(
                 type: "event", id: event.id, title: displayEvent.title, imageUrl: displayEvent.imageUrl
@@ -196,6 +192,26 @@ struct EventDetailView: View {
         .padding(.horizontal)
         .padding(.top, 12)
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Reminder check
+
+    /// A reminder set for an earlier version of this event is moved, or taken
+    /// off when the event is. A row that has left the lists is looked up again
+    /// first: merged into another listing is not the same as gone.
+    private func checkReminder() async {
+        guard notifications.isReminderSet(for: event.id) else { return }
+        let changes: [ReminderChange]
+        if viewModel.isUnavailable || viewModel.isArchived {
+            changes = await notifications.checkReminders(eventId: event.id)
+        } else if viewModel.isConfirmed {
+            changes = await notifications.reconcileReminders(with: [displayEvent])
+        } else {
+            return
+        }
+        if let text = ReminderChange.summary(changes, namingEvent: false) {
+            toast = .info(text, icon: "bell")
+        }
     }
 
     // MARK: - Actions (IOS-DD-EVENTS-14)

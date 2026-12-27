@@ -28,6 +28,10 @@ final class EventDetailViewModel {
     /// which is what put "no longer available" over a real past event.
     private(set) var isArchived = false
 
+    /// The server answered for the row on screen. Until it does the row may be
+    /// an old cached copy, which must not move a reminder.
+    private(set) var isConfirmed = false
+
     private let service: EventDetailProviding
     private let favorites = FavoritesService.shared
 
@@ -47,6 +51,7 @@ final class EventDetailViewModel {
 
         do {
             event = try await service.fetchEvent(id: id)
+            isConfirmed = true
             if let category = event?.category {
                 relatedEvents = try await service.fetchRelatedEvents(eventId: id, category: category)
             }
@@ -137,6 +142,7 @@ final class EventDetailViewModel {
         }
         isUnavailable = false
         isArchived = false
+        isConfirmed = true
         guard Self.contentDiffers(fresh, from: event) else { return }
         event = fresh
     }
