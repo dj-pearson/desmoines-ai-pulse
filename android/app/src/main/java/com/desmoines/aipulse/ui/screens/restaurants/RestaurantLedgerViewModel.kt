@@ -54,7 +54,7 @@ data class RestaurantLedgerState(
     /** Entries in the followed areas that were not here last time, for this visit. */
     val newKeys: Set<String> = emptySet(),
     /** Today in Des Moines when the list was loaded. */
-    val today: LocalDate = LocalDate.EPOCH,
+    val today: LocalDate = LocalDate.ofEpochDay(0),
 ) {
     val entries: List<LedgerEntry>
         get() = (load as? LedgerLoad.Ready)?.entries.orEmpty().filter { (kind == null || it.kind == kind) && it.isIn(areas) }
