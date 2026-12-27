@@ -29,13 +29,17 @@ const CLASSIFIERS = [
 ];
 const WRITERS = [
   '../../../src/pages/Auth.tsx',
+  '../../../src/pages/AuthCallback.tsx',
   '../../../src/components/PreferencesManager.tsx',
 ];
 
-/** The keys a source assigns inside a `communication_preferences: { ... }` literal. */
+/**
+ * The keys a source assigns inside a `communication_preferences: { ... }`
+ * literal, or passes to mergeConsentKeys(userId, { ... }).
+ */
 function keysWritten(src: string): Set<string> {
   const keys = new Set<string>();
-  const re = /communication_preferences:\s*\{([\s\S]*?)\}/g;
+  const re = /(?:communication_preferences:|mergeConsentKeys\(\s*\w+,)\s*\{([\s\S]*?)\}/g;
   for (const m of src.matchAll(re)) {
     for (const k of m[1].matchAll(/^\s*([a-z_][a-z0-9_]*)\s*:/gim)) keys.add(k[1]);
   }
@@ -59,6 +63,14 @@ Deno.test('the clients still write an email-channel preference', () => {
     `clients write ${[...written].join(', ')} - none of which is email_notifications. ` +
       'If the key was renamed, rename it in the classifier in the same release.',
   );
+});
+
+Deno.test('every sign-up path writes the email answer, ticked or not', () => {
+  // The mailers read a missing key as consent, so a path that records only the
+  // consent row leaves a person who declined on the mailing list.
+  for (const f of ['../../../src/pages/Auth.tsx', '../../../src/pages/AuthCallback.tsx']) {
+    assert(keysWritten(read(f)).has('email_notifications'), `${f} does not write email_notifications`);
+  }
 });
 
 Deno.test('the classifier reads the key the clients write', () => {

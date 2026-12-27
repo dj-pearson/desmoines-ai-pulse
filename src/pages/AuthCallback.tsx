@@ -7,6 +7,8 @@ import { Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { ToastAction } from "@/components/ui/toast";
+import { useToast } from "@/hooks/use-toast";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { supabase } from "@/integrations/supabase/client";
 import { createLogger } from "@/lib/logger";
@@ -328,25 +330,45 @@ function FinishSetup({ onDone, onDecline }: FinishSetupProps) {
   const [saving, setSaving] = useState(false);
 
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   /**
-   * The answer also goes on the profile, where the settings switch and the
-   * For You rail read it. Only the consent row was written, so a Google or
-   * Apple user who ticked "personalized suggestions" found the switch off and
-   * got the trending rail. Email sign-up puts the key there through
-   * user_metadata; this is the OAuth equivalent. Never throws: the consent
-   * row is the record, and the switch can be set again from settings.
+   * Both answers also go on the profile, where the settings switches, the For
+   * You rail and the lifecycle mailers read them. The mailers take a MISSING
+   * email_notifications as "yes", so a box left unticked has to be written as
+   * false: the consent row alone left the person on onboarding and
+   * re-engagement mail. Email sign-up puts the keys there through
+   * user_metadata; this is the OAuth equivalent.
+   *
+   * Never throws. A failed write is retried once, then the person is let in
+   * and told where to set it.
    */
-  const savePersonalizationChoice = async (granted: boolean): Promise<void> => {
-    try {
+  const saveConsentChoices = async (): Promise<void> => {
+    const save = async () => {
       const { data, error: sessionError } = await supabase.auth.getSession();
       if (sessionError) throw sessionError;
       const userId = data.session?.user.id;
-      if (!userId) return;
-      await mergeConsentKeys(userId, { event_recommendations: granted });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.user.profile(userId) });
+      if (!userId) throw new Error("No session while saving consent choices");
+      await mergeConsentKeys(userId, {
+        email_notifications: marketingEmail,
+        event_recommendations: personalization,
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.user.profile(userId) });
+    };
+    try {
+      await save().catch(save);
     } catch (error) {
-      handleError(error, { component: "AuthCallback", action: "savePersonalizationChoice" }, ErrorSeverity.WARNING);
+      handleError(error, { component: "AuthCallback", action: "saveConsentChoices" }, ErrorSeverity.WARNING);
+      toast({
+        title: "Your email and suggestion choices weren't saved",
+        description: "You're signed in. Set both in Settings.",
+        variant: "destructive",
+        action: (
+          <ToastAction altText="Open Settings" asChild>
+            <Link to="/profile?tab=settings">Settings</Link>
+          </ToastAction>
+        ),
+      });
     }
   };
 
@@ -382,7 +404,7 @@ function FinishSetup({ onDone, onDecline }: FinishSetupProps) {
         source: "signup",
         metadata: { writer: "oauth_finish_setup" },
       }),
-      savePersonalizationChoice(personalization),
+      saveConsentChoices(),
     ]);
     setSaving(false);
     onDone();
