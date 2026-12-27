@@ -56,7 +56,7 @@ import {
   type StoredOpeningHours,
 } from "@/lib/restaurantHours";
 import { useMinuteClock } from "@/hooks/useMinuteClock";
-import { HOLIDAY_OPEN_LINE, holidayName } from "@/lib/hoursTrust";
+import { HOLIDAY_OPEN_LINE, holidayName, unconfirmedHoliday } from "@/lib/hoursTrust";
 import { isPermanentlyClosedRestaurant, isShutRestaurant } from "@/lib/restaurantStatus";
 import { useRestaurantMenu } from "@/hooks/useRestaurantMenu";
 import { useRestaurantAreaPages } from "@/hooks/useRestaurantAreaPages";
@@ -650,7 +650,7 @@ export default function RestaurantDetails() {
   // On a holiday usual hours are no reason to say open, in the hero or below it.
   const openOnHoliday = !!liveStatus?.isOpen && holidayName(now) !== null;
   const restaurantHoursLine =
-    openOnHoliday
+    unconfirmedHoliday(liveStatus, now)
       ? HOLIDAY_OPEN_LINE
       : statusLine && (liveStatus?.closesAt || liveStatus?.nextOpensAt) ? `${statusLine} CT` : statusLine;
   // WEB-BE-077: AI copy carries its date, is hidden once over a year old, and

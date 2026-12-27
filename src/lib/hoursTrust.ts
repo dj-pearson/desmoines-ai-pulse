@@ -82,19 +82,40 @@ export function holidayName(date: Date): string | null {
 
 export const HOLIDAY_OPEN_LINE = "Holiday hours, call ahead";
 
-/** The status line for a card or row: on a holiday, usual hours are no reason to say "Open until 10 PM". */
+const MINUTE_MS = 60_000;
+
+/**
+ * The holiday that makes this result's usual hours unreliable, or null: today,
+ * for a place they call open, or for one they say opens later the same Central
+ * day ("opens 5 PM" on Christmas). A next opening on another date is not held
+ * against today.
+ */
+export function unconfirmedHoliday(result: RestaurantOpenResult | null, now: Date): string | null {
+  if (!result) return null;
+  if (!result.isOpen) {
+    if (typeof result.nextOpensInMinutes !== "number") return null;
+    const opensAt = new Date(now.getTime() + result.nextOpensInMinutes * MINUTE_MS);
+    const day = (d: Date) => formatInTimeZone(d, DES_MOINES_TIME_ZONE, "yyyy-MM-dd");
+    if (day(opensAt) !== day(now)) return null;
+  }
+  return holidayName(now);
+}
+
+/** The status line for a card or row: on a holiday, usual hours are no reason to say "Open until 10 PM" or "opens 5 PM". */
 export function cardStatusLine(result: RestaurantOpenResult, now: Date): string | null {
-  return result.isOpen && holidayName(now) ? HOLIDAY_OPEN_LINE : formatOpenStatusLine(result);
+  return unconfirmedHoliday(result, now) ? HOLIDAY_OPEN_LINE : formatOpenStatusLine(result);
 }
 
 /**
- * The detail page's sentence when the usual hours say open on a holiday, else
- * null: "Usual hours: open until 10 PM. New Year's Day hours not confirmed,
- * call ahead."
+ * The detail page's sentence when the usual hours say open, or open later
+ * today, on a holiday, else null: "Usual hours: open until 10 PM. New Year's
+ * Day hours not confirmed, call ahead."
  */
 export function holidayHoursSentence(result: RestaurantOpenResult | null, now: Date): string | null {
-  const holiday = result?.isOpen ? holidayName(now) : null;
-  if (!holiday) return null;
-  const usual = result.closesAt ? `open until ${result.closesAt}` : "open 24 hours";
+  const holiday = unconfirmedHoliday(result, now);
+  if (!result || !holiday) return null;
+  const usual = result.isOpen
+    ? result.closesAt ? `open until ${result.closesAt}` : "open 24 hours"
+    : `closed, opens ${result.nextOpensAt}`;
   return `Usual hours: ${usual}. ${holiday} hours not confirmed, call ahead.`;
 }

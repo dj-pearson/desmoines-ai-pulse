@@ -35,7 +35,10 @@ it("on New Year's Day gives the usual hours in the plain colour", () => {
   expect(screen.queryByText("Open until 10 PM CT")).toBeNull();
 });
 
-it("a closed place is still closed on a holiday", () => {
+it("a closed place is still closed on a holiday, and its opening later that day is hedged", () => {
   show("2027-01-01T14:00:00Z");
-  expect(screen.getByText("Closed now. Opens 11 AM CT")).toBeTruthy();
+  expect(
+    screen.getByText("Usual hours: closed, opens 11 AM. New Year's Day hours not confirmed, call ahead."),
+  ).toBeTruthy();
+  expect(screen.queryByText("Closed now. Opens 11 AM CT")).toBeNull();
 });
