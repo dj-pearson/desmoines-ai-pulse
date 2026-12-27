@@ -14,7 +14,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { eventLinks } from '../check-live-site.mjs';
+import { eventLinks, judgeAsset, mapDepsPaths, scriptPaths } from '../check-live-site.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const workflow = (name) => readFileSync(join(ROOT, '.github', 'workflows', name), 'utf8').replace(/\r\n/g, '\n');
@@ -32,13 +32,22 @@ async function test(name, fn) {
 
 /** The shape production serves: attribute order, absolute canonical, landing pages among the links. */
 const page = (path, body = '') =>
-  `<html><head><link rel="canonical" href="https://desmoinesinsider.com${path}" data-rh="true"/></head>` +
+  `<html><head><link rel="canonical" href="https://desmoinesinsider.com${path}" data-rh="true"/>` +
+  `<script type="module" crossorigin src="/assets/index-v2-a_1.js"></script><link rel="modulepreload" href="/assets/vendor-v2-b.js"></head>` +
   `<body><h1 class="text-3xl">Heading for <span>${path}</span></h1>${body}</body></html>`;
 const EVENT = '/events/jazz-night-2020-03-02';
 const landings = '<a href="/events/ankeny">Ankeny</a><a href="/events/april-2020">April</a><a href="/restaurants/ankeny">Ankeny</a>';
 const loc = (path) => `<loc>https://desmoinesinsider.com${path}</loc>`;
 
+const js = (body) => [200, body, { 'content-type': 'text/javascript' }];
+const HTML_AS_JS = [200, '<!DOCTYPE html><html></html>', { 'content-type': 'text/javascript' }];
 const HEALTHY = {
+  '/auth': [200, page('/auth')],
+  '/assets/index-v2-a_1.js': js(
+    'const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/Lazy-v2-c.js","assets/Lazy-v2-c.css"])))=>i.map(i=>d[i]);',
+  ),
+  '/assets/vendor-v2-b.js': js('export const v = 1;'),
+  '/assets/Lazy-v2-c.js': js('export default 1;'),
   '/': [200, page('/')],
   '/events': [200, page('/events', `${landings}<a href="/events/old-show-2020-01-01">Old</a><a href="${EVENT}">Jazz</a>`)],
   [EVENT]: [200, page(EVENT)],
@@ -56,7 +65,7 @@ const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   requested.push(path);
   const route = routes[path] ?? [404, page(path)];
-  const [status, body, headers] = typeof route === 'function' ? route() : route;
+  const [status, body, headers] = typeof route === 'function' ? route(req) : route;
   res.writeHead(status, headers);
   res.end(body);
 });
@@ -110,6 +119,33 @@ for (const [name, broken, reason] of cases) {
     assert.match(r.reason, reason);
   });
 }
+
+await test('a script judged: HTML and a 404 are wrong, JavaScript is not', () => {
+  assert.match(judgeAsset(200, '\n<!DOCTYPE html>'), /HTML/);
+  assert.match(judgeAsset(404, 'not found'), /404/);
+  assert.match(judgeAsset(200, ''), /empty/);
+  assert.equal(judgeAsset(200, 'import{r}from"./x.js"'), null);
+});
+
+await test('scripts are collected from a page and from the entry file', () => {
+  assert.deepEqual(scriptPaths(page('/')), ['/assets/index-v2-a_1.js', '/assets/vendor-v2-b.js']);
+  assert.deepEqual(mapDepsPaths(HEALTHY['/assets/index-v2-a_1.js'][1]), ['/assets/Lazy-v2-c.js']);
+  assert.deepEqual(mapDepsPaths('const a = ["assets/x.js"]'), []);
+});
+
+await test('HTML cached under a lazy chunk name fails only for requests with an Origin, and names the file', async () => {
+  // The 2026-12-27 outage: curl and every crawler got JavaScript.
+  const poisoned = (req) => (req.headers.origin ? HTML_AS_JS : HEALTHY['/assets/Lazy-v2-c.js']);
+  const r = await run({ '/assets/Lazy-v2-c.js': poisoned });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.reason, /^The scripts 1 bad of 6 requests: .*\/assets\/Lazy-v2-c\.js returned HTML instead of JavaScript \(with an Origin header\)\.$/);
+});
+
+await test('a missing preloaded script fails', async () => {
+  const r = await run({ '/assets/vendor-v2-b.js': [404, 'x'] });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.reason, /vendor-v2-b\.js returned HTTP 404/);
+});
 
 await test('one redirect is allowed', async () => {
   const r = await run({ '/': [301, '', { location: '/home' }], '/home': [200, page('/')] });

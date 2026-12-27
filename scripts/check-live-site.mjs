@@ -9,6 +9,11 @@
  * restaurant, the sitemaps, PostgREST and an edge function, and judges what came
  * back: a 200 around an empty list is a failure. With --retry-after a failed
  * pass is repeated once after that long, and only a second failure counts.
+ * It also fetches the JavaScript those pages load, as a browser does (with an
+ * Origin header) and without one, because Cloudflare can hold a different copy
+ * for each. A crawler never runs a script, so index.html cached under a chunk's
+ * name left every page blank for real visitors while this check stayed green.
+ *
  * --also adds a path that must answer 200; give it one that does not exist to
  * prove a failure is reported.
  *
@@ -82,6 +87,79 @@ async function rows(cfg, query) {
   return Array.isArray(body) && body.length > 0 ? body : fail('returned no rows');
 }
 
+const ASSET_CONCURRENCY = 12;
+
+/** Every /assets/*.js address in a page: its module script and its preloads. */
+export const scriptPaths = (html) => [...new Set([...html.matchAll(/\/assets\/[\w.-]+\.js\b/g)].map((m) => m[0]))];
+
+/** The lazy chunks an entry file names: Vite keeps them in one __vite__mapDeps array. */
+export function mapDepsPaths(entryJs) {
+  const list = /__vite__mapDeps\s*=.*?\[([^\]]*)\]/s.exec(entryJs)?.[1] ?? '';
+  return [...new Set([...list.matchAll(/["'`]\/?(assets\/[\w.-]+\.js)["'`]/g)].map((m) => `/${m[1]}`))];
+}
+
+/** What is wrong with a response for a script, or null. */
+export function judgeAsset(status, body) {
+  if (status !== 200) return `returned HTTP ${status}`;
+  if (body.trimStart().startsWith('<')) return 'returned HTML instead of JavaScript';
+  if (body.trim() === '') return 'returned an empty file';
+  return null;
+}
+
+async function fetchAsset(url, headers) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      return { status: res.status, body: await res.text() };
+    } catch (err) {
+      // Hundreds of requests a pass, so one dropped connection is not a finding.
+      if (attempt > 0) fail(`could not be reached: ${err?.cause?.code ?? err?.message ?? err}`);
+    }
+  }
+}
+
+/** Requests every script the home page, /events and /auth can load, twice each. */
+async function checkScripts(site) {
+  const pages = await Promise.all(['/', '/events', '/auth'].map((path) => read(`${site}${path}`)));
+  const paths = new Set(pages.flatMap(scriptPaths));
+  if (paths.size === 0) fail('are not referenced by any page');
+  const entries = new Set(
+    pages.flatMap((html) => [...html.matchAll(/<script\b[^>]*\bsrc="(\/assets\/[\w.-]+\.js)"/g)].map((m) => m[1])),
+  );
+  if (entries.size === 0) fail('have no entry file');
+
+  const bad = [];
+  const seen = new Map();
+  const probe = async (path) => {
+    for (const [how, headers] of [['with an Origin header', { Origin: site }], ['without an Origin header', {}]]) {
+      let wrong;
+      try {
+        const { status, body } = await fetchAsset(`${site}${path}`, headers);
+        wrong = judgeAsset(status, body);
+        if (!wrong) seen.set(path, body);
+      } catch (err) {
+        wrong = err.message;
+      }
+      if (wrong) bad.push(`${site}${path} ${wrong} (${how})`);
+    }
+  };
+  const probeAll = async (list) => {
+    const queue = [...list];
+    await Promise.all(
+      Array.from({ length: ASSET_CONCURRENCY }, async () => {
+        for (let next = queue.shift(); next; next = queue.shift()) await probe(next);
+      }),
+    );
+  };
+
+  await probeAll(paths);
+  const lazy = new Set([...entries].flatMap((path) => mapDepsPaths(seen.get(path) ?? '')).filter((path) => !paths.has(path)));
+  await probeAll(lazy);
+  if (bad.length > 0) {
+    fail(`${bad.length} bad of ${(paths.size + lazy.size) * 2} requests: ${bad.slice(0, 4).join('; ')}${bad.length > 4 ? '; and more' : ''}`);
+  }
+}
+
 /**
  * One pass over every surface. Returns what failed, as sentences. `details:
  * false` leaves out the event and the restaurant page, for a build read at its
@@ -134,6 +212,7 @@ export async function checkSite(cfg) {
       const body = JSON.parse(await read(`${api}/functions/v1/version-check?platform=ios&version=uptime-probe`));
       if (!body.minSupportedVersion) fail('answered without minSupportedVersion');
     }),
+    check('The scripts', () => checkScripts(site)),
     also && check(also, () => read(`${site}${also}`)),
   ]);
   return failures;
