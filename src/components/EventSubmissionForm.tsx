@@ -300,7 +300,9 @@ export default function EventSubmissionForm({ onSuccess, editEvent, copyFrom, or
                   >
                     <SelectValue placeholder="Select a category" />
                   </SelectTrigger>
-                  <SelectContent>
+                  {/* The shared 24rem cap is taller than the room above or below
+                      on a short window, which put the first options off screen. */}
+                  <SelectContent className="max-h-[min(24rem,var(--radix-select-content-available-height))]">
                     {EVENT_CATEGORIES.map((label) => (
                       <SelectItem key={label} value={label}>
                         {label}
