@@ -1,113 +1,97 @@
-# Events: review, 2026-12-27
+# Events: review, 2026-12-27 (third round)
 
-Verdict: open on web, iOS and Android. The work is sound and can be merged. Each
-platform still has at least one change worth more than polish.
+Verdict: open on web, iOS and Android. The work can be merged. Web has one change left
+worth more than polish; each app has one more.
 
-**Two owner steps come first.** Purge the Cloudflare cache for the whole site, then
-release promptly. Checked today from this container, 15 requests for real script files
-on desmoinesinsider.com came back as the homepage's HTML when sent with an Origin
-header, the main script among them. A visitor who gets one sees the error card on every
-page. The new file names route around the bad copies once released; the purge clears
-them for people on the old build.
+**Owner steps, still open.**
+
+1. Purge the Cloudflare cache for desmoinesinsider.com, then release promptly. An earlier
+   review today found 15 script requests answered with the homepage's HTML. Not rechecked.
+2. Apply migrations 20261228001010, 20261228001110 and 20261228002010 before the merge.
+   Push also needs 20261015000005 (device_tokens) applied.
+3. For push: create the FCM service account and the APNs key, store them under the names in
+   docs/API_REFERENCE.md, and approve app builds with push turned on (IOS-AUDIT-FEAT-029,
+   XPLAT-015). Until then nobody receives a push. Email works without any of it.
 
 ## What was wrong
 
-A missing script file was answered with the homepage at status 200 and cached for a
-year. Editing a submitted event took it off the site and asked nobody to look at it.
-The form accepted no date, and promised a 48-hour review the site doesn't do. An end
-time typed by an organizer never reached the column the lists read, so an all-day fair
-left the list two hours in. A cancelled event still offered calendar, reminders and
-hotels. Neither app knew that events can be cancelled or can move, so a phone could
-remind someone about a show that wasn't on.
+Someone who saved a show heard about a cancellation only by email. One bulk correction
+silenced every change email for up to 48 hours. The evening on the event page stopped at
+dinner. An organizer was told an edited listing was off the site even when the takedown
+had failed. The page also put a green "Verified" beside "Last updated" on any row written
+in the last week, though an enrichment run sets that date too.
 
-On Android, opening an event could drop it from the cached list, half the category chips
-matched nothing in the database, hidden and duplicate events were public, the feed
-stopped at 30, and subscribers were paying for a rating filter that did nothing.
+In both apps a weekly event took one card per date and there was no dinner suggestion. On
+iOS, long festivals could push tonight's concert out of the Tonight rail. On Android the
+"More Info" button could open a link we knew was dead, an event without a map pin had no
+directions, descriptions showed markdown, AI text wasn't labelled, and anyone could review
+a show before it happened.
 
 ## What changed
 
-Web and backend: missing files are real 404s, every script has a new name, and the
-post-deploy check requests each file with and without Origin. An edit goes back through
-review. Submitted events publish their end time. Called-off pages drop the actions that
-no longer make sense, moved events say so, and api-events returns `event_status`. Load
-More counts pages correctly. Suburb pages link to every event. Repeats fold into one
-card on the default hub view. An hourly job, `notify-event-changes`, emails people when
-an event they saved moves or is called off.
+Backend: after the email, `notify-event-changes` sends one push to each registered device
+on the same claim. A failed push leaves the email alone, and the existing opt-out covers
+both. A burst of more than 50 changed events inside an hour is left out and reported once;
+everything else still goes out.
 
-iOS: status labels everywhere, reminders that follow a moved event, Home refreshing when
-the day changes, festivals kept through their run, honest link labels, web links to past
-and moved events, and a "Changed" group in Saved.
+Web: "Open after the show" lists up to three restaurants within 1.5 miles, and says so
+when the end time is assumed. The edit form has a separate message for hidden, not live,
+and could not be taken down.
 
-Android: the cache, filters, categories, scrolling and error states rebuilt; calendar and
-the free filter unlocked; status labels, moved links and reminder checks added.
+iOS: repeats fold into one card on the default feed, detail lists the other dates and
+dinner before the show, and Tonight reads what starts tonight first.
 
-Fixed in review, in a separate commit:
+Android: the link button names its destination or is absent, directions work from an
+address, text is cleaned and AI text labelled, reviews open once the event starts, repeats
+fold, and detail lists other dates and dinner.
 
-- Android kept a festival in its lists but showed only the past start date. Cards now say
-  "Through Sun, Aug 23" and detail shows the run.
-- The hub folded dates that the linked event page didn't list (different punctuation, or
-  past the fourth date). Both now use one rule, up to 12 dates.
-- Cancelled, back on, then cancelled again sent no last email. It does now.
-- On cards, a short venue name was cut while the district had room.
-- The time-picker icons were invisible in dark mode, and About still promised 48 hours.
-- `notify-event-changes` is in modules.json, the job list and the function catalog.
+Fixed in review, in a separate commit: "Verified" is gone from event and attraction pages,
+with a test, and the listed end time reads better ("Listed to end at 9:30 PM CT").
 
 ## Scores
 
 | | Web | iOS | Android |
 |---|---|---|---|
-| Correctness | 4 | 4 | 3 |
+| Correctness | 4 | 4 | 4 |
 | UI/UX | 4 | 3 | 3 |
 | Accessibility | 4 | 3 | 3 |
 | Performance | 4 | 4 | 4 |
 | Security and privacy | 4 | 4 | 4 |
 | Resilience | 4 | 4 | 4 |
 | Tests | 4 | 4 | 4 |
-| Differentiation | 3 | 3 | 3 |
+| Differentiation | 4 | 3 | 3 |
 
-**Web.** No defect found in the code by reading, tests, or the pages rendered at 390 and
-1280 pixels in both themes. Differentiation is 3 because change alerts go by email only
-and the "complete night" stops at dinner.
+**Web.** No open defect found. Differentiation is 4: change alerts for events we don't
+sell, and a full evening around the show, are both beyond the rivals in BENCHMARK.md. The
+third win move, a source and check date, isn't built, which is why the verdict is open.
 
-**iOS.** The logic reads correctly and is well tested. UI is 3 because a weekly event
-still takes a card per date. Accessibility is 3 because nobody has seen these screens
-at large text sizes or heard them in VoiceOver.
-
-**Android.** Correctness is 3 because the "More Info" button can open a link we already
-know is dead, and reviews can be left before a show happens. UI is 3 for the same missing
-link names, no directions without a map pin, raw markdown in descriptions, and unfolded
-repeats. Accessibility is 3 because TalkBack was not run.
+**iOS and Android.** The code reads correctly and carries the web's test cases. UI and
+accessibility are 3 because nobody has seen these screens or heard them in VoiceOver or
+TalkBack. Differentiation is 3 because the evening still stops at dinner.
 
 ## What was checked
 
-Full vitest on the integrated tree: 4,528 passed. After the review fixes, 1,544 component,
-hook and page tests passed. The app and function type checks, the 52 checks in `validate`
-and the edge auth and type checks pass. Deno suites for the new function, its migration,
-api-events, publish_submission, user data tables and mail pass, including a new test for
-the repeat cancellation. Playwright on a production build: 47 of 47 events specs. Android
-compiles with 921 unit tests passing. iOS passes a syntax check only.
-
-The axe run passed 60 of 61. The failure is /articles, a color-contrast scan that comes and
-goes between runs. This work doesn't touch that page; it belongs to the guides module.
+Full vitest on the final code: 4,554 passed. App and function type checks pass, eslint has
+no errors on changed web files, and the 52 checks in `validate` plus check-edge-types and
+check-edge-auth pass. Deno: push 5, notify-event-changes 25, its migrations 5. Playwright
+on a production build: 39 of 39 event tests (hub, detail, landings, submit form, request
+budget). Event detail viewed at 390 and 1280 pixels in light and dark. Android compiles
+with 964 unit tests passing. iOS passes a syntax check only.
 
 ## Not verified
 
-- Neither migration has run on a real database, and the hourly schedule has never fired.
-  No real email was sent.
-- iOS has not been compiled here. CI must prove the build and the XCTests; a person
-  should look at dark mode, large text and VoiceOver.
-- Android was not run on a device: alarms, notifications, TalkBack, scrolling, themes.
+- No push has reached a real FCM or APNs server, no email was sent, and no migration has
+  run on a real database.
+- iOS isn't compiled here. CI must prove the build and the XCTests, including the new
+  EventRepeatsTests and DinnerBeforeShowTests. The Tonight fix has no failing-first run.
+- Neither app was run: dark mode, large text, screen readers and scrolling are unseen.
+- In both apps dinner reads structured hours only. How many restaurants have hours only as
+  text wasn't measured; those appear on the web and not in the apps.
 
 ## What is left
 
-1. Android detail (P1): name the ticket link, hide it when broken, add directions by
-   address, clean the description text and label AI text, as iOS now does.
-2. Android (P2): no review form before the event starts.
-3. iOS and Android (P2): fold repeating events into one card, using the web's rule.
-4. All (P2): finish the complete night: what is open after the show on web, dinner and
-   after on both apps.
-5. Backend (P2): push as well as email for a change. Today a phone learns of it only when
-   the app is opened.
-6. Backend (P3): one bulk correction stops all change emails for up to 48 hours.
-7. iOS (P3): "Tonight" sorts only the 30 rows it fetched, so long runs could push out a
-   show that starts tonight.
+1. Web and backend (P2): record when an event's source was last read and show it: "From
+   woolysdm.com, checked today". `updated_at` can't stand in for it.
+2. iOS and Android (P2): port "Open after the show". The rule and its 14 cases are in
+   tests/fixtures/open-after-show-cases.json.
+3. iOS and Android (P3): show the same source and check date once the column exists.
