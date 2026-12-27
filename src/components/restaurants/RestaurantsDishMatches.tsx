@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useDishSearch } from "@/hooks/useDishSearch";
+import { DISH_SEARCH_LIMIT, HUB_DISH_SEARCH_LIMIT, useDishSearch } from "@/hooks/useDishSearch";
 import { useMinuteClock } from "@/hooks/useMinuteClock";
 import { openStatusOf } from "@/hooks/useOpenNowRestaurants";
 import { DishMatchList } from "@/components/restaurants/DishMatchList";
@@ -21,9 +21,13 @@ export function RestaurantsDishMatches({
   area: string;
 }) {
   const now = useMinuteClock();
-  // The search box has already waited for typing to stop.
-  const { matches, term } = useDishSearch(search, { debounceMs: 0 });
   const area = findRestaurantArea(areaSlug);
+  // The search box has already waited for typing to stop. An area is filtered
+  // here, not in the database, so it needs every match to choose from.
+  const { matches, term } = useDishSearch(search, {
+    debounceMs: 0,
+    limit: area ? DISH_SEARCH_LIMIT : HUB_DISH_SEARCH_LIMIT,
+  });
 
   const items = useMemo(() => {
     const evaluated = matches

@@ -90,6 +90,16 @@ describe("ledger feeds", () => {
     expect(guid(soon)).not.toBe(guid(open));
   });
 
+  it("a scraped source cannot add lines to the calendar or a script link to the feed", () => {
+    const scraped = entry({ slug: null, restaurant_id: null, source_url: "https://news.example.org/a\r\nATTACH:https://bad.example/x" });
+    const ics = renderLedgerCalendar([scraped], undefined, AT);
+    expect(ics.replace(/\r\n /g, "").split("\r\n").filter((l) => /^(URL|ATTACH)/.test(l))).toEqual([
+      "URL:https://news.example.org/aATTACH:https://bad.example/x",
+    ]);
+    const script = renderLedgerRss([{ ...scraped, source_url: "javascript:alert(1)" }], undefined, AT);
+    expect(script).toContain("<link>https://desmoinesinsider.com/restaurants/new</link>\n      <guid");
+  });
+
   it("RSS is newest first, escapes names, and dates an announcement by when we listed it", () => {
     const ankeny = RESTAURANT_AREAS.find((a) => a.slug === "ankeny");
     const xml = renderLedgerRss(

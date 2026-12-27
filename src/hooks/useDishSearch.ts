@@ -24,6 +24,8 @@ import { DES_MOINES_TIME_ZONE, isServingToday } from "@/lib/restaurantStatus";
 export const DISH_SEARCH_MIN_LENGTH = 3;
 export const DISH_SEARCH_DEBOUNCE_MS = 400;
 export const DISH_SEARCH_LIMIT = 200;
+/** The hub shows five places. This leaves room to put open ones first without fetching 200. */
+export const HUB_DISH_SEARCH_LIMIT = 40;
 
 export interface DishMatch {
   restaurant_id: string;
@@ -76,10 +78,10 @@ export function dishPriceText(price: string | null): string | null {
   return /^\d+(\.\d{1,2})?$/.test(p) ? `$${p}` : p;
 }
 
-export async function fetchDishMatches(term: string): Promise<DishMatch[]> {
+export async function fetchDishMatches(term: string, limit = DISH_SEARCH_LIMIT): Promise<DishMatch[]> {
   const { data, error } = await (supabase.rpc as unknown as SearchDishesRpc)("search_dishes", {
     p_query: term,
-    p_limit: DISH_SEARCH_LIMIT,
+    p_limit: limit,
   });
   if (error) {
     if (!isMissingFunctionError(error)) {
@@ -118,15 +120,15 @@ function useDebounced<T>(value: T, ms: number): T {
  * Places whose captured menu mentions `raw`. `isSearching` is true while the
  * debounce or the request is in flight for a searchable term.
  */
-export function useDishSearch(raw: string, options: { debounceMs?: number } = {}) {
-  const { debounceMs = DISH_SEARCH_DEBOUNCE_MS } = options;
+export function useDishSearch(raw: string, options: { debounceMs?: number; limit?: number } = {}) {
+  const { debounceMs = DISH_SEARCH_DEBOUNCE_MS, limit = DISH_SEARCH_LIMIT } = options;
   const term = dishSearchTerm(useDebounced(raw, debounceMs));
   const query = useQuery({
-    queryKey: ["dish-search", term],
+    queryKey: ["dish-search", term, limit],
     enabled: term !== null,
     staleTime: 5 * 60 * 1000,
     retry: false,
-    queryFn: () => fetchDishMatches(term as string),
+    queryFn: () => fetchDishMatches(term as string, limit),
   });
   const pendingTerm = dishSearchTerm(raw);
   const isUnavailable = isMissingFunctionError(query.error);

@@ -4,6 +4,7 @@ import { rfc822, xmlEscape } from "./feedXml";
 import { buildCalendarIcs } from "./icsEvent";
 import { findRestaurantArea } from "./restaurantAreas";
 import { ledgerInArea, ledgerLine, ledgerPath, ledgerSourceName, type LedgerEntry } from "./restaurantLedger";
+import { safeHttpUrl } from "./safeUrl";
 
 /**
  * Following the openings and closings ledger: /feeds/restaurants.ics for a
@@ -61,9 +62,13 @@ function describe(entry: LedgerEntry, today: string): string {
     .trim();
 }
 
+/**
+ * The entry's page here, else its source. Parsed first: the calendar writes a
+ * URL unescaped, so a line break in a scraped one would add its own lines.
+ */
 function link(entry: LedgerEntry): string {
   const path = ledgerPath(entry);
-  return path ? `${BRAND.baseUrl}${path}` : (entry.source_url ?? `${BRAND.baseUrl}/restaurants/new`);
+  return path ? `${BRAND.baseUrl}${path}` : (safeHttpUrl(entry.source_url) ?? `${BRAND.baseUrl}/restaurants/new`);
 }
 
 /** 18:00 UTC is midday in Des Moines all year, so the Central day is the one written. */

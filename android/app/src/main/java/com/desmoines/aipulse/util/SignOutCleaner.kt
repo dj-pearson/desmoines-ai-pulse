@@ -3,6 +3,7 @@ package com.desmoines.aipulse.util
 import android.content.Context
 import com.desmoines.aipulse.data.remote.AdTrackingService
 import com.desmoines.aipulse.data.remote.CampaignAdService
+import com.desmoines.aipulse.data.repository.AreaFollowsStore
 import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.data.repository.GroupSessionManager
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -35,6 +36,7 @@ class SignOutCleaner @Inject constructor(
     private val softPaywallService: SoftPaywallService,
     private val queryCache: QueryCache,
     private val favoritesRepository: FavoritesRepository,
+    private val areaFollowsStore: AreaFollowsStore,
 ) {
     suspend fun tearDown() {
         // Stop timers / in-memory session state first.
@@ -56,6 +58,8 @@ class SignOutCleaner @Inject constructor(
         // Both outlived sign-out, so the next account on the device saw the
         // previous account's saves.
         step("favorites") { favoritesRepository.clearLocalState() }
+        // The dining areas someone follows say roughly where they live.
+        step("areaFollows") { areaFollowsStore.follow(emptySet(), emptySet()) }
         // The FCM registration token is what the backend addresses pushes to.
         step("pushToken") { PushNotificationService.clearLocalToken(context) }
 

@@ -25,12 +25,12 @@ export function RestaurantLedgerList({ entries, today }: { entries: readonly Led
               {path ? (
                 <Link
                   to={path}
-                  className="inline-flex min-h-11 items-center font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-block min-h-11 pb-2 pt-2.5 font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   {entry.name}
                 </Link>
               ) : (
-                <span className="inline-flex min-h-11 items-center font-semibold text-foreground">{entry.name}</span>
+                <span className="inline-block min-h-11 pb-2 pt-2.5 font-semibold text-foreground">{entry.name}</span>
               )}
               {facts && <p className="-mt-2 pb-1 text-sm text-muted-foreground">{facts}</p>}
             </div>

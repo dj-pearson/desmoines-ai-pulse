@@ -3,6 +3,7 @@ package com.desmoines.aipulse.util
 import android.content.Context
 import com.desmoines.aipulse.data.remote.AdTrackingService
 import com.desmoines.aipulse.data.remote.CampaignAdService
+import com.desmoines.aipulse.data.repository.AreaFollowsStore
 import com.desmoines.aipulse.data.repository.FavoritesRepository
 import com.desmoines.aipulse.data.repository.GroupSessionManager
 import io.mockk.coVerify
@@ -28,11 +29,12 @@ class SignOutCleanerTest {
     private val softPaywallService: SoftPaywallService = mockk(relaxed = true)
     private val queryCache: QueryCache = mockk(relaxed = true)
     private val favoritesRepository: FavoritesRepository = mockk(relaxed = true)
+    private val areaFollowsStore: AreaFollowsStore = mockk(relaxed = true)
 
     private fun cleaner() = SignOutCleaner(
         context, secureStorage, sessionTimeoutService, swipeInteractionService,
         searchHistoryService, recentlyViewedService, adTrackingService, campaignAdService,
-        groupSessionManager, softPaywallService, queryCache, favoritesRepository,
+        groupSessionManager, softPaywallService, queryCache, favoritesRepository, areaFollowsStore,
     )
 
     @Test
@@ -59,6 +61,7 @@ class SignOutCleanerTest {
         // both outlived sign-out, handing the next account the previous
         // account's saves.
         verify { favoritesRepository.clearLocalState() }
+        coVerify { areaFollowsStore.follow(emptySet(), emptySet()) }
     }
 
     @Test

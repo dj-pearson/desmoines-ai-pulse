@@ -333,6 +333,14 @@ tasks.withType<Test> {
     inputs.file(layout.projectDirectory.file("../../tests/fixtures/restaurant-hours-cases.json"))
         .withPropertyName("restaurantHoursFixture")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // RestaurantSharedCasesTest: the web's ledger lines and holiday card lines.
+    inputs.files(
+        layout.projectDirectory.file("../../tests/fixtures/restaurant-ledger-cases.json"),
+        layout.projectDirectory.file("../../tests/fixtures/restaurant-hours-trust-cases.json"),
+    )
+        .withPropertyName("restaurantSharedCases")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // AND-AUDIT-014: make a suite that ran nothing fail.
