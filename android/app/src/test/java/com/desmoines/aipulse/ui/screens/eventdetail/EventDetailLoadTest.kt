@@ -10,6 +10,7 @@ import com.desmoines.aipulse.util.ReminderChange
 import com.desmoines.aipulse.util.ReminderSync
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -36,6 +37,7 @@ class EventDetailLoadTest {
     private val connected = MutableStateFlow(true)
     private val notifications = mockk<LocalNotificationService>(relaxed = true)
     private val repository = mockk<EventsRepository>()
+    private val restaurants = mockk<com.desmoines.aipulse.data.repository.RestaurantsRepository>()
     private val reminderSync = mockk<ReminderSync> { coEvery { check(any()) } returns emptyList() }
     private var answer: suspend () -> Result<Event> = { Result.success(event) }
     private val event = Event(id = "e1", title = "Jazz Night", date = "2026-11-01T19:00:00Z")
@@ -56,8 +58,9 @@ class EventDetailLoadTest {
             mockk<AuthRepository> { every { currentUserId } returns null },
             mockk(relaxed = true), notifications,
             mockk<NetworkMonitor> { every { isConnected } returns connected },
-            reminderSync,
+            reminderSync, restaurants,
         )
+        vm.nowMillis = { java.time.Instant.parse("2026-09-24T20:30:00Z").toEpochMilli() }
         vm.loadEvent("e1")
         advanceUntilIdle()
         return vm
@@ -152,5 +155,23 @@ class EventDetailLoadTest {
         val vm = loaded()
         assertEquals(emptyList<Event>(), vm.otherDates.value)
         assertEquals(EventDetailState.Loaded(event), vm.state.value)
+    }
+
+    @Test
+    fun `dinner is asked for only when the show leaves time for it`() = runTest(dispatcher) {
+        coEvery { restaurants.fetchDinnerCandidates(any(), any()) } returns Result.failure(IOException("timeout"))
+        assertEquals(null, loaded().dinner.value) // no coordinates
+        coVerify(exactly = 0) { restaurants.fetchDinnerCandidates(any(), any()) }
+
+        // 7:30 PM CDT, four and a half hours from now.
+        val show = event.copy(date = "2026-09-25T00:30:00Z", latitude = 41.5875, longitude = -93.6235)
+        answer = { Result.success(show) }
+        val vm = loaded()
+        coVerify(exactly = 1) { restaurants.fetchDinnerCandidates(41.5875, -93.6235) }
+        assertEquals(null, vm.dinner.value, "a failure leaves the section out")
+        assertEquals(EventDetailState.Loaded(show), vm.state.value)
+
+        coEvery { restaurants.fetchDinnerCandidates(any(), any()) } returns Result.success(emptyList())
+        assertEquals(emptyList<Any>(), loaded().dinner.value?.picks)
     }
 }

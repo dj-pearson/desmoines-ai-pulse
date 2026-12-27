@@ -90,6 +90,7 @@ import com.desmoines.aipulse.ui.theme.GlassIntensity
 import com.desmoines.aipulse.ui.theme.PremiumTokens
 import com.desmoines.aipulse.ui.theme.StatusSuccess
 import com.desmoines.aipulse.ui.theme.glassSurface
+import com.desmoines.aipulse.util.DinnerPlan
 import com.desmoines.aipulse.util.EventDirections
 import com.desmoines.aipulse.util.EventPastState
 import com.desmoines.aipulse.util.EventPrice
@@ -132,6 +133,8 @@ fun EventDetailScreen(
     onBrowseEvents: () -> Unit = {},
     onOpenOnWeb: () -> Unit = {},
     otherDates: List<Event> = emptyList(),
+    dinner: DinnerPlan? = null,
+    onNavigateToRestaurantDetail: (String) -> Unit = {},
 ) {
     val event = (state as? EventDetailState.Loaded)?.event
     var showImageViewer by remember { mutableStateOf(false) }
@@ -287,6 +290,8 @@ fun EventDetailScreen(
 
             // Write-up, key facts and questions the row carries
             EventDetailGoodToKnow(event = event)
+
+            EventDetailDinner(plan = dinner, onOpenRestaurant = onNavigateToRestaurantDetail)
 
             // Reviews (ANDP-035 / ANDP-036)
             Spacer(modifier = Modifier.height(8.dp))

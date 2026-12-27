@@ -10,6 +10,9 @@ import com.desmoines.aipulse.data.remote.EntityNotFoundException
 import com.desmoines.aipulse.data.repository.AuthRepository
 import com.desmoines.aipulse.data.repository.EventsRepository
 import com.desmoines.aipulse.data.repository.FavoritesRepository
+import com.desmoines.aipulse.data.repository.RestaurantsRepository
+import com.desmoines.aipulse.util.DinnerBeforeShow
+import com.desmoines.aipulse.util.DinnerPlan
 import com.desmoines.aipulse.util.EventCalendarIntent
 import com.desmoines.aipulse.util.EventReminderTiming
 import com.desmoines.aipulse.util.EventShareText
@@ -26,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.Instant
 import javax.inject.Inject
 
 /**
@@ -42,6 +46,7 @@ class EventDetailViewModel @Inject constructor(
     private val localNotificationService: LocalNotificationService,
     private val networkMonitor: NetworkMonitor,
     private val reminderSync: ReminderSync,
+    private val restaurantsRepository: RestaurantsRepository,
 ) : ViewModel() {
 
     /** Wall clock, swappable so tests can pin "now" relative to an event. */
@@ -60,6 +65,10 @@ class EventDetailViewModel @Inject constructor(
     private val _otherDates = MutableStateFlow<List<Event>>(emptyList())
     /** The same event on other days, which the feed shows as one card. */
     val otherDates: StateFlow<List<Event>> = _otherDates.asStateFlow()
+
+    private val _dinner = MutableStateFlow<DinnerPlan?>(null)
+    /** Restaurants open before an evening show; null when there is nothing to suggest. */
+    val dinner: StateFlow<DinnerPlan?> = _dinner.asStateFlow()
 
     private val _calendarAdded = MutableStateFlow(false)
     val calendarAdded: StateFlow<Boolean> = _calendarAdded.asStateFlow()
@@ -99,6 +108,7 @@ class EventDetailViewModel @Inject constructor(
                     refreshReminderState(event)
                     launch { checkReminder(event.id, token) }
                     launch { loadOtherDates(event, token) }
+                    launch { loadDinner(event, token) }
                     loadRelatedEvents(event.id, event.category)
                 }
                 .onFailure { error ->
@@ -124,6 +134,17 @@ class EventDetailViewModel @Inject constructor(
     private suspend fun loadOtherDates(event: Event, token: Int) {
         val dates = eventsRepository.fetchOtherDates(event).getOrDefault(emptyList())
         if (eventFetch.isCurrent(token)) _otherDates.value = dates
+    }
+
+    /** Asks for restaurants only when the event has a dinner time still to come. */
+    private suspend fun loadDinner(event: Event, token: Int) {
+        val now = Instant.ofEpochMilli(nowMillis())
+        val plan = DinnerBeforeShow.slot(event, now)?.let { slot ->
+            restaurantsRepository.fetchDinnerCandidates(slot.venue.latitude, slot.venue.longitude)
+                .getOrNull()
+                ?.let { DinnerPlan(slot, DinnerBeforeShow.pick(slot, it, now)) }
+        }
+        if (eventFetch.isCurrent(token)) _dinner.value = plan
     }
 
     private suspend fun loadRelatedEvents(eventId: String, category: String?) {

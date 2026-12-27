@@ -91,6 +91,7 @@ class EventDetailReminderTest {
             notifications,
             mockk<NetworkMonitor> { every { isConnected } returns MutableStateFlow(true) },
             mockk<ReminderSync> { coEvery { check(any()) } returns emptyList() },
+            mockk(), // no event here has coordinates, so no dinner is looked up
         )
         viewModel.nowMillis = { now }
         viewModel.loadEvent(event.id)

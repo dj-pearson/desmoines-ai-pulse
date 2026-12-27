@@ -37,6 +37,7 @@ data class Restaurant(
     @SerialName("hours_json") val hoursJson: JsonElement? = null,
     /** Google's OPERATIONAL / CLOSED_TEMPORARILY / CLOSED_PERMANENTLY. */
     @SerialName("business_status") val businessStatus: String? = null,
+    @SerialName("opening_date") val openingDate: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
 ) {
