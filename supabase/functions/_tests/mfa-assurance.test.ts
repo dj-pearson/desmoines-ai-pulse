@@ -123,3 +123,70 @@ Deno.test('the browser gate is present too, and is documented as insufficient', 
     'cancelling MFA must end the aal1 session, not just close the dialog',
   );
 });
+
+/** Runs requireAdminOrApiKey against a stubbed GoTrue and PostgREST. */
+async function adminGate(
+  bearer: string,
+  user: Record<string, unknown>,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: Record<string, unknown> | null }> {
+  const env: Record<string, string> = {
+    SUPABASE_URL: 'http://stub.invalid',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-role-key-for-this-test',
+    EDGE_FUNCTION_API_KEY: 'edge-key-for-this-test',
+  };
+  const before = Object.fromEntries(Object.keys(env).map((k) => [k, Deno.env.get(k)]));
+  for (const [k, v] of Object.entries(env)) Deno.env.set(k, v);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const body = url.includes('/auth/v1/user') ? { id: 'u1', aud: 'authenticated', ...user } : [{ role: 'admin' }];
+    return Promise.resolve(new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }));
+  }) as typeof fetch;
+  try {
+    const { requireAdminOrApiKey } = await import('../_shared/apiKeyAuth.ts');
+    const res = await requireAdminOrApiKey(
+      new Request('http://fn.invalid', { headers: { Authorization: `Bearer ${bearer}`, ...headers } }),
+      {},
+    );
+    return res ? { status: res.status, body: await res.json() } : { status: 200, body: null };
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const [k, v] of Object.entries(before)) v === undefined ? Deno.env.delete(k) : Deno.env.set(k, v);
+  }
+}
+
+Deno.test({
+  name: 'requireAdminOrApiKey refuses an admin who owes a code, and nobody else',
+  sanitizeResources: false,
+  sanitizeOps: false,
+  fn: async () => {
+    const refused = await adminGate(tokenWith({ aal: 'aal1', sub: 'u1' }), enrolled);
+    assertEquals(refused.status, 403);
+    assertEquals(refused.body?.code, 'MFA_REQUIRED');
+
+    assertEquals((await adminGate(tokenWith({ aal: 'aal2', sub: 'u1' }), enrolled)).status, 200);
+    assertEquals((await adminGate(tokenWith({ aal: 'aal1', sub: 'u1' }), noFactors)).status, 200);
+    // A key has no user and no second factor.
+    assertEquals((await adminGate('edge-key-for-this-test', enrolled)).status, 200);
+    assertEquals((await adminGate('service-role-key-for-this-test', enrolled)).status, 200);
+  },
+});
+
+Deno.test('assign-role checks assurance after it authenticates and before it reads a role', async () => {
+  const src = await Deno.readTextFile(new URL('supabase/functions/assign-role/index.ts', REPO));
+  const auth = src.indexOf('admin.auth.getUser(bearer)');
+  const gate = src.indexOf('if (!mfaAssuranceSatisfied(bearer, callerRes.user)) return json(MFA_REQUIRED_BODY, 403');
+  assert(auth > 0 && gate > auth, 'gate must follow getUser');
+  assert(gate < src.indexOf('await readRoles(admin, callerId)'), 'and precede any role read');
+});
+
+Deno.test('delete-user-account and export-user-data stay open to an aal1 session for now', async () => {
+  // Shipped iOS and Android builds call both and have no code prompt. Gating
+  // them waits for MIN_SUPPORTED_APP_VERSION to pass a build that has one.
+  for (const fn of ['delete-user-account', 'export-user-data']) {
+    const src = await Deno.readTextFile(new URL(`supabase/functions/${fn}/index.ts`, REPO));
+    assertFalse(src.includes('mfaAssuranceSatisfied('), fn);
+    assert(/two-step/i.test(src), `${fn} must say why it is not gated`);
+  }
+});

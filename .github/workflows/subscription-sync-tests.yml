@@ -547,7 +547,7 @@ jobs:
       # refusing to render a dashboard stops nobody. This pins the server-side
       # refusal: an admin endpoint must reject a caller who has a verified
       # factor and did not complete it.
-      - run: deno test --allow-read supabase/functions/_tests/mfa-assurance.test.ts
+      - run: deno test --allow-read --allow-env supabase/functions/_tests/mfa-assurance.test.ts
       # WEB-SEC-027 / WEB-SEC-028. Two of the three sign-in throttles took their
       # input from the caller: ten anonymous POSTs locked any address out, and
       # one more cleared the attacker's own counter. Pins both closed.
