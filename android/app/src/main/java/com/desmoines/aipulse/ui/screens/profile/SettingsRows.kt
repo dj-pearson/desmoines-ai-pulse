@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -164,22 +164,23 @@ internal fun SettingsRowError(message: String) {
 }
 
 /**
- * An email switch in whichever state its value is in. It is a switch only when
+ * An account switch in whichever state its value is in. It is a switch only when
  * the value is known: while loading it is a spinner, and after a failed read a
  * Retry, because an "off" that nobody read would be a claim about consent.
  */
 @Composable
-internal fun EmailSwitchRow(
+internal fun PreferenceSwitchRow(
+    icon: ImageVector,
     title: String,
     footer: String,
-    preference: EmailSwitch,
+    preference: PreferenceSwitch,
     onCheckedChange: (Boolean) -> Unit,
     onRetry: () -> Unit,
 ) {
     val value = preference.enabled
     if (value != null) {
         SettingsToggleRow(
-            icon = Icons.Default.Email,
+            icon = icon,
             title = title,
             subtitle = footer,
             checked = value,
@@ -195,7 +196,7 @@ internal fun EmailSwitchRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                Icons.Default.Email,
+                icon,
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -227,6 +228,23 @@ internal fun EmailSwitchRow(
         }
     }
     preference.error?.let { SettingsRowError(it) }
+}
+
+/** "Personalized Suggestions", the same row in Settings and on the picks screen. */
+@Composable
+internal fun PersonalizationRow(
+    preference: PreferenceSwitch,
+    onCheckedChange: (Boolean) -> Unit,
+    onRetry: () -> Unit,
+) {
+    PreferenceSwitchRow(
+        icon = Icons.Default.AutoAwesome,
+        title = "Personalized Suggestions",
+        footer = "Rank For You from the events you swipe and save",
+        preference = preference,
+        onCheckedChange = onCheckedChange,
+        onRetry = onRetry,
+    )
 }
 
 /** Why a deletion was refused, with the way forward when there is one. */

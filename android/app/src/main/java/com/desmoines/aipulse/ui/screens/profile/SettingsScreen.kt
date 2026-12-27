@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -102,14 +101,14 @@ fun SettingsScreen(
     locationConsent: Boolean = false,
     emailPreferences: EmailPreferencesState = EmailPreferencesState(),
     analyticsConsent: Boolean = false,
-    personalization: Boolean = false,
-    personalizationError: String? = null,
+    personalization: PreferenceSwitch = PreferenceSwitch(),
     onToggleLocationConsent: (Boolean) -> Unit = {},
     onToggleWeeklyEmail: (Boolean) -> Unit = {},
     onRetryWeeklyEmail: () -> Unit = {},
     onToggleAccountEmail: (Boolean) -> Unit = {},
     onRetryAccountEmail: () -> Unit = {},
     onTogglePersonalization: (Boolean) -> Unit = {},
+    onRetryPersonalization: () -> Unit = {},
     onToggleAnalyticsConsent: (Boolean) -> Unit = {},
     /** Whether this backend can say what shapes For You (TasteSignalsState.showsLink). */
     showTasteSignals: Boolean = false,
@@ -265,14 +264,16 @@ fun SettingsScreen(
 
             // Both live on the account, so signed out there is nothing to set.
             if (isAuthenticated) {
-                EmailSwitchRow(
+                PreferenceSwitchRow(
+                    icon = Icons.Default.Email,
                     title = "Weekly picks email",
                     footer = "The Sunday email with this week's best events. Also controllable on the website.",
                     preference = emailPreferences.weekly,
                     onCheckedChange = onToggleWeeklyEmail,
                     onRetry = onRetryWeeklyEmail,
                 )
-                EmailSwitchRow(
+                PreferenceSwitchRow(
+                    icon = Icons.Default.Email,
                     title = "Account and activity emails",
                     footer = "Getting-started tips after you join, notes when you hit a milestone, and a nudge " +
                         "if you haven't visited in a while. Security and password emails always send. " +
@@ -287,15 +288,11 @@ fun SettingsScreen(
             // same one as on the web. It lives on the profile, so signed out
             // there is nothing to change and the row is not shown.
             if (isAuthenticated) {
-                SettingsToggleRow(
-                    icon = Icons.Default.AutoAwesome,
-                    title = "Personalized Suggestions",
-                    subtitle = "Rank For You from the events you swipe and save",
-                    checked = personalization,
+                PersonalizationRow(
+                    preference = personalization,
                     onCheckedChange = onTogglePersonalization,
+                    onRetry = onRetryPersonalization,
                 )
-
-                if (personalizationError != null) SettingsRowError(personalizationError)
 
                 if (showTasteSignals) {
                     SettingsRow(

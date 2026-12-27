@@ -9,12 +9,16 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
@@ -22,7 +26,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
@@ -64,48 +67,105 @@ class ProfileViewModelPersonalizationTest {
 
     private fun vm() = ProfileViewModel(authRepository, onboardingPreferences, consentService, analyticsService, mockk(), SecondFactorGate())
 
+    /** Signed in as user-1 with the switch read as [stored]. */
+    private fun TestScope.loaded(stored: Boolean): ProfileViewModel {
+        every { authRepository.currentUserId } returns "user-1"
+        coEvery { authRepository.isPersonalizationEnabled("user-1") } returns Result.success(stored)
+        return vm().also {
+            it.loadProfile()
+            advanceUntilIdle()
+        }
+    }
+
     @Test
-    fun `starts off, because the key is opt-in`() {
-        assertFalse(vm().personalization.value)
+    fun `starts unread, and can't be switched until it is read`() = runTest(testDispatcher) {
+        every { authRepository.currentUserId } returns "user-1"
+        val viewModel = vm()
+        assertEquals(PreferenceSwitch(), viewModel.personalization.value)
+        assertFalse(viewModel.personalization.value.canToggle)
+
+        viewModel.setPersonalization(true)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { authRepository.setPersonalizationEnabled(any(), any()) }
     }
 
     @Test
     fun `loading a profile seeds the switch from the server`() = runTest(testDispatcher) {
+        assertEquals(true, loaded(stored = true).personalization.value.enabled)
+        assertEquals(false, loaded(stored = false).personalization.value.enabled)
+    }
+
+    @Test
+    fun `a failed read isn't Off, writes nothing, and Retry reads it again`() = runTest(testDispatcher) {
         every { authRepository.currentUserId } returns "user-1"
-        coEvery { authRepository.isPersonalizationEnabled("user-1") } returns Result.success(true)
+        coEvery { authRepository.isPersonalizationEnabled("user-1") } returnsMany
+            listOf(Result.failure(IOException("offline")), Result.success(true))
 
         val viewModel = vm()
         viewModel.loadProfile()
         advanceUntilIdle()
+        assertEquals(PreferenceSwitch(enabled = null, loadFailed = true), viewModel.personalization.value)
 
-        assertTrue(viewModel.personalization.value)
+        viewModel.setPersonalization(true)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { authRepository.setPersonalizationEnabled(any(), any()) }
+
+        viewModel.loadPersonalization()
+        assertEquals(PreferenceSwitch(), viewModel.personalization.value)
+        advanceUntilIdle()
+        assertEquals(PreferenceSwitch(enabled = true), viewModel.personalization.value)
+    }
+
+    @Test
+    fun `a failed refresh keeps what was read`() = runTest(testDispatcher) {
+        val viewModel = loaded(stored = true)
+        coEvery { authRepository.isPersonalizationEnabled("user-1") } returns Result.failure(IOException("offline"))
+        viewModel.loadProfile()
+        advanceUntilIdle()
+        assertEquals(PreferenceSwitch(enabled = true), viewModel.personalization.value)
+    }
+
+    @Test
+    fun `the next account never sees the last one's value, even from a late answer`() = runTest(testDispatcher) {
+        val viewModel = loaded(stored = true)
+
+        // user-1's refresh is still out when user-2 signs in.
+        val late = CompletableDeferred<Result<Boolean>>()
+        coEvery { authRepository.isPersonalizationEnabled("user-1") } coAnswers { late.await() }
+        coEvery { authRepository.isPersonalizationEnabled("user-2") } returns Result.failure(IOException("offline"))
+        viewModel.loadProfile()
+        runCurrent()
+        every { authRepository.currentUserId } returns "user-2"
+        viewModel.loadProfile()
+        assertNull(viewModel.personalization.value.enabled)
+
+        late.complete(Result.success(true))
+        advanceUntilIdle()
+        assertEquals(PreferenceSwitch(loadFailed = true), viewModel.personalization.value)
     }
 
     @Test
     fun `turning it on writes through to the profile`() = runTest(testDispatcher) {
-        every { authRepository.currentUserId } returns "user-1"
-
-        val viewModel = vm()
+        val viewModel = loaded(stored = false)
         viewModel.setPersonalization(true)
+        assertEquals(PreferenceSwitch(enabled = true, isSaving = true), viewModel.personalization.value)
         advanceUntilIdle()
 
         coVerify { authRepository.setPersonalizationEnabled("user-1", true) }
-        assertTrue(viewModel.personalization.value)
-        assertNull(viewModel.personalizationError.value)
+        assertEquals(PreferenceSwitch(enabled = true), viewModel.personalization.value)
     }
 
     @Test
     fun `a failed write rolls the switch back and says so`() = runTest(testDispatcher) {
-        every { authRepository.currentUserId } returns "user-1"
         coEvery { authRepository.setPersonalizationEnabled(any(), any()) } returns
             Result.failure(IllegalStateException("offline"))
 
-        val viewModel = vm()
+        val viewModel = loaded(stored = false)
         viewModel.setPersonalization(true)
         advanceUntilIdle()
 
-        assertFalse(viewModel.personalization.value, "switch stayed on after the write failed")
-        assertNotNull(viewModel.personalizationError.value, "a silent failure on a consent control")
+        assertEquals(false, viewModel.personalization.value.enabled, "switch stayed on after the write failed")
+        assertNotNull(viewModel.personalization.value.error, "a silent failure on a consent control")
     }
 
     @Test
@@ -117,6 +177,6 @@ class ProfileViewModelPersonalizationTest {
         advanceUntilIdle()
 
         coVerify(exactly = 0) { authRepository.setPersonalizationEnabled(any(), any()) }
-        assertEquals(false, viewModel.personalization.value)
+        assertNull(viewModel.personalization.value.enabled)
     }
 }

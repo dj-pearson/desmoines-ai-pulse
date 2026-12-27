@@ -12,6 +12,7 @@ import com.desmoines.aipulse.util.AppLogger
 import com.desmoines.aipulse.util.AuthAction
 import com.desmoines.aipulse.util.AuthErrorMapper
 import com.desmoines.aipulse.util.ConsentService
+import com.desmoines.aipulse.util.FetchGeneration
 import com.desmoines.aipulse.util.OnboardingPreferences
 import com.desmoines.aipulse.util.SafeErrorText
 import com.desmoines.aipulse.util.SecondFactorGate
@@ -62,39 +63,47 @@ class ProfileViewModel @Inject constructor(
      * /profile?tab=settings, stored in communication_preferences and checked by
      * get_personalized_recommendations_v2.
      *
-     * Starts OFF, the opposite of email: this key is opt-in, and absence on the
-     * server means no personalization. The real value replaces it when the
-     * profile loads.
+     * Unread until the server answers, and still unread after a failed read:
+     * this is a consent, so "off" is only shown when the account says off.
      */
-    private val _personalization = MutableStateFlow(false)
-    val personalization: StateFlow<Boolean> = _personalization.asStateFlow()
+    private val _personalization = MutableStateFlow(PreferenceSwitch())
+    val personalization: StateFlow<PreferenceSwitch> = _personalization.asStateFlow()
 
-    private val _personalizationError = MutableStateFlow<String?>(null)
-    val personalizationError: StateFlow<String?> = _personalizationError.asStateFlow()
+    /** Superseded by a newer read, a write and an account change. */
+    private val personalizationReads = FetchGeneration()
 
     /**
      * Write the switch through and roll it back if the write fails, like the
-     * email toggle. Signed out there is no profile to write, so nothing
-     * changes.
+     * email switches. Nothing is written over a value that hasn't been read.
      */
     fun setPersonalization(enabled: Boolean) {
         val userId = authRepository.currentUserId ?: return
-        val previous = _personalization.value
-        _personalization.value = enabled
-        _personalizationError.value = null
+        val current = _personalization.value
+        if (userId != fieldsUserId || !current.canToggle || current.enabled == enabled) return
+        personalizationReads.bump()
+        _personalization.value = PreferenceSwitch(enabled = enabled, isSaving = true)
         viewModelScope.launch {
-            authRepository.setPersonalizationEnabled(userId, enabled).onFailure {
-                _personalization.value = previous
-                _personalizationError.value = "Could not save your suggestions preference. Check your connection and try again."
-            }
+            val result = authRepository.setPersonalizationEnabled(userId, enabled)
+            if (fieldsUserId != userId) return@launch
+            _personalization.value =
+                if (result.isSuccess) PreferenceSwitch(enabled = enabled)
+                else PreferenceSwitch(enabled = current.enabled, error = PERSONALIZATION_SAVE_FAILED_MESSAGE)
         }
     }
 
-    private fun refreshPersonalization(userId: String) {
+    /** Read the switch, or read it again after a failure. */
+    fun loadPersonalization() {
+        val userId = authRepository.currentUserId ?: return
+        if (userId != fieldsUserId || _personalization.value.isSaving) return
+        val token = personalizationReads.bump()
+        if (_personalization.value.enabled == null) _personalization.value = PreferenceSwitch()
         viewModelScope.launch {
-            authRepository.isPersonalizationEnabled(userId).onSuccess { enabled ->
-                _personalization.value = enabled
-            }
+            val result = authRepository.isPersonalizationEnabled(userId)
+            if (!personalizationReads.isCurrent(token)) return@launch
+            result
+                .onSuccess { _personalization.value = PreferenceSwitch(enabled = it) }
+                // A failed refresh leaves what was already read alone.
+                .onFailure { _personalization.update { if (it.enabled == null) it.copy(loadFailed = true) else it } }
         }
     }
 
@@ -213,7 +222,8 @@ class ProfileViewModel @Inject constructor(
         _saved.value = ProfileDraft()
         _email.value = ""
         _loadState.value = ProfileLoadState.Loading
-        _personalization.value = false
+        personalizationReads.bump()
+        _personalization.value = PreferenceSwitch()
         if (userId == null) sessionEmail = null
     }
 
@@ -222,7 +232,7 @@ class ProfileViewModel @Inject constructor(
         val userId = authRepository.currentUserId ?: return
         if (fieldsUserId != userId) resetFields(userId)
 
-        refreshPersonalization(userId)
+        loadPersonalization()
 
         // A refresh over a form that already loaded shows no spinner.
         if (_loadState.value == ProfileLoadState.Failed) _loadState.value = ProfileLoadState.Loading
@@ -523,6 +533,9 @@ class ProfileViewModel @Inject constructor(
     }
 
     companion object {
+        const val PERSONALIZATION_SAVE_FAILED_MESSAGE =
+            "Could not save your suggestions preference. Check your connection and try again."
+
         private const val DELETE_FUNCTION = "delete-user-account"
     }
 }

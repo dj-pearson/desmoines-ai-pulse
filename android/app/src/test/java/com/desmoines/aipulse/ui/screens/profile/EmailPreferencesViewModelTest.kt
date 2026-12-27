@@ -106,7 +106,7 @@ class EmailPreferencesViewModelTest {
 
         vm.loadWeekly()
         advanceUntilIdle()
-        assertEquals(EmailSwitch(enabled = true), vm.state.value.weekly)
+        assertEquals(PreferenceSwitch(enabled = true), vm.state.value.weekly)
     }
 
     @Test

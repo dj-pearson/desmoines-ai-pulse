@@ -53,7 +53,8 @@ class AccountScreensTest {
             DesMoinesInsiderTheme {
                 SettingsScreen(
                     isAuthenticated = true,
-                    emailPreferences = EmailPreferencesState(EmailSwitch(enabled = true), EmailSwitch(enabled = false)),
+                    emailPreferences = EmailPreferencesState(PreferenceSwitch(enabled = true), PreferenceSwitch(enabled = false)),
+                    personalization = PreferenceSwitch(enabled = false),
                     onToggleLocationConsent = { changes["Location Data"] = it },
                     onToggleWeeklyEmail = { changes["Weekly picks email"] = it },
                     onToggleAccountEmail = { changes["Account and activity emails"] = it },
@@ -86,12 +87,31 @@ class AccountScreensTest {
             DesMoinesInsiderTheme {
                 SettingsScreen(
                     isAuthenticated = true,
-                    emailPreferences = EmailPreferencesState(weekly = EmailSwitch(loadFailed = true)),
+                    emailPreferences = EmailPreferencesState(weekly = PreferenceSwitch(loadFailed = true)),
                     onRetryWeeklyEmail = { retried = true },
                 )
             }
         }
         switchNamed("Weekly picks email").assertDoesNotExist()
+        compose.onNodeWithText("Couldn't load").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Retry").performClick()
+        assertTrue(retried)
+    }
+
+    @Test
+    fun suggestionsThatCouldNotBeReadAreNotShownAsOff() {
+        var retried = false
+        compose.setContent {
+            DesMoinesInsiderTheme {
+                SettingsScreen(
+                    isAuthenticated = true,
+                    emailPreferences = EmailPreferencesState(PreferenceSwitch(enabled = true), PreferenceSwitch(enabled = true)),
+                    personalization = PreferenceSwitch(loadFailed = true),
+                    onRetryPersonalization = { retried = true },
+                )
+            }
+        }
+        switchNamed("Personalized Suggestions").assertDoesNotExist()
         compose.onNodeWithText("Couldn't load").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Retry").performClick()
         assertTrue(retried)

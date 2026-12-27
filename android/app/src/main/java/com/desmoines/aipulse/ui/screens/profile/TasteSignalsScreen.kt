@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,10 +43,10 @@ import com.desmoines.aipulse.util.InterestCatalog
 @Composable
 fun TasteSignalsScreen(
     state: TasteSignalsState,
-    personalization: Boolean,
-    personalizationError: String?,
+    personalization: PreferenceSwitch,
     interests: List<String>,
     onTogglePersonalization: (Boolean) -> Unit,
+    onRetryPersonalization: () -> Unit,
     onRemove: (TasteSignal) -> Unit,
     onClearAll: () -> Unit,
     onRetry: () -> Unit,
@@ -100,7 +99,8 @@ fun TasteSignalsScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            if (!personalization) {
+            // Only when it was read as off. Unread is not off.
+            if (personalization.enabled == false) {
                 item {
                     Text(
                         "Personalized Suggestions is off, so these aren't being used.",
@@ -110,14 +110,11 @@ fun TasteSignalsScreen(
                 }
             }
             item {
-                SettingsToggleRow(
-                    icon = Icons.Default.AutoAwesome,
-                    title = "Personalized Suggestions",
-                    subtitle = "Rank For You from the events you swipe and save",
-                    checked = personalization,
+                PersonalizationRow(
+                    preference = personalization,
                     onCheckedChange = onTogglePersonalization,
+                    onRetry = onRetryPersonalization,
                 )
-                personalizationError?.let { SettingsRowError(it) }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             }
 

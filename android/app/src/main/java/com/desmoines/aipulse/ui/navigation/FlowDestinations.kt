@@ -654,7 +654,6 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
         val tasteSignals by tasteSignalsViewModel.state.collectAsStateWithLifecycle()
         val analyticsConsent by profileViewModel.analyticsConsent.collectAsStateWithLifecycle()
         val personalization by profileViewModel.personalization.collectAsStateWithLifecycle()
-        val personalizationError by profileViewModel.personalizationError.collectAsStateWithLifecycle()
 
         SettingsScreen(
             isAuthenticated = isAuthenticated,
@@ -681,7 +680,6 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
             emailPreferences = emailPreferences,
             analyticsConsent = analyticsConsent,
             personalization = personalization,
-            personalizationError = personalizationError,
             onToggleLocationConsent = { profileViewModel.setLocationConsent(it) },
             onToggleWeeklyEmail = { emailPreferencesViewModel.setWeekly(it) },
             onRetryWeeklyEmail = { emailPreferencesViewModel.loadWeekly() },
@@ -691,6 +689,7 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
             onNavigateToTasteSignals = { navController.navigate(Route.TasteSignals.route) },
             onNavigateToAccountSecurity = { navController.navigate(Route.AccountSecurity.route) },
             onTogglePersonalization = { profileViewModel.setPersonalization(it) },
+            onRetryPersonalization = { profileViewModel.loadPersonalization() },
             onToggleAnalyticsConsent = { profileViewModel.setAnalyticsConsent(it) },
             onNavigateBack = { navController.popBackStack() },
             onNavigateToSubscription = {
@@ -750,7 +749,6 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
         val profileViewModel: ProfileViewModel = hiltViewModel(settingsEntry)
         val state by viewModel.state.collectAsStateWithLifecycle()
         val personalization by profileViewModel.personalization.collectAsStateWithLifecycle()
-        val personalizationError by profileViewModel.personalizationError.collectAsStateWithLifecycle()
         val profile by profileViewModel.profile.collectAsStateWithLifecycle()
         val isAuthenticated by profileViewModel.isAuthenticated.collectAsStateWithLifecycle()
 
@@ -763,9 +761,9 @@ internal fun NavGraphBuilder.addFlowDestinations(navController: NavHostControlle
         TasteSignalsScreen(
             state = state,
             personalization = personalization,
-            personalizationError = personalizationError,
             interests = InterestCatalog.normalize(profile?.interests),
             onTogglePersonalization = { profileViewModel.setPersonalization(it) },
+            onRetryPersonalization = { profileViewModel.loadPersonalization() },
             onRemove = { viewModel.remove(it) },
             onClearAll = { viewModel.clearAll() },
             onRetry = { viewModel.load() },

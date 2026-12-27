@@ -14,11 +14,11 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * One email switch. [enabled] is null until the stored value has been read, and
+ * One switch stored on the account. [enabled] is null until the stored value has been read, and
  * a failed read keeps it null: showing "off" for "couldn't tell" would say
  * someone had opted out when they had not.
  */
-data class EmailSwitch(
+data class PreferenceSwitch(
     val enabled: Boolean? = null,
     val loadFailed: Boolean = false,
     val isSaving: Boolean = false,
@@ -29,9 +29,9 @@ data class EmailSwitch(
 
 data class EmailPreferencesState(
     /** user_email_preferences.weekly_digest_enabled: the Sunday email. */
-    val weekly: EmailSwitch = EmailSwitch(),
+    val weekly: PreferenceSwitch = PreferenceSwitch(),
     /** communication_preferences.email_notifications: everything else that isn't about security. */
-    val account: EmailSwitch = EmailSwitch(),
+    val account: PreferenceSwitch = PreferenceSwitch(),
 )
 
 /**
@@ -90,18 +90,18 @@ class EmailPreferencesViewModel @Inject constructor(
         save(enabled, _state.value.account, ::updateAccount, authRepository::setEmailMarketingAllowed)
 
     private fun load(
-        update: ((EmailSwitch) -> EmailSwitch) -> Unit,
+        update: ((PreferenceSwitch) -> PreferenceSwitch) -> Unit,
         read: suspend (String) -> Result<Boolean>,
     ) {
         val id = userId ?: return
-        update { EmailSwitch() }
+        update { PreferenceSwitch() }
         viewModelScope.launch {
             val result = read(id)
             if (id != userId) return@launch
             update {
                 result.fold(
-                    onSuccess = { EmailSwitch(enabled = it) },
-                    onFailure = { EmailSwitch(loadFailed = true) },
+                    onSuccess = { PreferenceSwitch(enabled = it) },
+                    onFailure = { PreferenceSwitch(loadFailed = true) },
                 )
             }
         }
@@ -110,8 +110,8 @@ class EmailPreferencesViewModel @Inject constructor(
     /** Move at once, then put it back with a reason if the write fails. */
     private fun save(
         enabled: Boolean,
-        current: EmailSwitch,
-        update: ((EmailSwitch) -> EmailSwitch) -> Unit,
+        current: PreferenceSwitch,
+        update: ((PreferenceSwitch) -> PreferenceSwitch) -> Unit,
         write: suspend (String, Boolean) -> Result<Unit>,
     ) {
         val id = userId ?: return
@@ -127,10 +127,10 @@ class EmailPreferencesViewModel @Inject constructor(
         }
     }
 
-    private fun updateWeekly(change: (EmailSwitch) -> EmailSwitch) =
+    private fun updateWeekly(change: (PreferenceSwitch) -> PreferenceSwitch) =
         _state.update { it.copy(weekly = change(it.weekly)) }
 
-    private fun updateAccount(change: (EmailSwitch) -> EmailSwitch) =
+    private fun updateAccount(change: (PreferenceSwitch) -> PreferenceSwitch) =
         _state.update { it.copy(account = change(it.account)) }
 
     companion object {
