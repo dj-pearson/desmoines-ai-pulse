@@ -14442,6 +14442,16 @@ export type Database = {
       is_admin_or_sales: { Args: never; Returns: boolean }
       is_email_domain_blocked: { Args: { p_email: string }; Returns: boolean }
       is_ip_blocked: { Args: { p_ip_address: string }; Returns: boolean }
+      list_my_sessions: {
+        Args: never
+        Returns: {
+          is_current: boolean
+          last_active_at: string
+          session_id: string
+          signed_in_at: string
+          user_agent: string | null
+        }[]
+      }
       list_unclaimed_listings_by_views: {
         Args: { p_days?: number; p_limit?: number; p_listing_type?: string }
         Returns: {
@@ -14653,6 +14663,7 @@ export type Database = {
         }[]
       }
       report_review: { Args: { p_rating_id: string }; Returns: undefined }
+      revoke_my_session: { Args: { p_session_id: string }; Returns: boolean }
       restaurants_within_radius: {
         Args: {
           center_lat: number
