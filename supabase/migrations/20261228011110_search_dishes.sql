@@ -10,6 +10,8 @@
 -- lowest price), how many items on that menu match, and when the menu was
 -- captured. restaurant_data is the list projection get_rotated_restaurants
 -- returns (20261017000059), so a card or an hours line can be drawn from it.
+-- Without ai_writeup, several paragraphs a row that no dish list prints: a
+-- search for chicken can return 200 rows to a phone.
 --
 -- WHOLE WORDS, STEMMED. plainto_tsquery over each field on its own: 'tacos'
 -- finds "Fish Taco", 'pho' does not find "Phony", and every word has to be in
@@ -92,11 +94,12 @@ AS $$
   )
   SELECT
     b.restaurant_id,
-    -- The deny-list of get_rotated_restaurants (20261017000059).
+    -- The deny-list of get_rotated_restaurants (20261017000059), and ai_writeup.
     (to_jsonb(r)
       - 'seo_title' - 'seo_description' - 'seo_keywords' - 'seo_h1'
       - 'geo_summary' - 'geo_key_facts' - 'geo_faq'
       - 'search_vector' - 'geom' - 'writeup_prompt_used'
+      - 'ai_writeup'
     ) AS restaurant_data,
     b.item_name,
     b.section_name,

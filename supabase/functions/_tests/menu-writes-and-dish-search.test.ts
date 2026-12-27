@@ -35,7 +35,7 @@ async function db({ apply = [POLICIES, DISHES] } = {}): Promise<PGlite> {
     GRANT SELECT ON auth.current TO anon, authenticated;
     CREATE TABLE public.restaurants (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, slug text UNIQUE, status text, business_status text,
-      is_merged boolean NOT NULL DEFAULT false, popularity_score numeric, seo_title text, search_vector tsvector
+      is_merged boolean NOT NULL DEFAULT false, popularity_score numeric, seo_title text, ai_writeup text, search_vector tsvector
     );
   `);
   await pg.exec(await migration("20260317000001_create_restaurant_menus.sql"));
@@ -125,7 +125,9 @@ Deno.test("one row per place: a name match before a section or description one, 
   assert.deepEqual(rows.map((r) => r.slug), ["by-name", "by-section", "by-description"]);
   assert.equal(rows[0].item_name, "Pho ga");
   assert.equal(Number(rows[0].match_count), 2);
-  assert.ok(!("seo_title" in rows[0].data) && !("search_vector" in rows[0].data), "the list projection leaks a column");
+  for (const column of ["seo_title", "search_vector", "ai_writeup"]) {
+    assert.ok(!(column in rows[0].data), `the list projection leaks ${column}`);
+  }
 });
 
 Deno.test("a menu past 180 days keeps its date and loses its price", async () => {

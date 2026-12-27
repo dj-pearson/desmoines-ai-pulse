@@ -36,6 +36,11 @@ final class RestaurantHoursTrustTests: XCTestCase {
             "Hours from Google, checked Nov 2, 2026"
         )
         XCTAssertEqual(
+            HoursTrust.trustLine(hours: hours, at: checked.addingTimeInterval(30 * 86_400 + 3_600)),
+            "Hours from Google, checked Nov 2, 2026",
+            "the thirtieth day is still inside the limit"
+        )
+        XCTAssertEqual(
             HoursTrust.trustLine(hours: hours, at: checked.addingTimeInterval(31 * 86_400)),
             "Hours last checked Nov 2, 2026, call ahead"
         )

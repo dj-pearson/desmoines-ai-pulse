@@ -23,7 +23,10 @@ interface RestaurantsRepository {
     /** The saved copy of this page at any age, without touching the network. */
     suspend fun cachedRestaurants(query: RestaurantsQuery): RestaurantsResponse?
 
-    /** Fetch a single restaurant's full row by ID or slug. */
+    /**
+     * Fetch a single restaurant's full row by ID or slug. A failure is returned
+     * as one, so the page can say that [cachedRestaurant] is a saved copy.
+     */
     suspend fun fetchRestaurant(id: String): Result<Restaurant>
 
     /**
@@ -47,8 +50,10 @@ interface RestaurantsRepository {
     /** Fetch available cuisine types for filter UI. */
     suspend fun fetchAvailableCuisines(): Result<List<String>>
 
-    /** Restaurants with a dish on a captured menu, or null while the server has no such search. Never cached. */
-    suspend fun searchDishes(query: String, limit: Int = 20): Result<List<DishMatch>?>
+    /** Restaurants with a dish on a captured menu, or null while the server has no such search. Never cached.
+     * The default is all the server returns: areas are applied on the device, so a short metro-wide list
+     * would say nobody in Ankeny serves it when somebody does. */
+    suspend fun searchDishes(query: String, limit: Int = 200): Result<List<DishMatch>?>
 
     /**
      * Sends a "this place has closed" report. Fails with

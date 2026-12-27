@@ -2,6 +2,7 @@ package com.desmoines.aipulse.data.model
 
 import android.net.Uri
 import androidx.compose.runtime.Immutable
+import com.desmoines.aipulse.util.EventSlug
 import com.desmoines.aipulse.util.SafeLinkLauncher
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -26,8 +27,12 @@ data class Restaurant(
     val description: String? = null,
     val phone: String? = null,
     val website: String? = null,
+    /** Who wrote [description]: google, restaurant, editor or ai. Null when it was never recorded. */
+    @SerialName("description_source") val descriptionSource: String? = null,
     @SerialName("image_url") val imageUrl: String? = null,
     @SerialName("is_featured") val isFeatured: Boolean? = null,
+    @SerialName("is_sponsored") val isSponsored: Boolean? = null,
+    @SerialName("sponsored_until") val sponsoredUntil: String? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,
     @SerialName("popularity_score") val popularityScore: Double? = null,
@@ -107,6 +112,13 @@ data class Restaurant(
 
     // region Computed Properties
 
+    /** A paid placement that has not run out, the rule iOS and the web use. An unreadable end date counts as active. */
+    fun isActivelySponsored(at: Instant): Boolean {
+        if (isSponsored != true) return false
+        val until = sponsoredUntil?.let(EventSlug::parseInstant) ?: return true
+        return until.isAfter(at)
+    }
+
     val coordinate: LatLng?
         get() {
             val lat = latitude ?: return null
@@ -179,6 +191,7 @@ data class Restaurant(
 
     /** One spoken label for a list card: name, cuisine, price, rating, status, city. */
     fun cardSpokenLabel(at: Instant): String = listOfNotNull(
+        "Sponsored".takeIf { isActivelySponsored(at) },
         name,
         cuisine?.takeIf { it.isNotBlank() },
         spokenPrice,

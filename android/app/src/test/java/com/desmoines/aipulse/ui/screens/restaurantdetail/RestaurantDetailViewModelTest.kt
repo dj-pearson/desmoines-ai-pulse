@@ -102,6 +102,30 @@ class RestaurantDetailViewModelTest {
     }
 
     @Test
+    fun `a request that fails while connected shows the saved copy as one, and retry finishes it`() = runTest(dispatcher) {
+        coEvery { repository.cachedRestaurant("r1") } returns narrow
+        coEvery { repository.fetchRestaurant("r1") } returns Result.failure(IOException("timeout")) andThen
+            Result.success(full)
+        val vm = vm()
+        vm.loadRestaurant("r1")
+        advanceUntilIdle()
+        assertEquals(DetailLoadState.Loaded(narrow, isSavedCopy = true), vm.state.value)
+        vm.retry()
+        advanceUntilIdle()
+        assertEquals(DetailLoadState.Loaded(full), vm.state.value)
+    }
+
+    @Test
+    fun `a missing row is missing even when a copy is saved`() = runTest(dispatcher) {
+        coEvery { repository.cachedRestaurant("gone") } returns narrow
+        coEvery { repository.fetchRestaurant("gone") } returns Result.failure(EntityNotFoundException("gone"))
+        val vm = vm()
+        vm.loadRestaurant("gone")
+        advanceUntilIdle()
+        assertEquals(DetailLoadState.NotFound, vm.state.value)
+    }
+
+    @Test
     fun `a report says what happened and never that the listing changed`() = runTest(dispatcher) {
         coEvery { repository.fetchRestaurant("r1") } returns Result.success(full)
         coEvery { repository.reportClosed("r1", any()) } returns Result.failure(IOException()) andThen

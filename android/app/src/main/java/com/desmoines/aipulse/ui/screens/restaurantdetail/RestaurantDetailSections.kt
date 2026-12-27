@@ -59,6 +59,8 @@ import com.desmoines.aipulse.data.model.LocalDiningGuide
 import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.RestaurantLifecycle
 import com.desmoines.aipulse.data.model.RestaurantStatusText
+import com.desmoines.aipulse.data.model.aboutSource
+import com.desmoines.aipulse.data.model.aboutText
 import com.desmoines.aipulse.data.model.currentWriteup
 import com.desmoines.aipulse.data.model.lifecycle
 import com.desmoines.aipulse.data.model.lifecycleLabel
@@ -175,6 +177,7 @@ internal fun RestaurantFacts(
     restaurant: Restaurant,
     closed: Boolean,
     distanceText: String?,
+    now: Instant,
     actions: RestaurantDetailActions,
 ) {
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -212,9 +215,11 @@ internal fun RestaurantFacts(
                 }
             }
         }
-        if (restaurant.isFeatured == true) {
+        // A paid placement is named as one; a sponsorship also sets is_featured.
+        val sponsored = restaurant.isActivelySponsored(now)
+        if (sponsored || restaurant.isFeatured == true) {
             Text(
-                "Featured",
+                if (sponsored) "Sponsored" else "Featured",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -322,8 +327,14 @@ private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun RestaurantAbout(restaurant: Restaurant, now: Instant) {
-    restaurant.description?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
-        TextSection { SectionTitle("About"); BodyText(text) }
+    restaurant.aboutText()?.let { text ->
+        TextSection {
+            SectionTitle("About")
+            restaurant.aboutSource?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            BodyText(text)
+        }
     }
     restaurant.currentWriteup(now)?.let { text ->
         TextSection { SectionTitle("Our writeup"); BodyText(text); AiAssistedLabel() }

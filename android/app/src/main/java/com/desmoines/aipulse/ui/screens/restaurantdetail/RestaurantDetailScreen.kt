@@ -24,6 +24,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -147,10 +148,13 @@ fun RestaurantDetailScreen(
             RestaurantDetailHeader(restaurant = restaurant, onImageTap = { showImageViewer = true })
             RestaurantLifecycleBanner(restaurant, now)
             if (state is DetailLoadState.Loaded && state.isSavedCopy) {
-                DetailNotice("You're offline. This is a saved copy and may be missing details.")
+                DetailNotice("We couldn't load the latest. This is a saved copy and may be missing details.")
+                TextButton(onClick = actions.onRetry, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text("Retry", color = MaterialTheme.colorScheme.onSurface)
+                }
             }
             RestaurantActionButtons(restaurant, closed, actions)
-            RestaurantFacts(restaurant, closed, distanceText, actions)
+            RestaurantFacts(restaurant, closed, distanceText, now, actions)
             if (!closed) RestaurantHoursSection(restaurant, now, isComplete)
             RestaurantAbout(restaurant, now)
             LocalDiningGuideSection(restaurant, now)

@@ -78,9 +78,10 @@ struct DishMatch: Identifiable, Decodable {
     // MARK: - What the section shows
 
     static let maxShown = 5
-    /// Asked for more than shown, so the area filter and the open-first order
-    /// have something to choose from.
-    static let fetchLimit = 40
+    /// All the function will return. Areas and open-first are applied here on
+    /// the device, so a short list of the metro's most popular places would
+    /// answer "nobody in Ankeny" when somebody does.
+    static let fetchLimit = 200
 
     /// The rows to show: not shut, in the selected areas, open now first, the
     /// server's order kept within each band.

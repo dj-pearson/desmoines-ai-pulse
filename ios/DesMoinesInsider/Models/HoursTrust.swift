@@ -34,7 +34,8 @@ enum HoursTrust {
             return "Hours from the owner, updated \(dayText(set))"
         }
         guard source.hasPrefix("google"), let checked = DateParser.parse(hours.fetchedAt) else { return nil }
-        let age = date.timeIntervalSince(checked) / 86_400
+        // Whole days, as the web counts them (src/lib/hoursTrust.ts).
+        let age = (date.timeIntervalSince(checked) / 86_400).rounded(.down)
         return age <= Double(freshDays)
             ? "Hours from Google, checked \(dayText(checked))"
             : "Hours last checked \(dayText(checked)), call ahead"

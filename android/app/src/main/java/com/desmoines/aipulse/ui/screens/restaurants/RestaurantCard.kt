@@ -106,6 +106,7 @@ fun RestaurantCard(
 @Composable
 private fun RestaurantCardText(restaurant: Restaurant, now: Instant, modifier: Modifier = Modifier) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (restaurant.isActivelySponsored(now)) CardLine("Sponsored")
         Text(
             text = restaurant.name,
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),

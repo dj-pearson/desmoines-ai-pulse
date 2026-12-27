@@ -6,7 +6,6 @@ import com.desmoines.aipulse.data.local.CachedRestaurantsPage
 import com.desmoines.aipulse.data.model.DishMatch
 import com.desmoines.aipulse.data.model.Restaurant
 import com.desmoines.aipulse.data.model.RestaurantSortOption
-import com.desmoines.aipulse.data.remote.EntityNotFoundException
 import com.desmoines.aipulse.data.remote.RestaurantQueryBuilder
 import com.desmoines.aipulse.data.remote.RestaurantsQuery
 import com.desmoines.aipulse.data.remote.RestaurantsRemoteDataSource
@@ -68,12 +67,7 @@ class RestaurantsRepositoryImpl @Inject constructor(
             remoteDataSource.fetchRestaurant(id).also { restaurant ->
                 cacheManager.cacheRestaurants(cacheKey, listOf(restaurant))
             }
-        }.recoverCatching { error ->
-            // No such row is an answer from the server, not a failure to reach it.
-            if (error is EntityNotFoundException) throw error
-            AppLogger.network.error("fetchRestaurant($id) failed, trying saved copies: ${error.message}", error)
-            cachedRestaurant(id) ?: throw error
-        }
+        }.onFailure { error -> AppLogger.network.error("fetchRestaurant($id) failed: ${error.message}", error) }
     }
 
     override suspend fun cachedRestaurant(id: String): Restaurant? =

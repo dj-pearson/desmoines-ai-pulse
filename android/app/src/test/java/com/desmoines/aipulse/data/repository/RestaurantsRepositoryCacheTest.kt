@@ -98,14 +98,15 @@ class RestaurantsRepositoryCacheTest {
     }
 
     @Test
-    fun `an expired full copy is used only once the network has failed`() = runTest {
+    fun `an expired full copy is never passed off as the server's answer`() = runTest {
         val newer = full.copy(phone = "515-555-0199")
         coEvery { remote.fetchRestaurant(id) } returns full andThen newer andThenThrows IOException("offline")
         repository.fetchRestaurant(id)
         cache.expireAll()
         assertEquals("515-555-0199", repository.fetchRestaurant(id).getOrThrow().phone)
         cache.expireAll()
-        assertEquals("515-555-0199", repository.fetchRestaurant(id).getOrThrow().phone)
+        assertTrue(repository.fetchRestaurant(id).exceptionOrNull() is IOException)
+        assertEquals("515-555-0199", repository.cachedRestaurant(id)?.phone)
     }
 
     @Test
@@ -113,7 +114,8 @@ class RestaurantsRepositoryCacheTest {
         coEvery { remote.fetchRestaurant(id) } returns full
         coEvery { remote.fetchRestaurant("harbinger") } throws IOException("offline")
         repository.fetchRestaurant(id)
-        assertEquals(full, repository.fetchRestaurant("harbinger").getOrThrow())
+        assertTrue(repository.fetchRestaurant("harbinger").isFailure)
+        assertEquals(full, repository.cachedRestaurant("harbinger"))
         assertNull(repository.cachedRestaurant("harb"))
     }
 

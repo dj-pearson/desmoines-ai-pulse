@@ -104,8 +104,15 @@ class RestaurantDetailViewModel @Inject constructor(
                     refreshFavoriteState(it.id)
                 }
                 .onFailure { error ->
-                    _state.value =
-                        if (error is EntityNotFoundException) DetailLoadState.NotFound else DetailLoadState.Failed
+                    // No such row is an answer from the server. Anything else (no
+                    // signal, a timeout, a 500) falls back to the saved copy, labelled.
+                    _state.value = when {
+                        error is EntityNotFoundException -> DetailLoadState.NotFound
+                        else -> restaurantsRepository.cachedRestaurant(id)
+                            ?.let { DetailLoadState.Loaded(it, isSavedCopy = true) }
+                            ?: DetailLoadState.Failed
+                    }
+                    restaurant?.let { refreshFavoriteState(it.id) }
                 }
         }
     }

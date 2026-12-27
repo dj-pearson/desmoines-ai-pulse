@@ -153,6 +153,25 @@ class RestaurantTruthTest {
         assertNull(good.copy(businessStatus = "CLOSED_TEMPORARILY").currentWriteup(noon))
     }
 
+    @Test
+    fun `about names its source, and a closed place shows no AI description`() {
+        val ai = place.copy(description = " Noodles. ", descriptionSource = "ai")
+        assertEquals("Noodles.", ai.aboutText())
+        assertEquals("AI-assisted", ai.aboutSource)
+        assertNull(ai.copy(status = "closed").aboutText())
+        assertEquals("Noodles.", ai.copy(status = "closed", descriptionSource = "google").aboutText())
+        assertNull(ai.copy(descriptionSource = null).aboutSource)
+    }
+
+    @Test
+    fun `a paid placement is spoken as one until it runs out`() {
+        val paid = place.copy(isSponsored = true, sponsoredUntil = noon.plusSeconds(60).toString())
+        assertTrue(paid.cardSpokenLabel(noon).startsWith("Sponsored, "))
+        assertTrue(place.copy(isSponsored = true).isActivelySponsored(noon))
+        assertFalse(paid.isActivelySponsored(noon.plusSeconds(61)))
+        assertFalse(place.copy(isSponsored = false).isActivelySponsored(noon))
+    }
+
     // endregion
 
     // region Area

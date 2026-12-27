@@ -110,7 +110,7 @@ object EventSlug {
         (candidate.eventStartUtc ?: candidate.date)?.let { parseInstant(it) }
 
     /** "2026-10-03T00:00:00+00:00", "...Z" and PostgREST's "2026-10-03 00:00:00+00". */
-    private fun parseInstant(raw: String): Instant? {
+    internal fun parseInstant(raw: String): Instant? {
         var s = raw.trim().replaceFirst(' ', 'T')
         if (SHORT_OFFSET.containsMatchIn(s) && s.contains('T')) s += ":00"
         return try {

@@ -27,7 +27,7 @@ sealed interface DetailLoadState<out T> {
     /** [preview] is a saved copy to show meanwhile. It may lack fields, so nothing may say they are missing. */
     data class Loading<T>(val preview: T? = null) : DetailLoadState<T>
 
-    /** [isSavedCopy] when the network was down and this came off the device. */
+    /** [isSavedCopy] when the server didn't answer and this came off the device. */
     data class Loaded<T>(val item: T, val isSavedCopy: Boolean = false) : DetailLoadState<T>
 
     data object NotFound : DetailLoadState<Nothing>
