@@ -24,7 +24,40 @@ final class ProfileViewModel {
     }
     private(set) var savedSnapshot = Snapshot()
 
-    var isDirty: Bool { currentSnapshot != savedSnapshot }
+    /// Whose details the form holds. nil means nobody's: the profile has not
+    /// loaded (or failed to), so there is nothing to compare an edit with and
+    /// Save stays off.
+    private(set) var loadedUserId: String?
+
+    var isDirty: Bool { !pendingChanges.isEmpty }
+
+    /// The form belongs to the signed-in account and can be edited.
+    var canEdit: Bool { loadedUserId != nil && UserID.same(loadedUserId, auth.signedInUserId) }
+    var canSave: Bool { canEdit && isDirty && !isSaving }
+    var didFailToLoad: Bool { auth.profileLoadState == .failed && auth.currentProfile == nil }
+    var isLoadingProfile: Bool { auth.profileLoadState == .loading && auth.currentProfile == nil }
+
+    /// Only what differs from the last load, so a save cannot touch a column
+    /// the user did not.
+    var pendingChanges: ProfilePatch {
+        Self.changes(from: savedSnapshot, to: currentSnapshot)
+    }
+
+    static func changes(from saved: Snapshot, to edited: Snapshot) -> ProfilePatch {
+        func change(_ old: String, _ new: String) -> String?? {
+            let value = nilIfBlank(new)
+            return value == nilIfBlank(old) ? nil : .some(value)
+        }
+        return ProfilePatch(
+            firstName: change(saved.firstName, edited.firstName),
+            lastName: change(saved.lastName, edited.lastName),
+            phone: change(saved.phone, edited.phone),
+            location: change(saved.location, edited.location),
+            interests: saved.interests == edited.interests
+                ? nil
+                : InterestCatalog.normalize(Array(edited.interests)).sorted()
+        )
+    }
 
     private var currentSnapshot: Snapshot {
         Snapshot(
@@ -66,30 +99,66 @@ final class ProfileViewModel {
     /// could not cancel (IOS-DD-ACCOUNT-08). The view shows it once.
     var postDeletionNotice: String?
 
-    private let auth = AuthService.shared
+    private let auth: ProfileProviding
+
+    init(auth: ProfileProviding = AuthService.shared) {
+        self.auth = auth
+    }
 
     var isAuthenticated: Bool { auth.isAuthenticated }
     var profile: UserProfile? { auth.currentProfile }
-    var displayName: String { profile?.displayName ?? "Guest" }
+    var loadState: ProfileLoadState { auth.profileLoadState }
+    /// Signed in without a loaded profile is not a guest.
+    var displayName: String { profile?.displayName ?? (isAuthenticated ? "Your profile" : "Guest") }
     var initials: String { profile?.initials ?? "?" }
 
     // MARK: - Load Profile Data
 
-    /// Loads the form from the current profile. With no profile (signed out,
-    /// or the next account's fetch has not landed) the form is EMPTIED: it
-    /// used to keep the previous account's name and phone, and a Save would
-    /// write them onto the new account (IOS-DD-ACCOUNT-09).
-    func loadProfile() {
-        guard let profile = auth.currentProfile else {
-            firstName = ""
-            lastName = ""
-            email = ""
-            phone = ""
-            location = ""
-            selectedInterests = []
-            savedSnapshot = currentSnapshot
+    /// Brings the form in line with the account. Called when the screen
+    /// appears and whenever the account, its profile or the load state
+    /// changes, in any order:
+    /// - signed out: emptied, so the next account never sees these values
+    /// - another account's profile: replaces the form
+    /// - the same account's profile again: taken only when nothing is being
+    ///   edited, so leaving the screen and coming back keeps unsaved edits
+    /// - no profile because the fetch failed: the form is left alone
+    func sync() {
+        guard let userId = auth.signedInUserId else {
+            clearForm()
             return
         }
+        if loadedUserId != nil, !UserID.same(loadedUserId, userId) {
+            clearForm()
+        }
+        if let profile = auth.currentProfile, UserID.same(profile.userId, userId) {
+            if loadedUserId == nil || !isDirty {
+                fill(from: profile)
+                loadedUserId = userId
+            }
+        } else if auth.profileLoadState == .missing, loadedUserId == nil {
+            // No row yet: an empty form is the truth, and saving creates it.
+            clearForm()
+            loadedUserId = userId
+        }
+    }
+
+    func retryLoad() async {
+        await auth.reloadProfile()
+        sync()
+    }
+
+    private func clearForm() {
+        firstName = ""
+        lastName = ""
+        email = ""
+        phone = ""
+        location = ""
+        selectedInterests = []
+        savedSnapshot = currentSnapshot
+        loadedUserId = nil
+    }
+
+    private func fill(from profile: UserProfile) {
         firstName = profile.firstName ?? ""
         lastName = profile.lastName ?? ""
         email = profile.email ?? ""
@@ -97,15 +166,6 @@ final class ProfileViewModel {
         location = profile.location ?? ""
         selectedInterests = Set(InterestCatalog.normalize(profile.interests))
         savedSnapshot = currentSnapshot
-    }
-
-    /// The same account's profile was refetched (e.g. the sign-in copy of
-    /// onboarding interests landed after the form loaded). Reload only when
-    /// the user has no unsaved edits: a Save from a stale form would write
-    /// the old, empty interests back over the synced ones.
-    func profileRefreshed() {
-        guard !isDirty else { return }
-        loadProfile()
     }
 
     func toggleInterest(_ id: String) {
@@ -119,20 +179,16 @@ final class ProfileViewModel {
     // MARK: - Save Profile
 
     func saveProfile() async {
+        guard canSave else { return }
+        let changes = pendingChanges
         isSaving = true
         errorMessage = nil
 
         do {
-            // Empty fields go as null now, so clearing a field clears it on
-            // the server (ProfileUpdate encodes every key).
-            try await auth.updateProfile(
-                firstName: Self.nilIfBlank(firstName),
-                lastName: Self.nilIfBlank(lastName),
-                phone: Self.nilIfBlank(phone),
-                location: Self.nilIfBlank(location),
-                interests: InterestCatalog.normalize(Array(selectedInterests)).sorted()
-            )
-            loadProfile()
+            try await auth.saveProfile(changes)
+            if let profile = auth.currentProfile, UserID.same(profile.userId, loadedUserId) {
+                fill(from: profile)
+            }
             toast = .success("Profile saved")
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {

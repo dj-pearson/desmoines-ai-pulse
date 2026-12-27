@@ -34,11 +34,11 @@ struct ProfileView: View {
                 Text(viewModel.postDeletionNotice ?? "")
             }
         }
-        // The view model outlives a sign-out, so the form is reloaded (and
+        // The view model outlives a sign-out, so the form is synced (and
         // emptied) whenever the account changes, as FavoritesViewModel.clear()
         // does for Saved (IOS-DD-ACCOUNT-09).
         .onChange(of: viewModel.isAuthenticated) { _, _ in
-            viewModel.loadProfile()
+            viewModel.sync()
         }
     }
 
@@ -88,6 +88,33 @@ struct ProfileView: View {
                     .listRowBackground(Color.clear)
             }
 
+            if viewModel.didFailToLoad {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("Couldn't load your profile", systemImage: "exclamationmark.triangle")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Check your connection. Editing is off until it loads, so nothing you've saved is overwritten.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Button("Try Again") {
+                            Task { await viewModel.retryLoad() }
+                        }
+                        .buttonStyle(.borderless)
+                        .minHitTarget()
+                    }
+                    .padding(.vertical, 4)
+                }
+            } else if viewModel.isLoadingProfile {
+                Section {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Loading your profile...")
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+
             // Interests first: they are what For You is ranked by, so they are
             // the part of the profile worth filling in (IOS-DD-ACCOUNT-09).
             // Ids from InterestCatalog, plus a chip for any id this build does
@@ -102,6 +129,7 @@ struct ProfileView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .disabled(!viewModel.canEdit || viewModel.isSaving)
             } header: {
                 Text("Interests")
             } footer: {
@@ -116,6 +144,7 @@ struct ProfileView: View {
                     .keyboardType(.phonePad)
                 TextField("Location", text: $viewModel.location)
             }
+            .disabled(!viewModel.canEdit || viewModel.isSaving)
 
             // Save
             Section {
@@ -132,7 +161,7 @@ struct ProfileView: View {
                 .buttonStyle(.brandPrimary)
                 .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
                 .listRowBackground(Color.clear)
-                .disabled(viewModel.isSaving || !viewModel.isDirty)
+                .disabled(!viewModel.canSave)
             }
 
             // For Businesses — advertiser-acquisition funnel (IOS-ADS-016).
@@ -230,17 +259,20 @@ struct ProfileView: View {
             Text(viewModel.errorMessage ?? "")
         }
         .task {
-            viewModel.loadProfile()
+            viewModel.sync()
         }
         .onChange(of: viewModel.profile?.userId) { _, _ in
-            viewModel.loadProfile()
+            viewModel.sync()
+        }
+        .onChange(of: viewModel.loadState) { _, _ in
+            viewModel.sync()
         }
         // Same account, new interests: the onboarding-interest sync at
         // sign-in refetches after the form has already loaded. Keyed on the
         // interests, not updated_at, because profiles has no updated_at
         // trigger.
         .onChange(of: viewModel.profile?.interests) { _, _ in
-            viewModel.profileRefreshed()
+            viewModel.sync()
         }
     }
 

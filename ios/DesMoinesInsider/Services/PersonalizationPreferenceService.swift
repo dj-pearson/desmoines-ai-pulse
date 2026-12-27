@@ -14,7 +14,7 @@ import Supabase
 /// event_recommendations, ...) and PostgREST replaces a jsonb column whole, so
 /// a write reads the bag first and sets this one key. If that read fails the
 /// write is refused: writing a bag we could not read would erase the other
-/// keys. ProfileUpdate leaves the column out on purpose for the same reason.
+/// keys. ProfilePatch leaves the column out on purpose for the same reason.
 @MainActor
 @Observable
 final class PersonalizationPreferenceService {

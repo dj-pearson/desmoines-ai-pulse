@@ -29,6 +29,11 @@ final class AuthService {
 
     private(set) var currentUser: User?
     private(set) var currentProfile: UserProfile?
+    /// Tells "no row" from "couldn't fetch it"; see ProfileLoadState.
+    private(set) var profileLoadState: ProfileLoadState = .idle
+    /// Bumped by every save, so a fetch that was already in flight cannot put
+    /// the row from before the save back.
+    @ObservationIgnored private var profileRevision = 0
     private(set) var isAuthenticated = false
     private(set) var isAdmin = false
     private(set) var isLoading = true
@@ -93,7 +98,7 @@ final class AuthService {
         guard let supabase else { return false }
         do {
             let session = try await supabase.auth.refreshSession()
-            currentUser = session.user
+            setCurrentUser(session.user)
             isAuthenticated = true
         } catch {
             // Keep the existing session on failure (offline / transient).
@@ -145,7 +150,7 @@ final class AuthService {
                         self.isLoading = false
                         continue
                     }
-                    self.currentUser = session?.user
+                    self.setCurrentUser(session?.user)
                     self.isAuthenticated = session?.user != nil
                     if event == .passwordRecovery {
                         // Implicit-flow recovery links say so. PKCE links arrive
@@ -203,8 +208,7 @@ final class AuthService {
                         }
                     }
                 case .signedOut:
-                    self.currentUser = nil
-                    self.currentProfile = nil
+                    self.setCurrentUser(nil)
                     self.isAuthenticated = false
                     self.isAdmin = false
                     SessionTimeoutService.shared.stopTracking()
@@ -232,7 +236,7 @@ final class AuthService {
             email: email,
             password: password
         )
-        currentUser = session.user
+        setCurrentUser(session.user)
         isAuthenticated = true
         // Signing in with a password proves the user knows it, so a recovery
         // flag left by a link that never completed must not route them to
@@ -289,7 +293,7 @@ final class AuthService {
             data: data
         )
         guard let session = response.session else { return .checkInbox }
-        currentUser = session.user
+        setCurrentUser(session.user)
         isAuthenticated = true
         return .signedIn
     }
@@ -309,8 +313,7 @@ final class AuthService {
         // Otherwise a user who hits "Sign out" on a flaky connection could be left
         // with stale favorites/cache visible to the next person on the device.
         defer {
-            currentUser = nil
-            currentProfile = nil
+            setCurrentUser(nil)
             isAuthenticated = false
             isAdmin = false
             needsPasswordReset = false
@@ -478,14 +481,37 @@ final class AuthService {
         let session = try await supabase.auth.signInWithIdToken(
             credentials: .init(provider: .apple, idToken: tokenString, nonce: nonce)
         )
-        currentUser = session.user
+        setCurrentUser(session.user)
         isAuthenticated = true
     }
 
     // MARK: - Profile Management
 
+    /// The one place `currentUser` changes. A different account's profile is
+    /// dropped at once, not when the next fetch lands, so nothing on screen
+    /// shows or saves the previous person's details.
+    private func setCurrentUser(_ user: User?) {
+        if !UserID.same(currentProfile?.userId, user?.id.uuidString) {
+            currentProfile = nil
+        }
+        if currentUser?.id != user?.id {
+            profileLoadState = .idle
+            profileRevision += 1
+        }
+        currentUser = user
+    }
+
+    /// Try Again on the profile screen.
+    func reloadProfile() async {
+        guard let userId = currentUser?.id.uuidString else { return }
+        await fetchProfile(userId: userId)
+    }
+
     private func fetchProfile(userId: String) async {
         guard let supabase else { return }
+        if currentProfile == nil { profileLoadState = .loading }
+        let revision = profileRevision
+        let result: ProfileFetchResult
         do {
             let profile: UserProfile = try await supabase
                 .from("profiles")
@@ -494,11 +520,13 @@ final class AuthService {
                 .single()
                 .execute()
                 .value
-            currentProfile = profile
+            result = .found(profile)
         } catch {
-            // Profile may not exist yet — that's OK
-            currentProfile = nil
+            result = .from(error: error)
         }
+        // The account changed, or a save landed, while this was in flight.
+        guard revision == profileRevision, UserID.same(currentUser?.id.uuidString, userId) else { return }
+        (currentProfile, profileLoadState) = result.resolve(previous: currentProfile, userId: userId)
     }
 
     /// Makes sure the profile row exists. handle_new_user creates it for
@@ -522,44 +550,32 @@ final class AuthService {
             .execute()
     }
 
-    func updateProfile(firstName: String?, lastName: String?, phone: String?, location: String?, interests: [String]) async throws {
+    /// PATCHes only the columns in `patch` and keeps the row the server
+    /// returns. PostgREST answers an UPDATE that matched nothing with success
+    /// and no rows, which used to be reported as "Profile saved".
+    func saveProfile(_ patch: ProfilePatch) async throws {
         guard let supabase else { throw AuthError.notConfigured }
-        guard let userId = currentUser?.id.uuidString else { return }
+        guard let userId = currentUser?.id.uuidString else { throw AuthError.noUser }
+        guard !patch.isEmpty else { return }
 
-        if currentProfile == nil {
+        // Only when the server said there is no row. A failed fetch is not
+        // evidence of that.
+        if profileLoadState == .missing {
             try await ensureProfileRow(userId: userId)
         }
 
-        try await supabase
+        let rows: [UserProfile] = try await supabase
             .from("profiles")
-            .update(ProfileUpdate(
-                first_name: firstName,
-                last_name: lastName,
-                phone: phone,
-                location: location,
-                interests: InterestCatalog.normalize(interests)
-            ))
+            .update(patch)
             .eq("user_id", value: userId)
+            .select()
             .execute()
-
-        await fetchProfile(userId: userId)
-    }
-
-    /// PATCHes `interests` only (IOS-DD-ACCOUNT-04).
-    func updateInterests(_ ids: [String]) async throws {
-        guard let supabase else { throw AuthError.notConfigured }
-        guard let userId = currentUser?.id.uuidString else { return }
-        struct InterestsPatch: Encodable { let interests: [String] }
-
-        if currentProfile == nil {
-            try await ensureProfileRow(userId: userId)
-        }
-        try await supabase
-            .from("profiles")
-            .update(InterestsPatch(interests: InterestCatalog.normalize(ids)))
-            .eq("user_id", value: userId)
-            .execute()
-        await fetchProfile(userId: userId)
+            .value
+        guard let saved = rows.first else { throw AuthError.profileNotSaved }
+        guard UserID.same(currentUser?.id.uuidString, userId) else { return }
+        profileRevision += 1
+        currentProfile = saved
+        profileLoadState = .loaded
     }
 
     /// Copies the interests picked in onboarding to a profile that has none.
@@ -572,7 +588,7 @@ final class AuthService {
         let local = InterestPreferences.shared.local
         guard !local.isEmpty else { return }
         do {
-            try await updateInterests(local)
+            try await saveProfile(ProfilePatch(interests: local))
         } catch {
             AppLogger.auth.warning("Could not copy onboarding interests to the profile")
         }
@@ -638,12 +654,14 @@ final class AuthService {
         case missingNonce
         case noUser
         case notConfigured
+        case profileNotSaved
 
         var errorDescription: String? {
             switch self {
             case .invalidToken: return "Invalid authentication token."
             case .missingNonce: return "Apple Sign-In failed. Please try again."
             case .noUser: return "No user session found."
+            case .profileNotSaved: return "Your profile wasn't saved. Please try again."
             case .notConfigured: return "Supabase is not configured. Please contact support."
             }
         }
@@ -678,33 +696,20 @@ protocol AuthProviding: AnyObject {
 
 extension AuthService: AuthProviding {}
 
-// MARK: - Profile PATCH body
+/// The slice of AuthService the profile screen drives, so its form rules can
+/// be tested without a network.
+@MainActor
+protocol ProfileProviding: AnyObject {
+    var isAuthenticated: Bool { get }
+    var signedInUserId: String? { get }
+    var currentProfile: UserProfile? { get }
+    var profileLoadState: ProfileLoadState { get }
 
-/// The profile fields the app edits (IOS-DD-ACCOUNT-09).
-///
-/// Encodes EVERY key, nil as JSON null. The synthesized Encodable skips nil
-/// keys, so a field the user cleared was simply left out of the PATCH and
-/// the old value stayed on the server while the app said "Profile Updated".
-/// Only these columns: the web writes the same set (useProfile.ts
-/// WRITABLE_COLUMNS minus communication_preferences), and the server guards
-/// the rest (20261010000001).
-struct ProfileUpdate: Encodable {
-    let first_name: String?
-    let last_name: String?
-    let phone: String?
-    let location: String?
-    let interests: [String]
+    func reloadProfile() async
+    func saveProfile(_ patch: ProfilePatch) async throws
+    func signOut() async throws
+}
 
-    enum CodingKeys: String, CodingKey {
-        case first_name, last_name, phone, location, interests
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(first_name, forKey: .first_name)
-        try container.encode(last_name, forKey: .last_name)
-        try container.encode(phone, forKey: .phone)
-        try container.encode(location, forKey: .location)
-        try container.encode(interests, forKey: .interests)
-    }
+extension AuthService: ProfileProviding {
+    var signedInUserId: String? { currentUser?.id.uuidString }
 }

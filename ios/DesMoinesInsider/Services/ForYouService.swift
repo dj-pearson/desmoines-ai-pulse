@@ -173,12 +173,7 @@ final class ForYouService {
     /// structurally, like RestaurantsService.isMissingFunctionError, so a test
     /// can throw its own error with a `code`.
     nonisolated static func isMissingFunctionError(_ error: Error) -> Bool {
-        let code: String?
-        if let postgrest = error as? PostgrestError {
-            code = postgrest.code
-        } else {
-            code = Mirror(reflecting: error).children.first { $0.label == "code" }?.value as? String
-        }
+        let code = ServerErrorCode.of(error)
         return code == "PGRST202" || code == "42883"
     }
 }
