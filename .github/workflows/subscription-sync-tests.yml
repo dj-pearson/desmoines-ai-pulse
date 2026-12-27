@@ -904,6 +904,9 @@ jobs:
       # WEB-SEC-101. Only an admin writes menus from a client, and a dish search
       # matches whole words, dates its prices and skips closed places.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/menu-writes-and-dish-search.test.ts
+      # The openings and closings ledger dates each row by what is known, never
+      # publishes who closed a place, and drops announcements time has overtaken.
+      - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/restaurant-ledger.test.ts
       # The public restaurant API leaves out merged and closed rows and pages on a
       # unique key.
       - run: deno test --allow-read supabase/functions/_tests/api-restaurants-query.test.ts
