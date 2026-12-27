@@ -905,3 +905,6 @@ jobs:
       # the geocoder does not put a Des Moines address in another state.
       - run: deno test --allow-read --allow-net --allow-env --allow-sys supabase/functions/_tests/bulk-update-failed-details.test.ts
       - run: deno test --allow-read supabase/functions/_tests/geocode-text.test.ts
+      # An organizer's end time reaches events.end_date, in the newest copy of
+      # publish_submission, or the listing leaves /events two hours after it starts.
+      - run: deno test --allow-read supabase/functions/_tests/publish-submission-end-date.test.ts

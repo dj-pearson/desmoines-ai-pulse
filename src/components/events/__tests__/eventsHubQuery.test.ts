@@ -30,6 +30,7 @@ import {
 } from "../eventsHubQuery";
 import { findEventArea } from "@/lib/eventAreas";
 import { FREE_PRICE_FILTER } from "@/lib/eventPrice";
+import { eventTiming } from "@/lib/eventTiming";
 
 /**
  * Events plan WP1: the hub's Central-time bounds, one-navigation filters,
@@ -219,6 +220,18 @@ describe("hubSearchQuery", () => {
 });
 
 describe("not over yet, at Fri 20:00 CDT", () => {
+  it("a submitted 10-to-6 fair with its end time is still on at 3 PM", () => {
+    // What publish_submission writes for it (20261228001010).
+    const fair = ev("street-fair", "2026-09-25T15:00:00Z", { end_date: "2026-09-25T23:00:00Z" });
+    const at3pm = new Date("2026-09-25T20:00:00Z");
+    expect(notOverFilter(at3pm)).toContain(`end_date.gte.${at3pm.toISOString()}`);
+    expect(isNotOver(fair, at3pm)).toBe(true);
+    expect(eventTiming(fair, at3pm).label).toBe("Happening now");
+    expect(isNotOver(fair, new Date("2026-09-25T23:01:00Z"))).toBe(false);
+    // Without the end it was gone by noon.
+    expect(isNotOver({ ...fair, end_date: null } as HubEvent, at3pm)).toBe(false);
+  });
+
   it("an 08:00 row is out; a 19:00 row, an untimed row and a running festival are in", () => {
     const morning = ev("yoga", "2026-09-25T13:00:00Z"); // 08:00 CDT
     const evening = ev("show", "2026-09-26T00:00:00Z"); // 19:00 CDT
