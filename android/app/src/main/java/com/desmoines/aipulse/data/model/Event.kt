@@ -1,10 +1,12 @@
 package com.desmoines.aipulse.data.model
 
+import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventSlug
 import com.desmoines.aipulse.util.EventTimeText
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -56,6 +58,9 @@ data class Event(
      * archived rows out, so it is null everywhere else.
      */
     @SerialName("archived_at") val archivedAt: String? = null,
+    /** text[] and jsonb, kept raw and read leniently by EventGoodToKnow. */
+    @SerialName("geo_key_facts") val geoKeyFacts: JsonElement? = null,
+    @SerialName("geo_faq") val geoFaq: JsonElement? = null,
 ) {
 
     // region Computed Properties
@@ -106,12 +111,13 @@ data class Event(
             return LatLng(lat, lng)
         }
 
-    /** Whether the event is free (price is "Free", "$0", "0", or empty). */
+    /** Whether the price text says free. False when no price is listed; see [EventPrice]. */
     val isFree: Boolean
-        get() {
-            val p = price?.lowercase()?.trim() ?: return false
-            return p == "free" || p == "\$0" || p == "0" || p.isEmpty()
-        }
+        get() = EventPrice.isFree(price) == true
+
+    /** "Free", the price as written, or "Price not listed". */
+    val priceLabel: String
+        get() = EventPrice.label(price)
 
     /** Best available description: enhanced > aiWriteup > original > description. */
     val displayDescription: String
@@ -136,11 +142,7 @@ data class Event(
         get() {
             val parts = mutableListOf(title, eventCategory.displayName)
             EventTimeText.dayText(this, "EEEE, MMMM d")?.let { parts.add(it) }
-            if (isFree) {
-                parts.add("Free event")
-            } else if (!price.isNullOrEmpty()) {
-                parts.add(price)
-            }
+            parts.add(if (isFree) "Free event" else priceLabel)
             return parts.joinToString(". ")
         }
 

@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.ui.screens.home
 
+import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventTimeText
 import com.desmoines.aipulse.util.UiFormatLocale
 import androidx.compose.foundation.background
@@ -86,8 +87,7 @@ fun EventCardView(
             append(it)
         }
         append(". ${event.displayLocation}")
-        if (event.isFree) append(". Free event")
-        else if (!event.price.isNullOrEmpty()) append(". ${event.price}")
+        append(if (event.isFree) ". Free event" else ". ${event.priceLabel}")
         if (event.isFeatured == true) append(". Featured event")
         event.urgencyLabel?.let { append(". $it") }
     }
@@ -291,9 +291,10 @@ fun EventCardView(
                                 color = StatusSuccess
                             )
                         }
-                    } else if (!event.price.isNullOrEmpty()) {
+                    } else if (EventPrice.isFree(event.price) == false) {
                         Row(
                             modifier = Modifier
+                                .weight(1f, fill = false)
                                 .clip(RoundedCornerShape(50))
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -307,14 +308,20 @@ fun EventCardView(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = event.price,
+                                text = event.priceLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     } else {
-                        Spacer(modifier = Modifier.width(1.dp))
+                        Text(
+                            text = event.priceLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     Row(

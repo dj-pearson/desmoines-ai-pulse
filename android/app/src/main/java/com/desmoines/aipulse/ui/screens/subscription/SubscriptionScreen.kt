@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Map
@@ -423,11 +422,10 @@ private fun InsiderFeaturesList(price: String?, showTripPlanner: Boolean) {
             FeatureRow(icon = Icons.Filled.Map, color = InsiderColor, text = "AI Trip Planner (5 trips/month)")
         }
         FeatureRow(icon = Icons.Filled.FavoriteBorder, color = InsiderColor, text = "Unlimited favorites")
-        FeatureRow(icon = Icons.Outlined.Tune, color = InsiderColor, text = "Advanced filters (distance, price, rating)")
+        FeatureRow(icon = Icons.Outlined.Tune, color = InsiderColor, text = "Distance filter for events")
         FeatureRow(icon = Icons.Filled.RateReview, color = InsiderColor, text = "Write reviews & ratings")
         FeatureRow(icon = Icons.Filled.Notifications, color = InsiderColor, text = "Saved searches & event alerts")
         FeatureRow(icon = Icons.Filled.VisibilityOff, color = InsiderColor, text = "Ad-free experience")
-        FeatureRow(icon = Icons.Filled.Bolt, color = InsiderColor, text = "Early access to events")
     }
 }
 

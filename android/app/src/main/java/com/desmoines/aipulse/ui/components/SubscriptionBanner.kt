@@ -121,7 +121,7 @@ private fun FreeUserCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Unlock unlimited favorites, AI Trip Planner, advanced filters & more",
+                        text = "Unlock unlimited favorites, AI Trip Planner, the distance filter & more",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2

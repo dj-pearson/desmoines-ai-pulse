@@ -35,13 +35,11 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
     ) { backStackEntry ->
         val eventId = backStackEntry.arguments?.getString("eventId") ?: return@composable
         val viewModel: EventDetailViewModel = hiltViewModel()
-        val eventSubViewModel: SubscriptionViewModel = hiltViewModel()
         val event by viewModel.event.collectAsStateWithLifecycle()
         val relatedEvents by viewModel.relatedEvents.collectAsStateWithLifecycle()
         val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
         val isFavorited by viewModel.isFavorited.collectAsStateWithLifecycle()
         val calendarAdded by viewModel.calendarAdded.collectAsStateWithLifecycle()
-        val eventSubState by eventSubViewModel.uiState.collectAsStateWithLifecycle()
         val context = androidx.compose.ui.platform.LocalContext.current
 
         androidx.compose.runtime.LaunchedEffect(eventId) {
@@ -76,7 +74,6 @@ internal fun NavGraphBuilder.addDetailDestinations(navController: NavHostControl
             isLoading = isLoading,
             isFavorited = isFavorited,
             calendarAdded = calendarAdded,
-            currentTier = eventSubState.currentTier,
             distanceText = viewModel.formattedDistance(),
             onNavigateBack = { navController.popBackStack() },
             onShare = {

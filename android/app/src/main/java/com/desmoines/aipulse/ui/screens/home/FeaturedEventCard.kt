@@ -1,5 +1,6 @@
 package com.desmoines.aipulse.ui.screens.home
 
+import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventTimeText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -170,6 +171,12 @@ fun FeaturedEventCard(
                         color = StatusSuccess
                     )
                 }
+            } else if (EventPrice.isFree(event.price) == null) {
+                Text(
+                    text = event.priceLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

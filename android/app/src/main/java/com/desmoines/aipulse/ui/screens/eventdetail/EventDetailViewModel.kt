@@ -7,7 +7,6 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.desmoines.aipulse.data.model.Event
-import com.desmoines.aipulse.data.model.EventCategory
 import com.desmoines.aipulse.data.model.SubscriptionTier
 import com.desmoines.aipulse.data.remote.BillingService
 import com.desmoines.aipulse.data.repository.AuthRepository
@@ -277,34 +276,5 @@ class EventDetailViewModel @Inject constructor(
         val coord = _event.value?.coordinate ?: return null
         val uri = Uri.parse("geo:${coord.latitude},${coord.longitude}?q=${coord.latitude},${coord.longitude}")
         return Intent(Intent.ACTION_VIEW, uri)
-    }
-
-    // MARK: - Insider Tips
-
-    fun getInsiderTipText(): String {
-        val event = _event.value ?: return ""
-        val tips = mutableListOf<String>()
-
-        if (event.isFree) {
-            tips.add("This is a free event — arrive early for the best spots!")
-        }
-
-        val venue = event.venue
-        if (venue != null && venue.lowercase().contains("downtown")) {
-            tips.add("Parking can fill up fast downtown. Consider using the Des Moines Skywalk system or DART bus.")
-        } else if (event.coordinate != null) {
-            tips.add("Check the map for nearby parking options. Rideshare drops off nearby too.")
-        }
-
-        when (event.eventCategory) {
-            EventCategory.MUSIC -> tips.add("Bring ear protection for indoor venues. Outdoor shows are great with a blanket or lawn chair.")
-            EventCategory.FOOD -> tips.add("Come hungry! Many food events offer sample-size portions so you can try everything.")
-            EventCategory.OUTDOOR -> tips.add("Check the weather forecast and dress in layers. Iowa weather can change quickly!")
-            EventCategory.FAMILY -> tips.add("Most family events have activities for all ages. Strollers are usually welcome.")
-            EventCategory.ARTS -> tips.add("Many art events feature local Des Moines artists. Ask about pieces — they love to talk about their work!")
-            else -> tips.add("Get there a bit early to find your spot and enjoy the full experience.")
-        }
-
-        return tips.joinToString(" ")
     }
 }

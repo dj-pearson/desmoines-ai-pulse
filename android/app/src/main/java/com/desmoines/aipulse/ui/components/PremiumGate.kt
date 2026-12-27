@@ -147,7 +147,7 @@ private fun PremiumGateUnlockedPreview() {
     DesMoinesInsiderTheme {
         PremiumGate(
             requiredTier = SubscriptionTier.INSIDER,
-            feature = "Advanced filters",
+            feature = "Distance filter",
             currentTier = SubscriptionTier.INSIDER,
             onUpgradeClick = {}
         ) {

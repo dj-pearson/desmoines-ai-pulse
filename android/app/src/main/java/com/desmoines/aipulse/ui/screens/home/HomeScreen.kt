@@ -91,6 +91,7 @@ import com.desmoines.aipulse.ui.theme.BrandOrange
 import com.desmoines.aipulse.util.rememberHapticPerformer
 import com.desmoines.aipulse.ui.theme.DesMoinesInsiderTheme
 import com.desmoines.aipulse.ui.theme.Dimens
+import kotlin.math.roundToInt
 
 /**
  * Home screen UI state. Produced by [EventsViewModel.uiState].
@@ -108,10 +109,27 @@ data class HomeScreenState(
     val selectedCategory: EventCategory? = null,
     val selectedDatePreset: DateFilterPreset? = null,
     val showFeaturedOnly: Boolean = false,
+    val maxDistance: Double? = null,
     val activeFilterCount: Int = 0,
     val currentTier: SubscriptionTier = SubscriptionTier.FREE,
     val isConnected: Boolean = true,
-)
+) {
+    /**
+     * The line under the heading, or null with nothing to count. The distance
+     * filter runs on the phone, so the server's total doesn't describe its list:
+     * it counts what has been found, and says so while there is more to load.
+     */
+    val countLabel: String?
+        get() = when {
+            events.isEmpty() -> null
+            maxDistance != null -> {
+                val miles = maxDistance.roundToInt()
+                "${events.size} within $miles ${if (miles == 1) "mile" else "miles"}" + if (hasMore) " so far" else ""
+            }
+            totalCount > 0 -> "$totalCount upcoming ${if (totalCount == 1) "event" else "events"}"
+            else -> null
+        }
+}
 
 /**
  * Main Home screen matching iOS HomeView.swift (IOS-IA-001 layout).
@@ -251,7 +269,7 @@ fun HomeScreen(
             // and the wide grid used to carry a copy each of every section.
             fun HomeItemSink.homeItems(eventPadding: Dp) {
                 section("header") {
-                    HeaderSection(totalCount = state.totalCount)
+                    HeaderSection(countLabel = state.countLabel)
                 }
                 section("waysToExplore") {
                     WaysToExploreRow(
@@ -470,7 +488,7 @@ private class GridItemSink(private val scope: LazyGridScope) : HomeItemSink {
 // region Sub-sections
 
 @Composable
-private fun HeaderSection(totalCount: Int) {
+private fun HeaderSection(countLabel: String?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -483,11 +501,11 @@ private fun HeaderSection(totalCount: Int) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.semantics { heading() }
         )
-        if (totalCount > 0) {
+        if (countLabel != null) {
             Text(
-                text = "$totalCount upcoming events",
+                text = countLabel,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

@@ -233,7 +233,7 @@ enum class SubscriptionTier(val displayName: String) {
             INSIDER, VIP -> Int.MAX_VALUE
         }
 
-    /** Insider+ unlocks premium features (write reviews, advanced filters, etc.). */
+    /** Insider+ unlocks premium features (write reviews, the distance filter, etc.). */
     val isPremium: Boolean get() = this == INSIDER || this == VIP
 
     val features: List<String>
@@ -249,12 +249,10 @@ enum class SubscriptionTier(val displayName: String) {
                 "Everything in Free, plus:",
                 "AI Trip Planner (5 trips/month)",
                 "Unlimited favorites",
-                "Advanced filters (distance, price, rating)",
+                "Distance filter for events",
                 "Write reviews & ratings",
                 "Saved searches & event alerts",
                 "Ad-free experience",
-                "Early access to events",
-                "2x XP earning rate",
             )
             // Only VIP features Android implements (AND-OVH-008). Unlimited
             // trips is TripPlannerViewModel's VIP branch. The web's other VIP

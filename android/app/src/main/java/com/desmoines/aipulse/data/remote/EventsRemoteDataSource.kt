@@ -5,6 +5,7 @@ import com.desmoines.aipulse.data.model.Event
 import com.desmoines.aipulse.util.Config
 import com.desmoines.aipulse.util.EventSeries
 import com.desmoines.aipulse.util.EventSeriesDef
+import com.desmoines.aipulse.util.EventPrice
 import com.desmoines.aipulse.util.EventSlug
 import com.desmoines.aipulse.util.SeriesEventRow
 import com.desmoines.aipulse.util.SeriesEventRows
@@ -16,6 +17,7 @@ import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Count
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.postgrest.query.filter.TextSearchType
 import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.postgrest.query.PostgrestRequestBuilder
@@ -44,6 +46,8 @@ data class EventsQuery(
      * The web's /events/date-night rule, [DateNightFilter] (AND-AUDIT-046).
      */
     val dateNightOnly: Boolean = false,
+    /** The web's FREE_PRICE_FILTER ([EventPrice]); a row with no price is not free. */
+    val freeOnly: Boolean = false,
     val limit: Int = Config.DEFAULT_PAGE_SIZE,
     val offset: Int = 0,
 ) {
@@ -61,6 +65,7 @@ data class EventsQuery(
         "featured" to isFeatured,
         "kids" to kidsOnly,
         "dateNight" to dateNightOnly,
+        "free" to freeOnly,
         "limit" to limit,
         "offset" to offset,
     ).joinToString("|", prefix = "events2:list|") { (name, value) -> "$name=$value" }
@@ -151,6 +156,18 @@ class EventsRemoteDataSource @Inject constructor(
                         or {
                             isIn("category", DateNightFilter.CATEGORIES)
                             imatch("title", DateNightFilter.TITLE_PATTERN)
+                        }
+                    }
+
+                    // Free: the web's FREE_PRICE_FILTER or-group.
+                    if (query.freeOnly) {
+                        or {
+                            and {
+                                ilike("price", "%free%")
+                                filterNot("price", FilterOperator.MATCH, EventPrice.NONZERO_AMOUNT)
+                            }
+                            eq("price", "\$0")
+                            eq("price", "0")
                         }
                     }
                 }

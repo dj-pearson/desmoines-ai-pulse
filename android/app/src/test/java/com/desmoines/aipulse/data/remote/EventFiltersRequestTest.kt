@@ -70,6 +70,15 @@ class EventFiltersRequestTest {
     }
 
     @Test
+    fun `free only sends the web's price filter inside the one tree`() = runTest {
+        source.fetchEvents(EventsQuery(freeOnly = true))
+        assertVisible(supabase.params())
+        val tree = supabase.params()["and"]!!.single()!!
+        assertTrue("or(and(price.ilike.%free%,price.not.match.[$] *[1-9]),price.eq.\$0,price.eq.0)" in tree, tree)
+        assertTrue(notOver in tree, tree)
+    }
+
+    @Test
     fun `featured and related send the same filters`() = runTest {
         source.fetchFeaturedEvents()
         assertVisible(supabase.params())

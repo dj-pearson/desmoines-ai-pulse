@@ -19,6 +19,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -126,5 +127,48 @@ class EventsViewModelTest {
         connected.value = true
         advanceUntilIdle()
         assertTrue(requests.last().forceRefresh)
+    }
+
+    @Test
+    fun `free only is asked of the server for a free user`() = runTest(dispatcher) {
+        val vm = viewModel()
+        vm.setShowFreeOnly(true)
+        advanceUntilIdle()
+        assertTrue(lastQuery.freeOnly)
+        assertEquals(30, vm.events.value.size, "the phone must not thin the server's answer again")
+    }
+
+    @Test
+    fun `the filter badge counts each filter that does something`() = runTest(dispatcher) {
+        val vm = viewModel()
+        backgroundScope.launch { vm.uiState.collect {} }
+        vm.setShowFreeOnly(true)
+        vm.setSelectedCategory(EventCategory.MUSIC)
+        vm.setMaxDistance(5.0)
+        advanceUntilIdle()
+        assertEquals(3, vm.uiState.value.activeFilterCount)
+        vm.clearFilters()
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.activeFilterCount)
+    }
+
+    @Test
+    fun `distance leaves out events with no coordinates and counts what it found`() = runTest(dispatcher) {
+        every { locationService.haversineDistanceMiles(any(), any(), any(), any()) } answers { if (thirdArg<Double>() > 42.0) 40.0 else 2.0 }
+        answer = { query ->
+            page(query, total = 30) {
+                when (it.id) {
+                    "e0", "e1" -> it.copy(latitude = 41.59, longitude = -93.62)
+                    "e2" -> it.copy(latitude = 42.5, longitude = -93.62)
+                    else -> it
+                }
+            }
+        }
+        val vm = viewModel()
+        backgroundScope.launch { vm.uiState.collect {} }
+        vm.setMaxDistance(5.0)
+        advanceUntilIdle()
+        assertEquals(listOf("e0", "e1"), vm.events.value.map { it.id })
+        assertEquals("2 within 5 miles", vm.uiState.value.countLabel)
     }
 }

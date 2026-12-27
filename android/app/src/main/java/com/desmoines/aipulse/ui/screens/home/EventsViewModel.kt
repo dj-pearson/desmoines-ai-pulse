@@ -97,15 +97,12 @@ class EventsViewModel @Inject constructor(
     private val _showFeaturedOnly = MutableStateFlow(false)
     val showFeaturedOnly: StateFlow<Boolean> = _showFeaturedOnly.asStateFlow()
 
-    // Premium filters (Insider+ only)
     private val _showFreeOnly = MutableStateFlow(false)
     val showFreeOnly: StateFlow<Boolean> = _showFreeOnly.asStateFlow()
 
+    // Insider+ only, and applied on the phone.
     private val _maxDistance = MutableStateFlow<Double?>(null)
     val maxDistance: StateFlow<Double?> = _maxDistance.asStateFlow()
-
-    private val _minRating = MutableStateFlow<Double?>(null)
-    val minRating: StateFlow<Double?> = _minRating.asStateFlow()
 
     // Current subscription tier (set externally when subscription state changes)
     private val _currentTier = MutableStateFlow(SubscriptionTier.FREE)
@@ -139,7 +136,7 @@ class EventsViewModel @Inject constructor(
     }.combine(
         combine(
             _selectedCategory, _selectedDatePreset, _showFeaturedOnly,
-            _searchText, _showFreeOnly, _maxDistance, _minRating, _currentTier,
+            _searchText, _showFreeOnly, _maxDistance, _currentTier,
             networkMonitor.isConnected,
         ) { filterValues: Array<Any?> ->
             FilterState(
@@ -149,15 +146,15 @@ class EventsViewModel @Inject constructor(
                 searchText = filterValues[3] as String,
                 showFreeOnly = filterValues[4] as Boolean,
                 maxDistance = filterValues[5] as Double?,
-                minRating = filterValues[6] as Double?,
-                currentTier = filterValues[7] as SubscriptionTier,
-                isConnected = filterValues[8] as Boolean,
+                currentTier = filterValues[6] as SubscriptionTier,
+                isConnected = filterValues[7] as Boolean,
             )
         }
     ) { state, filters ->
         state.copy(
             selectedCategory = filters.selectedCategory,
             selectedDatePreset = filters.selectedDatePreset,
+            maxDistance = filters.maxDistance,
             showFeaturedOnly = filters.showFeaturedOnly,
             activeFilterCount = computeActiveFilterCount(filters),
             currentTier = filters.currentTier,
@@ -277,11 +274,6 @@ class EventsViewModel @Inject constructor(
         resetAndFetch()
     }
 
-    fun setMinRating(rating: Double?) {
-        _minRating.value = rating
-        resetAndFetch()
-    }
-
     /**
      * Overrides the entitlement mirrored from [BillingService]. Only for tests
      * and previews; production state comes from the collector in `init`.
@@ -305,7 +297,6 @@ class EventsViewModel @Inject constructor(
         _searchText.value = ""
         _showFreeOnly.value = false
         _maxDistance.value = null
-        _minRating.value = null
         resetAndFetch()
     }
 
@@ -354,6 +345,7 @@ class EventsViewModel @Inject constructor(
             dateStart = bounds?.first,
             dateEnd = bounds?.second,
             isFeatured = if (_showFeaturedOnly.value) true else null,
+            freeOnly = _showFreeOnly.value,
             limit = pageSize,
             offset = currentOffset,
         )
@@ -437,14 +429,11 @@ class EventsViewModel @Inject constructor(
     }
 
     /**
-     * Apply premium filters client-side. Mirrors iOS applyPremiumFilters(_:).
+     * The distance filter, on the phone. An event with no coordinates is left
+     * out: it can't be shown to be within the limit.
      */
     private fun applyPremiumFilters(events: List<Event>): List<Event> {
         var result = events
-
-        if (_showFreeOnly.value) {
-            result = result.filter { it.isFree }
-        }
 
         val maxDist = _maxDistance.value
         if (maxDist != null) {
@@ -452,7 +441,7 @@ class EventsViewModel @Inject constructor(
             val userLat = userLoc?.latitude ?: Config.DEFAULT_LATITUDE
             val userLng = userLoc?.longitude ?: Config.DEFAULT_LONGITUDE
             result = result.filter { event ->
-                val coord = event.coordinate ?: return@filter true
+                val coord = event.coordinate ?: return@filter false
                 val distanceMiles = locationService.haversineDistanceMiles(
                     userLat, userLng, coord.latitude, coord.longitude
                 )
@@ -460,7 +449,6 @@ class EventsViewModel @Inject constructor(
             }
         }
 
-        // minRating available for future use when events have ratings
         return result
     }
 
@@ -484,7 +472,6 @@ class EventsViewModel @Inject constructor(
         if (filters.searchText.isNotEmpty()) count++
         if (filters.showFreeOnly) count++
         if (filters.maxDistance != null) count++
-        if (filters.minRating != null) count++
         return count
     }
 
@@ -501,7 +488,6 @@ private data class FilterState(
     val searchText: String = "",
     val showFreeOnly: Boolean = false,
     val maxDistance: Double? = null,
-    val minRating: Double? = null,
     val currentTier: SubscriptionTier = SubscriptionTier.FREE,
     val isConnected: Boolean = true,
 )

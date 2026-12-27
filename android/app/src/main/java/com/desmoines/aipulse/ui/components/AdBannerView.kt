@@ -75,7 +75,7 @@ fun AdBannerView(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Go ad-free with Insider \u2014 plus AI Trip Planner, advanced filters, unlimited saves & more.",
+                        text = "Go ad-free with Insider \u2014 plus AI Trip Planner, the distance filter, unlimited saves & more.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2
