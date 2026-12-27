@@ -30,7 +30,7 @@ final class ProfileFormSyncTests: XCTestCase {
             if let saveError { throw saveError }
         }
 
-        func signOut() async throws {}
+        func signOut(reason: SignOutReason) async throws {}
     }
 
     private func profile(_ userId: String, first: String? = "Ada", interests: [String] = ["food", "music"]) -> UserProfile {
@@ -200,6 +200,23 @@ final class ProfileFormSyncTests: XCTestCase {
         XCTAssertEqual(vm.errorMessage, "Your profile wasn't saved. Please try again.")
         XCTAssertEqual(vm.location, "Sherman Hill")
         XCTAssertTrue(vm.canSave)
+    }
+
+    /// Interests order the For You fallback, so Home has to hear of it.
+    func testSavingInterestsRefreshesThePicksAndSavingANameDoesNot() async {
+        let auth = FakeAuth()
+        auth.signedInUserId = "USER-A"
+        auth.apply(.found(profile("user-a")))
+        let refreshed = expectation(description: "picks refreshed")
+        let vm = ProfileViewModel(auth: auth, refreshPicks: { refreshed.fulfill() })
+        vm.sync()
+        vm.firstName = "Grace"
+        await vm.saveProfile()
+        // A second fulfil would fail the test, so the name save above must
+        // not have asked.
+        vm.toggleInterest("sports")
+        await vm.saveProfile()
+        await fulfillment(of: [refreshed], timeout: 5)
     }
 
     func testNilIfBlankTrims() {

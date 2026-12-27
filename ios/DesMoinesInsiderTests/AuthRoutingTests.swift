@@ -39,8 +39,10 @@ final class AuthRoutingTests: XCTestCase {
         /// What signUp returns (IOS-DD-ACCOUNT-01). Confirmation-on is the
         /// production default, so no session comes back.
         var signUpOutcome: AuthService.SignUpOutcome = .checkInbox
-        var lastSignUpInterests: [String]?
-        var lastSignUpEmailOptIn: Bool?
+        var lastSignUp: SignUpDetails?
+        var lastEmail: String?
+        var needsSecondFactor = false
+        var signOutReasons: [SignOutReason] = []
         var resentEmails: [String] = []
 
         /// Thrown by every call when set.
@@ -52,13 +54,14 @@ final class AuthRoutingTests: XCTestCase {
 
         func signIn(email: String, password: String) async throws {
             signInCount += 1
+            lastEmail = email
             try throwIfNeeded()
         }
 
-        func signUp(email: String, password: String, firstName: String?, lastName: String?, interests: [String], emailOptIn: Bool) async throws -> AuthService.SignUpOutcome {
+        func signUp(email: String, password: String, details: SignUpDetails) async throws -> AuthService.SignUpOutcome {
             signUpCount += 1
-            lastSignUpInterests = interests
-            lastSignUpEmailOptIn = emailOptIn
+            lastSignUp = details
+            lastEmail = email
             try throwIfNeeded()
             return signUpOutcome
         }
@@ -73,13 +76,15 @@ final class AuthRoutingTests: XCTestCase {
             try throwIfNeeded()
         }
 
-        func signOut() async throws {
+        func signOut(reason: SignOutReason) async throws {
             signOutCount += 1
+            signOutReasons.append(reason)
             try throwIfNeeded()
         }
 
         func resetPassword(email: String) async throws {
             resetCount += 1
+            lastEmail = email
             try throwIfNeeded()
         }
     }
@@ -114,6 +119,12 @@ final class AuthRoutingTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: "gdpr_consent_email")
         }
         super.tearDown()
+    }
+
+    /// A sign-up form complete but for the address and the passwords.
+    private func agree(_ vm: AuthViewModel) {
+        vm.atLeast13 = true
+        vm.acceptedTerms = true
     }
 
     private func makeViewModel() -> (AuthViewModel, FakeAuth) {
@@ -204,7 +215,7 @@ final class AuthRoutingTests: XCTestCase {
         vm.email = "a@b.com"
         vm.password = Self.rejectedPassword
 
-        fake.nextError = FakeAuth.Failure(message: "nope")
+        fake.nextError = FakeAuth.Failure(message: "Invalid login credentials")
         for _ in 0..<4 {
             await vm.signIn()
         }
@@ -215,13 +226,119 @@ final class AuthRoutingTests: XCTestCase {
 
         // Four more failures must not trip the lockout, because the counter was
         // cleared by the success in between.
-        fake.nextError = FakeAuth.Failure(message: "nope")
+        fake.nextError = FakeAuth.Failure(message: "Invalid login credentials")
         vm.email = "a@b.com"
         vm.password = Self.rejectedPassword
         for _ in 0..<4 {
             await vm.signIn()
         }
         XCTAssertFalse(vm.isLockedOut)
+    }
+
+    // MARK: - What counts toward the lockout
+
+    /// Being offline or rate-limited is not a guess at a password. Five of
+    /// these used to answer "Too many attempts" to someone with no signal.
+    func testFailuresThatAreNotGuessesNeverLockTheForm() async {
+        let errors: [Error] = [
+            URLError(.notConnectedToInternet),
+            URLError(.timedOut),
+            FakeAuth.Failure(message: "over_request_rate_limit"),
+            FakeAuth.Failure(message: "Internal server error"),
+        ]
+        for error in errors {
+            let (vm, fake) = makeViewModel()
+            fake.nextError = error
+            vm.email = "a@b.com"
+            vm.password = Self.rejectedPassword
+            for _ in 0..<6 { await vm.signIn() }
+            XCTAssertFalse(vm.isLockedOut, "\(error)")
+            XCTAssertEqual(fake.signInCount, 6, "\(error)")
+        }
+    }
+
+    // MARK: - Email is trimmed
+
+    func testPaddedEmailArrivesTrimmedEverywhere() async {
+        let (signIn, a) = makeViewModel()
+        signIn.email = " a@b.com "
+        signIn.password = Self.validPassword
+        XCTAssertTrue(signIn.isEmailValid)
+        await signIn.signIn()
+        XCTAssertEqual(a.lastEmail, "a@b.com")
+
+        let (signUp, b) = makeViewModel()
+        signUp.email = "a@b.com "
+        signUp.password = Self.validPassword
+        signUp.confirmPassword = Self.validPassword
+        agree(signUp)
+        await signUp.signUp()
+        XCTAssertEqual(b.lastEmail, "a@b.com")
+
+        let (reset, c) = makeViewModel()
+        reset.email = "a@b.com\n"
+        await reset.resetPassword()
+        XCTAssertEqual(c.lastEmail, "a@b.com")
+    }
+
+    // MARK: - Terms and age
+
+    func testSignUpWithoutAgreementShowsBothMessagesAndSendsNothing() async {
+        let (vm, fake) = makeViewModel()
+        vm.email = "a@b.com"
+        vm.password = Self.validPassword
+        vm.confirmPassword = Self.validPassword
+        XCTAssertNil(vm.ageError, "nothing is flagged before the first try")
+        XCTAssertNil(vm.termsError)
+
+        await vm.signUp()
+        XCTAssertEqual(fake.signUpCount, 0)
+        XCTAssertEqual(vm.ageError, AuthViewModel.ageMessage)
+        XCTAssertEqual(vm.termsError, AuthViewModel.termsMessage)
+
+        vm.atLeast13 = true
+        XCTAssertNil(vm.ageError)
+        await vm.signUp()
+        XCTAssertEqual(fake.signUpCount, 0, "one answer is not both")
+
+        vm.acceptedTerms = true
+        await vm.signUp()
+        XCTAssertEqual(fake.signUpCount, 1)
+        XCTAssertEqual(fake.lastSignUp?.atLeast13, true)
+        XCTAssertEqual(fake.lastSignUp?.acceptedTerms, true)
+    }
+
+    func testAServerRefusedPasswordIsExplainedOnTheField() async {
+        let (vm, fake) = makeViewModel()
+        fake.nextError = FakeAuth.Failure(message: "weak_password: Password should contain at least one character of each")
+        vm.email = "a@b.com"
+        vm.password = Self.validPassword
+        vm.confirmPassword = Self.validPassword
+        agree(vm)
+        await vm.signUp()
+
+        XCTAssertEqual(vm.passwordError, AuthErrorMapper.message(for: .weakPassword, mode: .signUp))
+        XCTAssertFalse(vm.showError)
+        vm.password = Self.validPassword + "x"
+        XCTAssertNil(vm.passwordError, "typing clears it")
+    }
+
+    // MARK: - Opened from a failed link
+
+    func testEntryFillsTheAddress() {
+        let (reset, _) = makeViewModel()
+        reset.apply(.resetPassword(email: "a@b.com"))
+        XCTAssertEqual(reset.email, "a@b.com")
+        XCTAssertNotNil(reset.emailFieldHint)
+
+        let (resend, _) = makeViewModel()
+        resend.apply(.resendConfirmation(email: "a@b.com"))
+        XCTAssertEqual(resend.pendingVerificationEmail, "a@b.com")
+
+        let (unknown, _) = makeViewModel()
+        unknown.apply(.resendConfirmation(email: nil))
+        XCTAssertNil(unknown.pendingVerificationEmail)
+        XCTAssertNotNil(unknown.emailFieldHint)
     }
 
     // MARK: - Sign up guards
@@ -233,18 +350,18 @@ final class AuthRoutingTests: XCTestCase {
         vm.confirmPassword = "Ab1!"
         await vm.signUp()
 
-        XCTAssertEqual(vm.errorMessage, "Password must be at least 8 characters.")
+        XCTAssertEqual(vm.passwordError, "Use at least 8 characters.")
         XCTAssertEqual(fake.signUpCount, 0)
     }
 
     func testSignUpRejectsAWeakPassword() async {
         let (vm, fake) = makeViewModel()
         vm.email = "a@b.com"
-        vm.password = "aaaaaaaaa" // 9 chars, lowercase only -> score 2 -> .weak
+        vm.password = "aaaaaaaaa" // long enough, lowercase only
         vm.confirmPassword = "aaaaaaaaa"
         await vm.signUp()
 
-        XCTAssertEqual(vm.errorMessage, "Password is too weak. Include uppercase, lowercase, and numbers.")
+        XCTAssertEqual(vm.passwordError, "Add an uppercase letter.")
         XCTAssertEqual(fake.signUpCount, 0)
     }
 
@@ -253,6 +370,7 @@ final class AuthRoutingTests: XCTestCase {
         vm.email = "a@b.com"
         vm.password = Self.validPassword
         vm.confirmPassword = Self.mismatchedConfirmation
+        agree(vm)
         await vm.signUp()
 
         XCTAssertEqual(vm.errorMessage, "Passwords do not match.")
@@ -270,6 +388,7 @@ final class AuthRoutingTests: XCTestCase {
         vm.confirmPassword = Self.validPassword
         vm.firstName = "Ada"
         vm.emailOptIn = true
+        agree(vm)
         await vm.signUp()
 
         XCTAssertEqual(fake.signUpCount, 1)
@@ -293,6 +412,7 @@ final class AuthRoutingTests: XCTestCase {
         vm.email = "new@b.com"
         vm.password = Self.validPassword
         vm.confirmPassword = Self.validPassword
+        agree(vm)
         await vm.signUp()
 
         XCTAssertTrue(vm.showVerificationAlert)
@@ -306,6 +426,7 @@ final class AuthRoutingTests: XCTestCase {
         vm.email = "new@b.com"
         vm.password = Self.validPassword
         vm.confirmPassword = Self.validPassword
+        agree(vm)
         await vm.signUp()
 
         XCTAssertFalse(vm.showVerificationAlert)
@@ -321,10 +442,11 @@ final class AuthRoutingTests: XCTestCase {
         vm.password = Self.validPassword
         vm.confirmPassword = Self.validPassword
         vm.emailOptIn = true
+        agree(vm)
         await vm.signUp()
 
-        XCTAssertEqual(fake.lastSignUpInterests, ["music", "networking", "food"])
-        XCTAssertEqual(fake.lastSignUpEmailOptIn, true)
+        XCTAssertEqual(fake.lastSignUp?.interests, ["music", "networking", "food"])
+        XCTAssertEqual(fake.lastSignUp?.emailOptIn, true)
     }
 
     // MARK: - IOS-DD-ACCOUNT-06: unconfirmed email
@@ -379,6 +501,7 @@ final class AuthRoutingTests: XCTestCase {
         vm.email = "a@b.com"
         vm.password = Self.validPassword
         vm.confirmPassword = Self.validPassword
+        agree(vm)
         await vm.signUp()
 
         XCTAssertFalse(vm.showVerificationAlert, "a failed sign-up must not tell the user to check their inbox")
@@ -466,6 +589,7 @@ final class AuthRoutingTests: XCTestCase {
         await vm.signOut()
 
         XCTAssertEqual(fake.signOutCount, 1)
+        XCTAssertEqual(fake.signOutReasons, [.userRequested])
         XCTAssertTrue(vm.showError)
         XCTAssertEqual(vm.errorMessage, "Network unavailable")
     }

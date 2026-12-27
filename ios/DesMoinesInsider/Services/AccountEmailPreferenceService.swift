@@ -115,6 +115,31 @@ final class AccountEmailPreferenceService {
         await recordConsent(userId: userId, granted: on)
     }
 
+    /// The answer on the "Finish setting up" screen, for an account whose
+    /// sign-up never asked. A no is written only when the key is absent, so it
+    /// does not overturn a choice already made on the website. The caller
+    /// logs the consent row.
+    func recordFirstAnswer(_ on: Bool) async throws {
+        guard let supabase else { throw AuthService.AuthError.notConfigured }
+        let userId = try await supabase.auth.session.user.id.uuidString
+        let bag = try await readBag(userId: userId)
+        guard Self.shouldWriteFirstAnswer(on, into: bag) else { return }
+        let body = try JSONDecoder().decode(
+            [String: AnyJSON].self,
+            from: try Self.patchBody(merging: on, into: bag)
+        )
+        try await supabase
+            .from("profiles")
+            .update(body, returning: .minimal)
+            .eq("user_id", value: userId)
+            .execute()
+        enabled = on
+    }
+
+    nonisolated static func shouldWriteFirstAnswer(_ on: Bool, into bag: [String: Any]) -> Bool {
+        on || bag[key] == nil || bag[key] is NSNull
+    }
+
     private struct ConsentRow: Encodable {
         let user_id: String
         let consent_type: String

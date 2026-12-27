@@ -13,7 +13,6 @@ struct SettingsView: View {
 
     @State private var auth = AuthService.shared
     @State private var storeKit = StoreKitService.shared
-    @State private var biometric = BiometricAuthService.shared
     @State private var notifications = LocalNotificationService.shared
     /// Held as @State so `$consent.x` bindings observe the service; the old
     /// Binding(get:set:) closures read UserDefaults and never redrew
@@ -96,27 +95,11 @@ struct SettingsView: View {
                         }
                     }
 
-                    // Shown when enabled even if biometrics went away (e.g. Face
-                    // ID was reset), so the user can still turn it off
-                    // (IOS-DD-ACCOUNT-05).
-                    if biometric.isAvailable || biometric.isEnabled {
-                        Section("Security") {
-                            Toggle(isOn: Binding(
-                                get: { biometric.isEnabled },
-                                set: { newValue in
-                                    Task {
-                                        if newValue {
-                                            _ = await biometric.enable()
-                                        } else {
-                                            biometric.disable()
-                                        }
-                                    }
-                                }
-                            )) {
-                                Label(biometric.biometricName, systemImage: biometric.biometricIcon)
-                            }
-                            .accessibilityLabel("Sign in with \(biometric.biometricName)")
-                            .accessibilityHint(biometric.isEnabled ? "Currently enabled" : "Currently disabled")
+                    Section {
+                        NavigationLink {
+                            AccountSecurityView()
+                        } label: {
+                            Label("Account Security", systemImage: "lock.shield")
                         }
                     }
                 }
@@ -191,9 +174,7 @@ struct SettingsView: View {
                         Label("Website", systemImage: "safari")
                     }
 
-                    Link(destination: URL(string: "mailto:\(Config.supportEmail)")!) {
-                        Label("Contact Support", systemImage: "envelope")
-                    }
+                    ContactSupportRow()
 
                     NavigationLink {
                         WebViewPage(

@@ -202,7 +202,7 @@ final class AccountDeletionService {
     @discardableResult
     func deleteAccountAndSignOut() async throws -> DeletionResult {
         let result = try await deleteAccount()
-        try? await AuthService.shared.signOut()
+        try? await AuthService.shared.signOut(reason: .accountDeleted)
         return result
     }
 

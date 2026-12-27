@@ -43,12 +43,25 @@ final class AuthService {
     /// in the "Signed Out" alert and clears it.
     var launchSignOutMessage: String?
 
+    /// Reset and confirmation links, and what a failed one should say.
+    let links = AuthLinkCoordinator()
+
     /// True while the user arrived through a password-recovery link and has
     /// not chosen a new password yet (IOS-DD-ACCOUNT-07). Routes the app to
     /// SetNewPasswordView.
-    private(set) var needsPasswordReset = false
+    var needsPasswordReset: Bool { links.needsPasswordReset }
 
-    private static let pendingRecoveryKey = "pending_password_recovery_at"
+    /// Signed in with a password (or Apple, or a link) on an account that has
+    /// two-step on, and the code has not been given yet. Routes the app to
+    /// TwoStepView. `isAuthenticated` stays false meanwhile, so nothing that
+    /// loads or shows account data starts.
+    private(set) var needsSecondFactor = false
+
+    /// Bumped by every sign-out. A sign-in that was still being checked when
+    /// it changes must not put the session back.
+    @ObservationIgnored private var signOutCount = 0
+
+    private let appleNames = AppleNameStore()
 
     /// True when the signed-in user's email has not yet been confirmed.
     /// Apple Sign-In users are treated as verified (Apple pre-verifies the
@@ -98,8 +111,10 @@ final class AuthService {
         guard let supabase else { return false }
         do {
             let session = try await supabase.auth.refreshSession()
-            setCurrentUser(session.user)
-            isAuthenticated = true
+            if !needsSecondFactor {
+                setCurrentUser(session.user)
+                isAuthenticated = true
+            }
         } catch {
             // Keep the existing session on failure (offline / transient).
             return false
@@ -137,7 +152,7 @@ final class AuthService {
             guard let self else { return }
             for await (event, session) in supabase.auth.authStateChanges {
                 switch event {
-                case .initialSession, .signedIn, .tokenRefreshed, .passwordRecovery:
+                case .initialSession, .signedIn, .tokenRefreshed, .passwordRecovery, .mfaChallengeVerified:
                     // An admin session that timed out while the app was closed
                     // is signed out BEFORE any authenticated UI renders. This
                     // used to run in the app's launch .task, which raced this
@@ -145,32 +160,57 @@ final class AuthService {
                     // (IOS-DD-ACCOUNT-02).
                     if event == .initialSession, session?.user != nil,
                        SessionTimeoutService.shared.expireIfStaleOnLaunch() {
-                        try? await self.signOut()
+                        try? await self.signOut(reason: .launchExpiry)
                         self.launchSignOutMessage = "Your session expired while the app was closed. Please sign in again."
                         self.isLoading = false
                         continue
                     }
-                    self.setCurrentUser(session?.user)
-                    self.isAuthenticated = session?.user != nil
-                    if event == .passwordRecovery {
-                        // Implicit-flow recovery links say so. PKCE links arrive
-                        // as .signedIn and are caught by noteAuthCallback.
-                        self.needsPasswordReset = true
+                    guard let session else {
+                        self.setCurrentUser(nil)
+                        self.isAuthenticated = false
+                        self.needsSecondFactor = false
+                        break
                     }
-                    if let userId = session?.user.id.uuidString {
+                    if event == .passwordRecovery {
+                        // Implicit-flow recovery links say so. PKCE links go
+                        // through openAuthLink.
+                        self.links.beginPasswordReset()
+                    }
+                    // Everything below reads or writes account data, so it
+                    // waits for the two-step code when one is owed.
+                    let isRefreshOfAdmittedUser = event == .tokenRefreshed
+                        && self.isAuthenticated
+                        && self.currentUser?.id == session.user.id
+                    if isRefreshOfAdmittedUser {
+                        self.setCurrentUser(session.user)
+                    } else if await self.admit(session) == false {
+                        break
+                    }
+                    let isNewSignIn = event == .signedIn || event == .passwordRecovery
+                        || event == .mfaChallengeVerified
+                    do {
+                        let userId = session.user.id.uuidString
                         await self.fetchProfile(userId: userId)
                         await self.checkAdminRole(userId: userId)
                         // Admin-only timeouts. Only a real sign-in starts a new
                         // absolute clock; a launch keeps the persisted one and a
                         // token refresh only re-applies the role
                         // (IOS-DD-ACCOUNT-02).
-                        switch event {
-                        case .signedIn, .passwordRecovery:
+                        if isNewSignIn {
                             SessionTimeoutService.shared.startTracking(isAdmin: self.isAdmin, resetClock: true)
-                        case .initialSession:
+                        } else if event == .initialSession {
                             SessionTimeoutService.shared.startTracking(isAdmin: self.isAdmin, resetClock: false)
-                        default:
+                        } else {
                             SessionTimeoutService.shared.updateRole(isAdmin: self.isAdmin)
+                        }
+                        // An account that never agreed to the terms is asked.
+                        // At launch this is before Home shows.
+                        if isNewSignIn || event == .initialSession {
+                            await FinishSetupService.shared.check(
+                                userId: userId,
+                                providers: self.signInProviders,
+                                acceptedAtSignUp: Self.acceptedTermsAtSignUp(session.user)
+                            )
                         }
                         // Re-resolve the backend tier so a fresh sign-in (or a
                         // sign-in to a different account in the same session)
@@ -180,7 +220,7 @@ final class AuthService {
                         // reaches the account now (IOS-DD-MONETIZATION-04).
                         // Once per user per launch, never a transfer, and not
                         // awaited so launch does not wait on Apple.
-                        if event == .signedIn || event == .initialSession {
+                        if isNewSignIn || event == .initialSession {
                             Task { await StoreKitService.shared.syncEntitlementsAfterSignIn(userId: userId) }
                         }
                         // Hearts were empty after an in-app sign-in until the
@@ -192,10 +232,11 @@ final class AuthService {
                         // (IOS-DD-PLATFORM-12). Token refreshes change nothing.
                         // Not awaited, so `isLoading` below does not wait on
                         // four more queries.
-                        if event == .signedIn || event == .initialSession {
+                        if isNewSignIn || event == .initialSession {
                             Task { await FavoritesService.shared.loadFavorites() }
+                            await self.applyAppleNameIfNeeded()
                         }
-                        if event == .signedIn {
+                        if isNewSignIn {
                             // A token registered before this sign-in moves to
                             // this account (IOS-DD-PLATFORM-19).
                             if Config.enablePushNotifications {
@@ -208,8 +249,10 @@ final class AuthService {
                         }
                     }
                 case .signedOut:
+                    self.signOutCount += 1
                     self.setCurrentUser(nil)
                     self.isAuthenticated = false
+                    self.needsSecondFactor = false
                     self.isAdmin = false
                     SessionTimeoutService.shared.stopTracking()
                     // Drop the cached backend tier so the next account never
@@ -228,6 +271,40 @@ final class AuthService {
         }
     }
 
+    // MARK: - Admission
+
+    /// Lets a new session in, or holds it for a two-step code. Returns whether
+    /// the account's data may be loaded. The user, the flag and
+    /// `isAuthenticated` change together, so no screen sees a signed-in state
+    /// that is about to be taken back.
+    @discardableResult
+    private func admit(_ session: Session) async -> Bool {
+        guard let supabase else { return false }
+        let signOuts = signOutCount
+        let isOwed = await SecondFactorGate.isOwed {
+            let levels = try await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
+            return (levels.currentLevel, levels.nextLevel)
+        }
+        guard signOuts == signOutCount else { return false }
+        setCurrentUser(isOwed ? nil : session.user)
+        needsSecondFactor = isOwed
+        isAuthenticated = !isOwed
+        return !isOwed
+    }
+
+    private static func acceptedTermsAtSignUp(_ user: User) -> Bool {
+        user.userMetadata["consent"]?.objectValue?["terms_accepted"]?.boolValue == true
+    }
+
+    /// Opens an auth link from onOpenURL. Other URLs are left alone.
+    func openAuthLink(_ url: URL) async {
+        await links.open(url) { [weak self] url in
+            guard let self, let supabase = self.supabase else { throw AuthError.notConfigured }
+            let session = try await supabase.auth.session(from: url)
+            await self.admit(session)
+        }
+    }
+
     // MARK: - Email/Password Auth
 
     func signIn(email: String, password: String) async throws {
@@ -236,16 +313,11 @@ final class AuthService {
             email: email,
             password: password
         )
-        setCurrentUser(session.user)
-        isAuthenticated = true
-        // Signing in with a password proves the user knows it, so a recovery
-        // flag left by a link that never completed must not route them to
-        // "choose a new password" (IOS-DD-ACCOUNT-07).
-        needsPasswordReset = false
-        // And a marker left by that request must not turn the next auth
-        // callback within the hour (Google, an email confirmation) into a
-        // "choose a new password" screen.
-        UserDefaults.standard.removeObject(forKey: Self.pendingRecoveryKey)
+        // Signing in with a password proves the user knows it, so neither the
+        // flag nor the marker of an unfinished reset may route them, or their
+        // next auth link, to "choose a new password" (IOS-DD-ACCOUNT-07).
+        links.clear()
+        await admit(session)
     }
 
     /// What the sign-up screen should say next (IOS-DD-ACCOUNT-01).
@@ -268,33 +340,23 @@ final class AuthService {
     /// (23505 with a session, RLS as anon without one) and every email
     /// sign-up showed an error for an account that had just been created
     /// (IOS-DD-ACCOUNT-01).
-    func signUp(
-        email: String,
-        password: String,
-        firstName: String?,
-        lastName: String?,
-        interests: [String],
-        emailOptIn: Bool
-    ) async throws -> SignUpOutcome {
+    func signUp(email: String, password: String, details: SignUpDetails) async throws -> SignUpOutcome {
         guard let supabase else { throw AuthError.notConfigured }
-        var data: [String: AnyJSON] = [
-            "first_name": firstName.map { .string($0) } ?? .null,
-            "last_name": lastName.map { .string($0) } ?? .null,
-            // record_signup_consent and the digest seed both read this key.
-            "consent": .object(["email_marketing_consent": .bool(emailOptIn)]),
-        ]
-        let ids = InterestCatalog.normalize(interests)
-        if !ids.isEmpty {
-            data["interests"] = .array(ids.map { AnyJSON.string($0) })
-        }
+        let data = try JSONDecoder().decode(
+            [String: AnyJSON].self,
+            from: try JSONEncoder().encode(SignUpMetadata(details))
+        )
         let response = try await supabase.auth.signUp(
             email: email,
             password: password,
             data: data
         )
-        guard let session = response.session else { return .checkInbox }
-        setCurrentUser(session.user)
-        isAuthenticated = true
+        guard let session = response.session else {
+            links.noteConfirmationSent(email: email)
+            return .checkInbox
+        }
+        links.clear()
+        await admit(session)
         return .signedIn
     }
 
@@ -304,20 +366,23 @@ final class AuthService {
     func resend(email: String) async throws {
         guard let supabase else { throw AuthError.notConfigured }
         try await supabase.auth.resend(email: email, type: .signup)
+        links.noteConfirmationSent(email: email)
     }
 
-    func signOut() async throws {
-        guard let supabase else { throw AuthError.notConfigured }
-
+    /// Ends the session, on every device or only this one (SignOutReason).
+    /// The SDK drops the stored session before it calls the server, so a
+    /// failed request still leaves this phone signed out at the next launch.
+    func signOut(reason: SignOutReason) async throws {
         // Always purge local user state, even if the network sign-out call fails.
         // Otherwise a user who hits "Sign out" on a flaky connection could be left
         // with stale favorites/cache visible to the next person on the device.
         defer {
             setCurrentUser(nil)
+            signOutCount += 1
             isAuthenticated = false
+            needsSecondFactor = false
             isAdmin = false
-            needsPasswordReset = false
-            UserDefaults.standard.removeObject(forKey: Self.pendingRecoveryKey)
+            links.clear()
 
             // BiometricAuthService.reset() reads its Keychain entry to disable —
             // run it BEFORE KeychainService.deleteAll() so the log line is accurate.
@@ -328,8 +393,16 @@ final class AuthService {
 
             // Keychain wipe is last so any service that needs to read its own
             // tokens during cleanup (e.g. session tracking timestamps) has a chance.
-            KeychainService.shared.deleteAll()
+            // A name from Apple that has not reached its profile yet stays:
+            // Apple sends it once, and it is filed under that Apple id.
+            if reason == .accountDeleted {
+                KeychainService.shared.deleteAll()
+            } else {
+                KeychainService.shared.deleteAll(except: [AppleNameStore.key])
+            }
         }
+
+        guard let supabase else { throw AuthError.notConfigured }
 
         // Drop this device's push token from the account while the JWT is
         // still valid, so the next person on the phone does not receive this
@@ -338,7 +411,7 @@ final class AuthService {
             await PushNotificationService.shared.unregisterFromBackend()
         }
 
-        try await supabase.auth.signOut()
+        try await supabase.auth.signOut(scope: reason.endsEverySession ? .global : .local)
     }
 
     /// Clears what the signed-in user left on the device: in-memory favorites
@@ -362,6 +435,12 @@ final class AuthService {
         // device inherited the deck history and uploaded the previous user's
         // queued swipes under its own id (IOS-DD-DISCOVER-09).
         SwipeInteractionService.shared.reset()
+        // Copied to the next account by the two sync functions below if left
+        // here: its interests, and in EU regions its email opt-in.
+        InterestPreferences.shared.clear()
+        ConsentService.shared.emailConsent = false
+        ForYouService.shared.reset()
+        FinishSetupService.shared.reset()
         // Spotlight + QueryCache are actor-isolated; fire-and-forget detached tasks.
         Task.detached {
             await SpotlightService.shared.removeAllItems()
@@ -371,41 +450,26 @@ final class AuthService {
 
     func resetPassword(email: String) async throws {
         guard let supabase else { throw AuthError.notConfigured }
-        try await supabase.auth.resetPasswordForEmail(email)
-        // Under PKCE the recovery link comes back as an ordinary
-        // `<bundle>://auth-callback?code=` URL and the SDK emits .signedIn, not
-        // .passwordRecovery, so remember that a reset is pending and recognise
-        // the callback in noteAuthCallback (IOS-DD-ACCOUNT-07).
-        UserDefaults.standard.set(Date(), forKey: Self.pendingRecoveryKey)
-    }
-
-    /// Called from onOpenURL BEFORE the SDK handles the URL.
-    func noteAuthCallback(_ url: URL) {
-        let markedAt = UserDefaults.standard.object(forKey: Self.pendingRecoveryKey) as? Date
-        guard Self.isRecoveryCallback(url: url, markedAt: markedAt, now: Date()) else { return }
-        needsPasswordReset = true
-        UserDefaults.standard.removeObject(forKey: Self.pendingRecoveryKey)
-    }
-
-    /// An auth callback within an hour of requesting a reset (the link's own
-    /// lifetime) is treated as the recovery link.
-    static func isRecoveryCallback(url: URL, markedAt: Date?, now: Date) -> Bool {
-        guard url.absoluteString.contains("auth-callback"), let markedAt else { return false }
-        let age = now.timeIntervalSince(markedAt)
-        return age >= 0 && age < 60 * 60
+        // Under PKCE the SDK reports a reset link as an ordinary sign-in, so
+        // the redirect itself says what it is for (IOS-DD-ACCOUNT-07).
+        try await supabase.auth.resetPasswordForEmail(
+            email,
+            redirectTo: AuthCallbackClassifier.recoveryRedirectURL
+        )
+        links.noteResetRequested(email: email)
     }
 
     /// Sets a new password for the signed-in (recovery) session.
     func updatePassword(_ newPassword: String) async throws {
         guard let supabase else { throw AuthError.notConfigured }
         _ = try await supabase.auth.update(user: UserAttributes(password: newPassword))
-        needsPasswordReset = false
+        links.finishPasswordReset()
     }
 
     /// "Not now" on the set-password screen. The recovery session is already
     /// a full session, so the user simply carries on signed in.
     func dismissPasswordReset() {
-        needsPasswordReset = false
+        links.finishPasswordReset()
     }
 
     // MARK: - Apple Sign-In Nonce
@@ -478,11 +542,30 @@ final class AuthService {
         // Clear nonce immediately so it cannot be reused
         currentNonce = nil
 
+        // Before the exchange: Apple sends the name with the first
+        // authorization only, so a dropped connection here would lose it.
+        if let name = AppleName(
+            givenName: credential.fullName?.givenName,
+            familyName: credential.fullName?.familyName
+        ) {
+            appleNames.save(name, for: credential.user)
+        }
+
         let session = try await supabase.auth.signInWithIdToken(
             credentials: .init(provider: .apple, idToken: tokenString, nonce: nonce)
         )
-        setCurrentUser(session.user)
-        isAuthenticated = true
+        links.clear()
+        await admit(session)
+    }
+
+    /// Puts a name kept from Apple on a profile that has none.
+    private func applyAppleNameIfNeeded() async {
+        await appleNames.apply(
+            appleUserId: currentUser?.identities?.first { $0.provider == "apple" }?.id,
+            profile: currentProfile,
+            state: profileLoadState,
+            save: { try await self.saveProfile($0) }
+        )
     }
 
     // MARK: - Profile Management
@@ -589,6 +672,8 @@ final class AuthService {
         guard !local.isEmpty else { return }
         do {
             try await saveProfile(ProfilePatch(interests: local))
+            // They belong to this account now.
+            InterestPreferences.shared.clear()
         } catch {
             AppLogger.auth.warning("Could not copy onboarding interests to the profile")
         }
@@ -602,10 +687,15 @@ final class AuthService {
         let consent = ConsentService.shared
         guard consent.hasCompletedConsent, consent.emailConsent else { return }
         let marker = "email_consent_synced_v1.\(userId)"
-        guard !UserDefaults.standard.bool(forKey: marker) else { return }
+        guard !UserDefaults.standard.bool(forKey: marker) else {
+            consent.emailConsent = false
+            return
+        }
         do {
             try await EmailPreferencesService.shared.setWeeklyDigest(true)
             UserDefaults.standard.set(true, forKey: marker)
+            // Handed over to this account, so the next one does not get it.
+            consent.emailConsent = false
         } catch {
             AppLogger.auth.warning("Could not sync email consent to the digest preference")
         }
@@ -655,6 +745,7 @@ final class AuthService {
         case noUser
         case notConfigured
         case profileNotSaved
+        case noSecondFactor
 
         var errorDescription: String? {
             switch self {
@@ -662,6 +753,7 @@ final class AuthService {
             case .missingNonce: return "Apple Sign-In failed. Please try again."
             case .noUser: return "No user session found."
             case .profileNotSaved: return "Your profile wasn't saved. Please try again."
+            case .noSecondFactor: return "No authenticator app is set up on this account."
             case .notConfigured: return "Supabase is not configured. Please contact support."
             }
         }
@@ -684,17 +776,88 @@ final class AuthService {
 @MainActor
 protocol AuthProviding: AnyObject {
     var isAuthenticated: Bool { get }
+    /// Signed in, but a two-step code is still owed.
+    var needsSecondFactor: Bool { get }
     var currentProfile: UserProfile? { get }
 
     func signIn(email: String, password: String) async throws
-    func signUp(email: String, password: String, firstName: String?, lastName: String?, interests: [String], emailOptIn: Bool) async throws -> AuthService.SignUpOutcome
+    func signUp(email: String, password: String, details: SignUpDetails) async throws -> AuthService.SignUpOutcome
     func resend(email: String) async throws
     func signInWithApple(credential: ASAuthorizationAppleIDCredential) async throws
-    func signOut() async throws
+    func signOut(reason: SignOutReason) async throws
     func resetPassword(email: String) async throws
 }
 
 extension AuthService: AuthProviding {}
+
+// MARK: - Account security
+
+extension AuthService: AccountSecurityProviding {
+    var accountEmail: String? { currentUser?.email }
+
+    var signInProviders: [String] {
+        var seen = Set<String>()
+        return (currentUser?.identities ?? []).map(\.provider).filter { seen.insert($0).inserted }
+    }
+
+    var hasTwoStep: Bool {
+        currentUser?.factors?.contains { $0.status == .verified } ?? false
+    }
+
+    func startSecondFactorChallenge() async throws -> SecondFactorChallenge {
+        guard let supabase else { throw AuthError.notConfigured }
+        // listFactors returns verified TOTP factors only.
+        guard let factor = try await supabase.auth.mfa.listFactors().totp.first else {
+            throw AuthError.noSecondFactor
+        }
+        let challenge = try await supabase.auth.mfa.challenge(params: MFAChallengeParams(factorId: factor.id))
+        return SecondFactorChallenge(
+            factorId: factor.id,
+            id: challenge.id,
+            expiresAt: Date(timeIntervalSince1970: challenge.expiresAt)
+        )
+    }
+
+    func verifySecondFactor(_ challenge: SecondFactorChallenge, code: String) async throws {
+        guard let supabase else { throw AuthError.notConfigured }
+        let session = try await supabase.auth.mfa.verify(params: MFAVerifyParams(
+            factorId: challenge.factorId,
+            challengeId: challenge.id,
+            code: code
+        ))
+        // The listener also hears .mfaChallengeVerified and loads the account.
+        await admit(session)
+    }
+
+    /// Emails the code a password change has to quote.
+    func sendPasswordChangeCode() async throws {
+        guard let supabase else { throw AuthError.notConfigured }
+        try await supabase.auth.reauthenticate()
+    }
+
+    func changePassword(to newPassword: String, code: String) async throws {
+        guard let supabase else { throw AuthError.notConfigured }
+        _ = try await supabase.auth.update(user: UserAttributes(password: newPassword, nonce: code))
+        // The same alert email the website asks for. Best effort: the password
+        // is already changed.
+        Task {
+            struct Notice: Encodable {
+                struct Context: Encodable { let user_agent: String }
+                let event_type = "password_changed"
+                let context: Context
+            }
+            try? await supabase.functions.invoke(
+                "send-security-notification",
+                options: .init(body: Notice(context: .init(user_agent: "Des Moines Insider for iOS")))
+            )
+        }
+    }
+
+    func signOutOtherDevices() async throws {
+        guard let supabase else { throw AuthError.notConfigured }
+        try await supabase.auth.signOut(scope: .others)
+    }
+}
 
 /// The slice of AuthService the profile screen drives, so its form rules can
 /// be tested without a network.
@@ -707,7 +870,7 @@ protocol ProfileProviding: AnyObject {
 
     func reloadProfile() async
     func saveProfile(_ patch: ProfilePatch) async throws
-    func signOut() async throws
+    func signOut(reason: SignOutReason) async throws
 }
 
 extension AuthService: ProfileProviding {

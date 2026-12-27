@@ -15,7 +15,7 @@ final class AuthViewModel {
     var password = "" {
         didSet {
             guard password != oldValue else { return }
-            passwordStrength = Self.strength(of: password)
+            passwordError = nil
         }
     }
     var confirmPassword = ""
@@ -24,6 +24,21 @@ final class AuthViewModel {
     /// "Email me weekly Des Moines picks" on the sign-up form. Off by default:
     /// marketing mail is opt-in (IOS-DD-ACCOUNT-01).
     var emailOptIn = false
+    /// Required to create an account. Never ticked for the user.
+    var atLeast13 = false
+    var acceptedTerms = false
+    /// Create Account was tapped with something missing, so the messages
+    /// beside the two toggles show until they are answered.
+    private var triedToSignUp = false
+
+    static let ageMessage = "You need to be 13 or older to have an account. If you're a parent setting one up for a child, email privacy@desmoinesinsider.com."
+    static let termsMessage = "Agree to the terms to continue."
+    var ageError: String? { triedToSignUp && !atLeast13 ? Self.ageMessage : nil }
+    var termsError: String? { triedToSignUp && !acceptedTerms ? Self.termsMessage : nil }
+
+    /// Shown under the password field: a rule not met yet, or the server's
+    /// refusal. Cleared when the password changes.
+    private(set) var passwordError: String?
 
     var isSigningIn = false
     var isSigningUp = false
@@ -76,70 +91,28 @@ final class AuthViewModel {
     }
 
     var isAuthenticated: Bool { auth.isAuthenticated }
+    /// The password was right and the app is about to ask for a two-step code.
+    var needsSecondFactor: Bool { auth.needsSecondFactor }
     var currentUser: UserProfile? { auth.currentProfile }
 
     // MARK: - Validation
 
     /// Returns true if the email has a valid format.
     var isEmailValid: Bool {
-        guard !email.isEmpty else { return true } // don't show error on empty
+        let address = Self.trimmed(email)
+        guard !address.isEmpty else { return true } // don't show error on empty
         let pattern = #"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"#
-        return email.range(of: pattern, options: .regularExpression) != nil
-    }
-
-    /// Password strength: .none (empty), .weak, .medium, .strong.
-    ///
-    /// Stored and recomputed in `password`'s didSet (IOS-AUDIT-PERF-022). As a
-    /// computed property it ran up to four regex scans on every read, and the
-    /// sign-up form reads it from the strength meter, its label and the submit
-    /// guard - so it ran several times per keystroke, on the main actor, while the
-    /// user was typing.
-    ///
-    /// Unlike the deals list this is safe to cache outright: it depends only on
-    /// `password`, and nothing else can change it.
-    private(set) var passwordStrength: PasswordStrength = .none
-
-    /// Internal so SetNewPasswordView can use the same meter. `nonisolated`
-    /// because that view calls it from non-main-actor helpers (a View's
-    /// members other than `body` are not main-actor isolated on the iOS 17
-    /// SDK); it is pure.
-    nonisolated static func strength(of password: String) -> PasswordStrength {
-        guard !password.isEmpty else { return .none }
-        var score = 0
-        if password.count >= 8 { score += 1 }
-        if password.count >= 12 { score += 1 }
-        if password.range(of: "[A-Z]", options: .regularExpression) != nil { score += 1 }
-        if password.range(of: "[a-z]", options: .regularExpression) != nil { score += 1 }
-        if password.range(of: "[0-9]", options: .regularExpression) != nil { score += 1 }
-        if password.range(of: "[^A-Za-z0-9]", options: .regularExpression) != nil { score += 1 }
-
-        switch score {
-        case 0...2: return .weak
-        case 3...4: return .medium
-        default: return .strong
-        }
+        return address.range(of: pattern, options: .regularExpression) != nil
     }
 
     var passwordsMatch: Bool {
         confirmPassword.isEmpty || password == confirmPassword
     }
 
-    enum PasswordStrength: String {
-        case none, weak, medium, strong
-
-        var color: String {
-            switch self {
-            case .none: return "gray"
-            case .weak: return "red"
-            case .medium: return "orange"
-            case .strong: return "green"
-            }
-        }
-    }
-
     // MARK: - Sign In
 
     func signIn() async {
+        trimEmail()
         guard !email.isEmpty, !password.isEmpty else {
             setError("Please enter your email and password.")
             return
@@ -169,7 +142,9 @@ final class AuthViewModel {
                 // button rather than an error (IOS-DD-ACCOUNT-06).
                 pendingVerificationEmail = email
             } else {
-                recordFailedAttempt()
+                // Only a wrong password is a guess. Counting being offline or
+                // rate-limited locked people out for a bad connection.
+                if failure == .invalidCredentials { recordFailedAttempt() }
                 setError(AuthErrorMapper.message(for: failure, mode: .signIn))
             }
         }
@@ -180,6 +155,7 @@ final class AuthViewModel {
     // MARK: - Sign Up
 
     func signUp() async {
+        trimEmail()
         guard !email.isEmpty, !password.isEmpty else {
             setError("Please enter your email and password.")
             return
@@ -188,15 +164,13 @@ final class AuthViewModel {
             setError("Please enter a valid email address.")
             return
         }
-        guard password.count >= 8 else {
-            setError("Password must be at least 8 characters.")
+        triedToSignUp = true
+        passwordError = PasswordRule.problem(with: password)
+        guard passwordError == nil, atLeast13, acceptedTerms else {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
             return
         }
-        guard passwordStrength != .weak else {
-            setError("Password is too weak. Include uppercase, lowercase, and numbers.")
-            return
-        }
-        guard passwordsMatch else {
+        guard password == confirmPassword else {
             setError("Passwords do not match.")
             return
         }
@@ -210,12 +184,18 @@ final class AuthViewModel {
             let outcome = try await auth.signUp(
                 email: email,
                 password: password,
-                firstName: firstName.isEmpty ? nil : firstName,
-                lastName: lastName.isEmpty ? nil : lastName,
-                interests: interestPreferences.local,
-                emailOptIn: emailOptIn
+                details: SignUpDetails(
+                    firstName: ProfileViewModel.nilIfBlank(firstName),
+                    lastName: ProfileViewModel.nilIfBlank(lastName),
+                    interests: interestPreferences.local,
+                    emailOptIn: emailOptIn,
+                    atLeast13: atLeast13,
+                    acceptedTerms: acceptedTerms
+                )
             )
-            ConsentService.shared.emailConsent = emailOptIn
+            // This answer went with the account. An earlier one given on this
+            // phone must not follow whoever signs in here next.
+            ConsentService.shared.emailConsent = false
             switch outcome {
             case .checkInbox:
                 pendingVerificationEmail = email
@@ -225,7 +205,14 @@ final class AuthViewModel {
             }
             clearForm()
         } catch {
-            setError(AuthErrorMapper.message(for: AuthErrorMapper.classify(error), mode: .signUp))
+            let failure = AuthErrorMapper.classify(error)
+            let message = AuthErrorMapper.message(for: failure, mode: .signUp)
+            if failure == .weakPassword {
+                passwordError = message
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+            } else {
+                setError(message)
+            }
         }
 
         isSigningUp = false
@@ -243,7 +230,7 @@ final class AuthViewModel {
             do {
                 try await auth.signInWithApple(credential: credential)
             } catch {
-                setError(error.localizedDescription)
+                setError(AuthErrorMapper.message(for: AuthErrorMapper.classify(error), mode: .signIn))
             }
         case .failure(let error):
             // Treat user-initiated dismissals (cancel, or the sheet being
@@ -264,7 +251,7 @@ final class AuthViewModel {
 
     func signOut() async {
         do {
-            try await auth.signOut()
+            try await auth.signOut(reason: .userRequested)
         } catch {
             setError(error.localizedDescription)
         }
@@ -273,6 +260,7 @@ final class AuthViewModel {
     // MARK: - Reset Password
 
     func resetPassword() async {
+        trimEmail()
         guard !email.isEmpty, isEmailValid else {
             emailFieldHint = "Enter your email above, then tap Forgot Password."
             return
@@ -282,6 +270,23 @@ final class AuthViewModel {
             setInfo("Password reset email sent. Open the link on this iPhone to choose a new password.")
         } catch {
             setError(AuthErrorMapper.message(for: AuthErrorMapper.classify(error), mode: .reset))
+        }
+    }
+
+    /// Sets the form up for a link that failed: the address is filled in when
+    /// this phone knows it, and the way to a new link is one tap away.
+    func apply(_ entry: SignInEntry) {
+        switch entry {
+        case .resetPassword(let address):
+            if let address { email = address }
+            emailFieldHint = address == nil
+                ? "Enter your email, then tap Forgot Password for a new link."
+                : "Tap Forgot Password for a new link."
+        case .resendConfirmation(let address?):
+            email = address
+            pendingVerificationEmail = address
+        case .resendConfirmation(nil):
+            emailFieldHint = "Sign in with your email and password, and we'll offer a new confirmation link."
         }
     }
 
@@ -325,6 +330,16 @@ final class AuthViewModel {
 
     // MARK: - Helpers
 
+    private static func trimmed(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Autofill and paste leave a trailing space, which the server refuses.
+    private func trimEmail() {
+        let address = Self.trimmed(email)
+        if address != email { email = address }
+    }
+
     private func clearForm() {
         email = ""
         password = ""
@@ -332,6 +347,10 @@ final class AuthViewModel {
         firstName = ""
         lastName = ""
         emailOptIn = false
+        atLeast13 = false
+        acceptedTerms = false
+        triedToSignUp = false
+        passwordError = nil
     }
 
     private func setError(_ message: String) {

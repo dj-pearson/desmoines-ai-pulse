@@ -6,8 +6,11 @@ struct AuthView: View {
     /// True when presented in a sheet (MainTabView), which has no back button,
     /// so the view adds its own Cancel (IOS-DD-ACCOUNT-15).
     var isModal = false
+    /// Why it was opened, when a failed email link sent the user here.
+    var entry: SignInEntry?
 
     @State private var viewModel = AuthViewModel()
+    @State private var didApplyEntry = false
     @State private var isSignUpMode = false
     @State private var showPassword = false
     @State private var showConfirmPassword = false
@@ -66,7 +69,8 @@ struct AuthView: View {
                             .textContentType(.emailAddress)
                             .submitLabel(.next)
                             .keyboardType(.emailAddress)
-                            .autocapitalization(.none)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                             .textFieldStyle(.glassInput)
                             .focused($emailFocused)
 
@@ -91,10 +95,9 @@ struct AuthView: View {
                             // Sign-in ends here; sign-up still has Confirm below.
                             isFinalField: !isSignUpMode
                         )
-                        .accessibilityHint(isSignUpMode ? "Must be at least 8 characters with uppercase, lowercase, and a number" : "")
 
-                        if isSignUpMode && !viewModel.password.isEmpty {
-                            PasswordStrengthBar(strength: viewModel.passwordStrength)
+                        if isSignUpMode {
+                            passwordHelp
                         }
                     }
 
@@ -116,11 +119,7 @@ struct AuthView: View {
                             }
                         }
 
-                        // Interests are asked in onboarding now; the form only
-                        // asks for the marketing opt-in (IOS-DD-ACCOUNT-01).
-                        Toggle("Email me weekly Des Moines picks", isOn: $viewModel.emailOptIn)
-                            .font(.subheadline)
-                            .tint(Color.accentColor)
+                        signUpAnswers
                     }
 
                     // Lockout warning
@@ -152,18 +151,7 @@ struct AuthView: View {
 
                 // Forgot password
                 if !isSignUpMode {
-                    Button {
-                        Task {
-                            await viewModel.resetPassword()
-                            if viewModel.emailFieldHint != nil {
-                                emailFocused = true
-                            }
-                        }
-                    } label: {
-                        Text("Forgot Password?")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.accentColor)
-                    }
+                    forgotPassword
                 }
 
                 // Divider
@@ -186,7 +174,7 @@ struct AuthView: View {
                 } onCompletion: { result in
                     Task {
                         await viewModel.handleAppleSignIn(result: result)
-                        if viewModel.isAuthenticated {
+                        if viewModel.isAuthenticated || viewModel.needsSecondFactor {
                             dismiss()
                         }
                     }
@@ -205,6 +193,12 @@ struct AuthView: View {
         // lower fields + Create Account button sit below it (IOS-AUDIT-UX-045).
         .scrollDismissesKeyboard(.interactively)
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            // Runs again on the way back from the terms pages; once is enough.
+            guard let entry, !didApplyEntry else { return }
+            didApplyEntry = true
+            viewModel.apply(entry)
+        }
         .toolbar {
             if isModal {
                 ToolbarItem(placement: .cancellationAction) {
@@ -233,6 +227,60 @@ struct AuthView: View {
         }
     }
 
+    /// The server's refusal, if any, and the rules as they are met.
+    @ViewBuilder
+    private var passwordHelp: some View {
+        if let error = viewModel.passwordError {
+            Label(error, systemImage: "exclamationmark.circle")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        PasswordRuleChecklist(password: viewModel.password)
+            .padding(.top, 4)
+    }
+
+    /// What an account needs besides the address and password.
+    @ViewBuilder
+    private var signUpAnswers: some View {
+        TermsAgreementFields(
+            atLeast13: $viewModel.atLeast13,
+            acceptedTerms: $viewModel.acceptedTerms,
+            ageError: viewModel.ageError,
+            termsError: viewModel.termsError
+        )
+
+        // Interests are asked in onboarding now; the form only
+        // asks for the marketing opt-in (IOS-DD-ACCOUNT-01).
+        Toggle("Email me weekly Des Moines picks", isOn: $viewModel.emailOptIn)
+            .font(.subheadline)
+            .tint(Color.accentColor)
+    }
+
+    /// Reset link, and the way in for someone who has no password.
+    @ViewBuilder
+    private var forgotPassword: some View {
+        Button {
+            Task {
+                await viewModel.resetPassword()
+                if viewModel.emailFieldHint != nil {
+                    emailFocused = true
+                }
+            }
+        } label: {
+            Text("Forgot Password?")
+                .font(.subheadline)
+                .foregroundStyle(Color.accentColor)
+                .minHitTarget()
+        }
+
+        Text("Signed up with Google? Tap Forgot Password to set a password for this app.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal)
+    }
+
     // MARK: - Password field with show/hide toggle (IOS-AUDIT-UX-008)
 
     /// The form's primary action, shared by the button and by the keyboard's
@@ -249,7 +297,7 @@ struct AuthView: View {
             } else {
                 await viewModel.signIn()
             }
-            if viewModel.isAuthenticated {
+            if viewModel.isAuthenticated || viewModel.needsSecondFactor {
                 dismiss()
             }
         }
@@ -266,6 +314,8 @@ struct AuthView: View {
         Group {
             if isVisible.wrappedValue {
                 TextField(title, text: text)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
             } else {
                 SecureField(title, text: text)
             }
@@ -360,54 +410,6 @@ struct RoundedInputStyle: TextFieldStyle {
 
 extension TextFieldStyle where Self == RoundedInputStyle {
     static var roundedInput: RoundedInputStyle { RoundedInputStyle() }
-}
-
-// MARK: - Password Strength Bar
-
-struct PasswordStrengthBar: View {
-    let strength: AuthViewModel.PasswordStrength
-
-    private var progress: Double {
-        switch strength {
-        case .none: return 0
-        case .weak: return 0.33
-        case .medium: return 0.66
-        case .strong: return 1.0
-        }
-    }
-
-    private var color: Color {
-        switch strength {
-        case .none: return .gray
-        case .weak: return .red
-        case .medium: return .orange
-        case .strong: return .green
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color(.systemGray5))
-                        .frame(height: 4)
-
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(color)
-                        .frame(width: geometry.size.width * progress, height: 4)
-                        .animation(.easeInOut(duration: 0.2), value: progress)
-                }
-            }
-            .frame(height: 4)
-
-            Text(strength == .none ? "" : strength.rawValue.capitalized)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(color)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Password strength: \(strength.rawValue)")
-    }
 }
 
 #Preview {

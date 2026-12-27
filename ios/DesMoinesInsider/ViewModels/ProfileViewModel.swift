@@ -101,8 +101,14 @@ final class ProfileViewModel {
 
     private let auth: ProfileProviding
 
-    init(auth: ProfileProviding = AuthService.shared) {
+    private let refreshPicks: () async -> Void
+
+    init(
+        auth: ProfileProviding = AuthService.shared,
+        refreshPicks: @escaping () async -> Void = { await ForYouService.shared.signalsChanged() }
+    ) {
         self.auth = auth
+        self.refreshPicks = refreshPicks
     }
 
     var isAuthenticated: Bool { auth.isAuthenticated }
@@ -190,6 +196,10 @@ final class ProfileViewModel {
                 fill(from: profile)
             }
             toast = .success("Profile saved")
+            // Interests order the For You fallback on Home.
+            if changes.interests != nil {
+                Task { await refreshPicks() }
+            }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
             errorMessage = error.localizedDescription
@@ -198,7 +208,7 @@ final class ProfileViewModel {
         isSaving = false
     }
 
-    static func nilIfBlank(_ value: String) -> String? {
+    nonisolated static func nilIfBlank(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
@@ -235,7 +245,7 @@ final class ProfileViewModel {
             // IOS-AUDIT-BUG-018 AC2: best effort, so a failing sign-out after a
             // SUCCESSFUL delete is not reported as a failed deletion. signOut
             // purges local state in a defer either way.
-            try? await auth.signOut()
+            try? await auth.signOut(reason: .accountDeleted)
         } catch {
             errorMessage = error.localizedDescription
             deletionFailed = true
@@ -249,7 +259,7 @@ final class ProfileViewModel {
 
     func signOut() async {
         do {
-            try await auth.signOut()
+            try await auth.signOut(reason: .userRequested)
         } catch {
             errorMessage = error.localizedDescription
         }

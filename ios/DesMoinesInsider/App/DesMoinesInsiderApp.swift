@@ -17,6 +17,7 @@ struct DesMoinesInsiderApp: App {
     @State private var consent = ConsentService.shared
     @State private var sessionTimeout = SessionTimeoutService.shared
     @State private var versionCheck = VersionCheckService.shared
+    @State private var finishSetup = FinishSetupService.shared
 
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @AppStorage("appLaunchCount") private var launchCount = 0
@@ -55,33 +56,7 @@ struct DesMoinesInsiderApp: App {
     var body: some Scene {
         WindowGroup {
             ThemeCrossfadeContainer(mode: themeMode) {
-            Group {
-                if !Config.isConfigured {
-                    // Supabase credentials are missing — show a helpful error
-                    // instead of crashing (the old fatalError behaviour).
-                    ConfigurationErrorView(
-                        error: SupabaseService.shared.configurationError
-                            ?? "Supabase credentials are missing."
-                    )
-                } else if versionCheck.forceUpgrade {
-                    // Binary is below the server's minimum-supported version —
-                    // block until the user updates (IOS-AUDIT-REL-001).
-                    ForceUpdateView(message: versionCheck.message, storeURL: versionCheck.storeURL)
-                } else if authService.isLoading {
-                    LaunchScreenView()
-                } else if !hasCompletedOnboarding {
-                    OnboardingView(hasCompletedOnboarding: $hasCompletedOnboarding)
-                } else if consent.needsConsentPrompt && !consentCompleted {
-                    ConsentView { consentCompleted = true }
-                } else if authService.isAuthenticated && authService.needsPasswordReset {
-                    // Arrived through a reset link (IOS-DD-ACCOUNT-07).
-                    locked(SetNewPasswordView())
-                } else if authService.isAuthenticated && authService.needsEmailVerification {
-                    locked(VerifyEmailView())
-                } else {
-                    locked(mainContent)
-                }
-            }
+            rootContent
             // App-switcher snapshot cover. The lock re-engages on .background,
             // but iOS takes the snapshot while the app is still showing
             // content, so the content is hidden whenever the scene is not
@@ -111,13 +86,14 @@ struct DesMoinesInsiderApp: App {
                     Text(signedOutMessage ?? "")
                 }
             )
+            .modifier(AuthLinkProblemPresentation(auth: authService))
             .onChange(of: authService.isLoading) { _, _ in settleBiometricGate() }
             .onChange(of: authService.isAuthenticated) { _, _ in settleBiometricGate() }
             .onChange(of: sessionTimeout.sessionState) { _, newState in
                 guard case .expired = newState, authService.isAuthenticated else { return }
                 Task {
                     sessionExpiredMessage = "You were signed out for inactivity. Sign in again to continue."
-                    try? await authService.signOut()
+                    try? await authService.signOut(reason: .inactivity)
                 }
             }
             .onChange(of: scenePhase) { _, newPhase in
@@ -149,11 +125,9 @@ struct DesMoinesInsiderApp: App {
                 }
             }
             .onOpenURL { url in
-                // A reset link arrives as an ordinary auth callback under
-                // PKCE; note it before the SDK consumes it (IOS-DD-ACCOUNT-07).
-                authService.noteAuthCallback(url)
-                // Handle auth callbacks (email verification, OAuth redirects, etc.)
-                SupabaseService.shared.client?.handle(url)
+                // Email confirmation and password-reset links. Awaited, unlike
+                // the SDK's own handle(_:), so a failure can be explained.
+                Task { await authService.openAuthLink(url) }
                 // Then route content deep links (events/restaurants/attractions);
                 // auth-callback URLs are ignored by the handler (IOS-AUDIT-FEAT-002).
                 DeepLinkHandler.shared.handle(url)
@@ -225,6 +199,49 @@ struct DesMoinesInsiderApp: App {
                 await runAuthedLaunchWorkIfReady()
             }
             } // ThemeCrossfadeContainer
+        }
+    }
+
+    // MARK: - Routing
+
+    /// Which screen the app shows. Out of `body` to keep its type-check time
+    /// down.
+    @ViewBuilder
+    private var rootContent: some View {
+        if !Config.isConfigured {
+            // Supabase credentials are missing — show a helpful error
+            // instead of crashing (the old fatalError behaviour).
+            ConfigurationErrorView(
+                error: SupabaseService.shared.configurationError
+                    ?? "Supabase credentials are missing."
+            )
+        } else if versionCheck.forceUpgrade {
+            // Binary is below the server's minimum-supported version —
+            // block until the user updates (IOS-AUDIT-REL-001).
+            ForceUpdateView(message: versionCheck.message, storeURL: versionCheck.storeURL)
+        } else if authService.isLoading {
+            LaunchScreenView()
+        } else if !hasCompletedOnboarding {
+            OnboardingView(hasCompletedOnboarding: $hasCompletedOnboarding)
+        } else if consent.needsConsentPrompt && !consentCompleted {
+            ConsentView { consentCompleted = true }
+        } else if authService.links.isCompletingRecovery {
+            // The SDK reports "signed in" before the reset link has
+            // finished; Home must not flash up in between.
+            LaunchScreenView()
+        } else if authService.needsSecondFactor {
+            // Before the new-password screen too: a mailbox alone must
+            // not be enough to take over a two-step account.
+            TwoStepView()
+        } else if authService.isAuthenticated && authService.needsPasswordReset {
+            // Arrived through a reset link (IOS-DD-ACCOUNT-07).
+            locked(SetNewPasswordView())
+        } else if authService.isAuthenticated && authService.needsEmailVerification {
+            locked(VerifyEmailView())
+        } else if authService.isAuthenticated && finishSetup.pendingUserId != nil {
+            locked(FinishSetupView())
+        } else {
+            locked(mainContent)
         }
     }
 
@@ -340,6 +357,56 @@ struct DesMoinesInsiderApp: App {
         }
         UserDefaults.standard.set(true, forKey: "hasRequestedReview")
         AppStore.requestReview(in: scene)
+    }
+}
+
+// MARK: - Failed email links
+
+/// Says why an email link did not work and offers the way to one that does.
+/// A modifier of its own to keep the app body within what the compiler can
+/// type-check.
+private struct AuthLinkProblemPresentation: ViewModifier {
+    let auth: AuthService
+    @State private var shown: AuthLinkProblem?
+    @State private var signInEntry: SignInEntry?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: auth.links.problem, initial: true) { _, problem in
+                guard let problem else { return }
+                // An alert cannot appear over a sheet that is already up.
+                TopPresenter.dismissAll {
+                    shown = problem
+                    auth.links.problem = nil
+                }
+            }
+            .alert(
+                shown?.title ?? "",
+                isPresented: Binding(get: { shown != nil }, set: { if !$0 { shown = nil } }),
+                presenting: shown
+            ) { problem in
+                if problem.kind == .network {
+                    Button("Try Again") {
+                        Task {
+                            // Let this alert close, or a quick second failure
+                            // could not show another.
+                            try? await Task.sleep(for: .milliseconds(400))
+                            await auth.openAuthLink(problem.url)
+                        }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } else if problem.offersNewLink(signedIn: auth.isAuthenticated) {
+                    Button("Send a New Link") { signInEntry = problem.signInEntry }
+                    Button("Cancel", role: .cancel) {}
+                } else {
+                    Button("OK", role: .cancel) {}
+                }
+            } message: { problem in
+                Text(problem.message(signedIn: auth.isAuthenticated))
+            }
+            .sheet(item: $signInEntry) { entry in
+                NavigationStack { AuthView(isModal: true, entry: entry) }
+            }
     }
 }
 
@@ -513,7 +580,7 @@ private struct BiometricLockView: View {
 
     private func signOutAndReturnToLogin() async {
         isSigningOut = true
-        try? await auth.signOut()
+        try? await auth.signOut(reason: .lockScreen)
         // Sign-out flips isAuthenticated → false, which routes the app shell
         // away from BiometricLockView automatically. We still call onUnlock so
         // the awaitingBiometric flag clears in the parent.

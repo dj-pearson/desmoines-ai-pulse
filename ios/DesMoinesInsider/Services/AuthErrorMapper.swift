@@ -6,6 +6,11 @@ enum AuthFailure: Equatable {
     case invalidCredentials
     case rateLimited
     case network
+    /// Refused by the server's password rules or its leaked-password check.
+    case weakPassword
+    case samePassword
+    /// The emailed code for a password change was wrong or too old.
+    case badReauthenticationCode
     case other(String)
 }
 
@@ -36,6 +41,18 @@ enum AuthErrorMapper {
             || text.contains("rate limit") {
             return .rateLimited
         }
+        // The SDK has its own case for this one, so the text may carry the
+        // case name rather than the GoTrue code.
+        if text.contains("weak_password") || text.contains("weakpassword(")
+            || text.contains("password should ") {
+            return .weakPassword
+        }
+        if text.contains("same_password") {
+            return .samePassword
+        }
+        if text.contains("reauthentication_not_valid") || text.contains("reauth_nonce_missing") {
+            return .badReauthenticationCode
+        }
         return .other(error.localizedDescription)
     }
 
@@ -53,6 +70,12 @@ enum AuthErrorMapper {
             return "Too many attempts. Wait a minute and try again."
         case .network:
             return "Couldn't reach Des Moines Insider. Check your connection and try again."
+        case .weakPassword:
+            return "That password was refused: it's too easy to guess or it has appeared in a leak. Choose another."
+        case .samePassword:
+            return "That's the password you have now. Pick a different one."
+        case .badReauthenticationCode:
+            return "That code didn't match or has expired. Send a new one."
         case .other(let text):
             return text
         }

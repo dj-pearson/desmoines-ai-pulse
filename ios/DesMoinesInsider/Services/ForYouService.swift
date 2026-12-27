@@ -60,7 +60,26 @@ final class ForYouService {
     /// rather than exceptional.
     private let refreshFlight = SingleFlight()
 
+    /// Bumped by reset(). An answer that was on its way for the previous
+    /// account is dropped rather than shown to the next one.
+    private var generation = 0
+
     private init() {}
+
+    /// Forget the signed-out account's picks. The rail refreshes itself when
+    /// the account changes.
+    func reset() {
+        generation += 1
+        recommendations = []
+        source = .trending
+    }
+
+    /// What the picks are ranked by changed (a signal removed, new interests).
+    /// A refresh already under way read the old state, so it runs again.
+    func signalsChanged() async {
+        generation += 1
+        await refresh()
+    }
 
     /// Decide which rail to show:
     /// - 5+ recent swipes → For You (personalized)
@@ -82,6 +101,16 @@ final class ForYouService {
         isLoading = true
         defer { isLoading = false }
 
+        // Once more when the account changed part way: the caller for the new
+        // account joined this flight and is waiting on its result.
+        var ranFor: Int
+        repeat {
+            ranFor = generation
+            await load(client: client, limit: limit, generation: ranFor)
+        } while ranFor != generation
+    }
+
+    private func load(client: SupabaseClient, limit: Int, generation ranFor: Int) async {
         do {
             // Probe swipe count (only the count, no detail rows)
             let session = try? await client.auth.session
@@ -111,10 +140,10 @@ final class ForYouService {
             // An empty personalized answer falls back to trending rather than
             // leaving the rail blank.
             if !personalized.isEmpty {
+                guard ranFor == generation else { return }
                 source = .forYou
                 recommendations = personalized
             } else {
-                source = .trending
                 struct TrendingParams: Encodable { let p_limit: Int }
                 let rows: [Recommendation] = try await client
                     .rpc("get_trending_events", params: TrendingParams(p_limit: limit))
@@ -124,6 +153,8 @@ final class ForYouService {
                 // swiped or saved enough to personalize, the interests they
                 // picked in onboarding (or on their profile) float matching
                 // events to the front (IOS-DD-ACCOUNT-04).
+                guard ranFor == generation else { return }
+                source = .trending
                 recommendations = InterestCatalog.rerank(
                     rows,
                     interestIds: InterestPreferences.shared.effectiveInterests(

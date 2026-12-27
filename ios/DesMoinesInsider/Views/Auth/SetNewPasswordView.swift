@@ -14,16 +14,9 @@ struct SetNewPasswordView: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
 
-    private var strength: AuthViewModel.PasswordStrength {
-        AuthViewModel.strength(of: password)
-    }
-
     /// Same rules as sign-up (AuthViewModel.signUp). nil when saveable.
     static func validationMessage(password: String, confirmation: String) -> String? {
-        if password.count < 8 { return "Use at least 8 characters." }
-        if AuthViewModel.strength(of: password) == .weak {
-            return "Too weak. Mix uppercase, lowercase and numbers."
-        }
+        if let problem = PasswordRule.problem(with: password) { return problem }
         if password != confirmation { return "Passwords do not match." }
         return nil
     }
@@ -45,6 +38,8 @@ struct SetNewPasswordView: View {
                     Group {
                         if showPassword {
                             TextField("New password", text: $password)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
                         } else {
                             SecureField("New password", text: $password)
                         }
@@ -53,9 +48,7 @@ struct SetNewPasswordView: View {
                     .textFieldStyle(.glassInput)
                     .accessibilityLabel("New password")
 
-                    if !password.isEmpty {
-                        PasswordStrengthBar(strength: strength)
-                    }
+                    PasswordRuleChecklist(password: password)
 
                     SecureField("Confirm new password", text: $confirmation)
                         .textContentType(.newPassword)
