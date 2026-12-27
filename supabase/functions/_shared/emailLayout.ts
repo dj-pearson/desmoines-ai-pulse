@@ -59,6 +59,12 @@ export interface EmailRecipient {
    */
   alertsToken?: string | null;
   /**
+   * Why an alertsToken email was sent, for the footer's own words. Default:
+   * a saved search. "saved-event" is notify-event-changes, whose token is an
+   * event_change_notices.id; the opt-out is the same switch.
+   */
+  alertsFor?: "saved-search" | "saved-event";
+  /**
    * WEB-ADS-035: marketing_unsubscribe_tokens.token for a member with no
    * newsletter row. Used only when there is no reminder, alerts or newsletter
    * token: the footer links to /unsubscribe?account= and the one-click header
@@ -236,6 +242,15 @@ function renderMarketingFooterHtml(recipient: EmailRecipient): string {
         <a href="${SITE_URL}/my-events?tab=reminders" style="color:#666;text-decoration:underline;">
           reminders</a>.
       </p>`
+    : recipient.alertsToken && recipient.alertsFor === "saved-event"
+    ? `
+      <p style="margin:0 0 8px;">
+        You're receiving this email because you saved an event or set a
+        reminder on ${escapeHtml(POSTAL_ADDRESS.name)}. You can
+        <a href="${unsubscribeUrl}" style="color:#666;text-decoration:underline;">
+          turn off event alerts in one click</a>.
+        That also turns off saved-search alerts.
+      </p>`
     : recipient.alertsToken
     ? `
       <p style="margin:0 0 8px;">
@@ -319,6 +334,9 @@ function renderMarketingFooterText(recipient: EmailRecipient): string {
     ? `You're receiving this email because you set a reminder for this event on ${POSTAL_ADDRESS.name}.
 Stop reminders for this event (one click): ${unsubscribeUrl}
 Your reminders: ${SITE_URL}/my-events?tab=reminders`
+    : recipient.alertsToken && recipient.alertsFor === "saved-event"
+    ? `You're receiving this email because you saved an event or set a reminder on ${POSTAL_ADDRESS.name}.
+Turn off event alerts, saved-search alerts included (one click): ${unsubscribeUrl}`
     : recipient.alertsToken
     ? `You're receiving this email because you turned on alerts for a saved search on ${POSTAL_ADDRESS.name}.
 Turn off saved-search alerts (one click): ${unsubscribeUrl}

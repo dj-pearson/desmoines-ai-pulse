@@ -212,7 +212,8 @@ Deno.test("the list asks for event_status, and a title's own notice counts witho
     { title: "Trivia", event_status: null },
   ];
   const { asked, read } = reader({ data: rows, error: null });
-  const { data } = await readWithEventStatus("id, title", read);
+  const { data, error } = await readWithEventStatus("id, title", read);
+  assertEquals(error, null);
   assertEquals(asked, ["id, title, event_status"]);
   assertEquals(data!.map(eventStatusOf), ["cancelled", "cancelled", "scheduled"]);
 });

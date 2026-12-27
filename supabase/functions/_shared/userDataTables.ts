@@ -73,6 +73,7 @@ export const PURGE_TABLES: readonly string[] = [
   "calendar_events",
   "calendar_preferences",
   "user_event_reminders",
+  "event_change_notices",    // which saved-event changes they were emailed about
 
   // --- social graph ---
   "user_friends",

@@ -4211,6 +4211,79 @@ export type Database = {
         }
         Relationships: []
       }
+      event_change_notices: {
+        Row: {
+          change_key: string
+          claimed_at: string
+          event_id: string
+          id: string
+          sent_at: string | null
+          user_id: string
+        }
+        Insert: {
+          change_key: string
+          claimed_at?: string
+          event_id: string
+          id?: string
+          sent_at?: string | null
+          user_id: string
+        }
+        Update: {
+          change_key?: string
+          claimed_at?: string
+          event_id?: string
+          id?: string
+          sent_at?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_change_notices_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      event_changes: {
+        Row: {
+          changed_at: string
+          event_id: string
+          id: string
+          new_start: string | null
+          new_status: string
+          old_start: string | null
+          old_status: string
+        }
+        Insert: {
+          changed_at?: string
+          event_id: string
+          id?: string
+          new_start?: string | null
+          new_status: string
+          old_start?: string | null
+          old_status: string
+        }
+        Update: {
+          changed_at?: string
+          event_id?: string
+          id?: string
+          new_start?: string | null
+          new_status?: string
+          old_start?: string | null
+          old_status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_changes_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       event_checkins: {
         Row: {
           checkin_latitude: number | null
